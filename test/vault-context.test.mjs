@@ -123,12 +123,14 @@ test('no "room" reaches the model from the plugin: a 3.0 vault\'s prompt says fo
   }
 });
 
-test('the vault is read through the adapter: AGENTS.md, _System first, the skill copies deduplicated', async () => {
+test('the vault is read through the adapter: AGENTS.md, AboutMe.md, 09 AI/Skills first, the skill copies deduplicated', async () => {
   const adapter = adapterOf({
     'AGENTS.md': '# AGENTS.md: how this folder works\n',
+    'AboutMe.md': '## Who I am\nTom, in Vienna.\n',
     'CLAUDE.md': '@AGENTS.md\n',
-    '_System/Skills/capture/SKILL.md': SKILL('capture', 'Save this.'),
-    '_System/Skills/weekly-review/SKILL.md': SKILL('weekly-review', 'Plan my week.'),
+    '09 AI/Skills/capture/SKILL.md': SKILL('capture', 'Save this.'),
+    '09 AI/Skills/weekly-review/SKILL.md': SKILL('weekly-review', 'Plan my week.'),
+    '_System/Skills/capture/SKILL.md': SKILL('capture', 'The copy from before the move.'),
     '.agents/skills/capture/SKILL.md': SKILL('capture', 'The hidden copy.'),
     '.agents/skills/only-agents/SKILL.md': SKILL('only-agents', 'Not in _System yet.'),
     '.claude/skills/capture/SKILL.md': SKILL('capture', 'The Claude copy.'),
@@ -140,11 +142,20 @@ test('the vault is read through the adapter: AGENTS.md, _System first, the skill
   const ctx = await readVaultContext(adapter);
   assert.equal(ctx.instructions.path, 'AGENTS.md');
   assert.deepEqual(ctx.skills.map((s) => s.name), ['capture', 'weekly-review', 'only-agents', 'only-here']);
-  assert.equal(ctx.skills[0].description, 'Save this.', 'a hidden copy outranked _System');
-  assert.equal(ctx.skills[0].path, '_System/Skills/capture/SKILL.md');
+  assert.equal(ctx.skills[0].description, 'Save this.', 'an older or hidden copy outranked 09 AI/Skills');
+  assert.equal(ctx.skills[0].path, '09 AI/Skills/capture/SKILL.md');
+  assert.deepEqual(ctx.about, { path: 'AboutMe.md', text: '## Who I am\nTom, in Vienna.\n' });
   assert.equal(ctx.schema.path, SCHEMA_PATH, 'the old hidden schema outranked _System');
   assert.equal(ctx.schema.types, 19);
-  assert.deepEqual(vaultContextParts(ctx), ['AGENTS.md', '4 skills', 'schema, 19 types']);
+  assert.deepEqual(vaultContextParts(ctx), ['AGENTS.md', 'AboutMe.md', '4 skills', 'schema, 19 types']);
+  const prompt = vaultSystemPrompt(ctx, ['read_note']);
+  assert.match(prompt, /from AboutMe\.md\. Take it into account[^\n]*read-only[^\n]*\n\n## Who I am\nTom, in Vienna\./);
+  assert.equal((await readVaultContext(adapterOf({ 'AboutMe.md': '  \n' }))).about, null, 'an empty page is no page');
+});
+
+test('a vault from before the skills moved reads them from _System/Skills', async () => {
+  const ctx = await readVaultContext(adapterOf({ '_System/Skills/capture/SKILL.md': SKILL('capture', 'Save this.') }));
+  assert.deepEqual(ctx.skills.map((s) => s.path), ['_System/Skills/capture/SKILL.md']);
 });
 
 test('a vault built before _System is read from its hidden folders', async () => {
@@ -172,13 +183,13 @@ test('a bare vault reads as nothing, CLAUDE.md stands in for a missing AGENTS.md
 test('the own-key prompt carries the vault\'s words and nothing of the plugin\'s own beyond the tools', async () => {
   const ctx = await readVaultContext(adapterOf({
     'AGENTS.md': 'The person\'s words are sacred.\n',
-    '_System/Skills/capture/SKILL.md': SKILL('capture', 'Save this.'),
+    '09 AI/Skills/capture/SKILL.md': SKILL('capture', 'Save this.'),
     [SCHEMA_PATH]: SCHEMA,
   }));
   const prompt = vaultSystemPrompt(ctx, ['read_note', 'search_notes']);
   assert.match(prompt, /read_note, search_notes/);
   assert.match(prompt, /The person's words are sacred\./);
-  assert.match(prompt, /- capture \(_System\/Skills\/capture\/SKILL\.md\): Save this\./);
+  assert.match(prompt, /- capture \(09 AI\/Skills\/capture\/SKILL\.md\): Save this\./);
   assert.match(prompt, /^- journal: /m);
   for (const gone of ['06 AI Team', 'Larry', 'ICOR card', 'specialist']) {
     assert.ok(!prompt.includes(gone), `the prompt still says ${gone}`);
@@ -188,7 +199,7 @@ test('the own-key prompt carries the vault\'s words and nothing of the plugin\'s
 });
 
 test('a long AGENTS.md is cut at the cap, and the cut is said', () => {
-  const long = { instructions: { path: 'AGENTS.md', text: 'x'.repeat(AGENTS_CAP + 10) }, skills: [], schema: null };
+  const long = { instructions: { path: 'AGENTS.md', text: 'x'.repeat(AGENTS_CAP + 10) }, about: null, skills: [], schema: null };
   const prompt = vaultSystemPrompt(long, ['read_note']);
   assert.ok(prompt.includes('[AGENTS.md continues; read it with read_note for the rest.]'));
   assert.ok(prompt.length < AGENTS_CAP + 600);

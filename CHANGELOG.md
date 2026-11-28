@@ -3,6 +3,11 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.17.7
+
+- Your own page, `AboutMe.md`, travels with every chat: who you are, how you write and what you believe, so the answers sound like you. It is read-only for the assistant: neither write tool will change it, it tells you what to add instead.
+- The skills are read from `09 AI/Skills`, where they live since the AI's folder holds them; a vault that still has `_System/Skills` keeps working.
+
 ## 0.17.6
 
 - The Workbench layout: the note-reading tool's example path is `02 My Life/Topics/example.md`, so the model is not shown a folder the vault no longer has. Conversations are still saved in the vault's Databases folder, now `11 Databases/AI Sessions`, found by name as before.

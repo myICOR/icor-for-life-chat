@@ -1,13 +1,16 @@
 /* WHAT THE VAULT SAYS ABOUT ITSELF, and nothing else.
  *
  * The chat brings no instructions, agents or rules of its own. A vault that
- * wants an assistant to behave a certain way says so in three places, which
+ * wants an assistant to behave a certain way says so in four places, which
  * any AI that opens the folder reads the same way:
  *
  *   AGENTS.md                         the principles and where to look
  *                                     (CLAUDE.md when there is no AGENTS.md)
- *   _System/Skills/<name>/SKILL.md    how to do the work, one skill a folder
- *                                     (.agents/skills/ and .claude/skills/
+ *   AboutMe.md                        who the person is: taken into account,
+ *                                     read-only (the write tools refuse it)
+ *   09 AI/Skills/<name>/SKILL.md      how to do the work, one skill a folder
+ *                                     (_System/Skills/ before 2026-11-28;
+ *                                     .agents/skills/ and .claude/skills/
  *                                     hold the same copies on each computer)
  *   _System/schema.json               every note type: its folder, fields,
  *                                     allowed values and link targets
@@ -30,8 +33,11 @@
 
 export const AGENTS_FILE = 'AGENTS.md';
 export const CLAUDE_FILE = 'CLAUDE.md';
-/** Searched in this order; a skill name found in an earlier root is not read again from a later one. */
-export const SKILL_ROOTS = ['_System/Skills', '.agents/skills', '.claude/skills'] as const;
+/** The person's own page: read into the prompt, never written (see isReadOnlyVaultFile). */
+export const ABOUT_FILE = 'AboutMe.md';
+/** Searched in this order; a skill name found in an earlier root is not read again from a later one.
+ *  `_System/Skills` is where the skills lived before they moved into `09 AI` (2026-11-28). */
+export const SKILL_ROOTS = ['09 AI/Skills', '_System/Skills', '.agents/skills', '.claude/skills'] as const;
 /** The schema's home, and where vaults built before 2026-11-20 keep it. The first that parses wins. */
 export const SCHEMA_PATH = '_System/schema.json';
 export const LEGACY_SCHEMA_PATH = '.icor-for-life/schema.json';
@@ -52,12 +58,14 @@ export interface VaultSkill {
 export interface VaultContext {
   /** AGENTS.md (or CLAUDE.md), or null when the vault has neither. */
   instructions: { path: string; text: string } | null;
+  /** AboutMe.md, or null when the vault has none or it is empty. */
+  about: { path: string; text: string } | null;
   skills: VaultSkill[];
   /** The schema's own text and its parsed type count, or null when absent or unreadable. */
   schema: { path: string; text: string; types: number } | null;
 }
 
-export const EMPTY_VAULT_CONTEXT: VaultContext = { instructions: null, skills: [], schema: null };
+export const EMPTY_VAULT_CONTEXT: VaultContext = { instructions: null, about: null, skills: [], schema: null };
 
 /** The few adapter calls this needs, so a test can hand in a map. */
 export interface AdapterLike {
@@ -221,6 +229,7 @@ export function schemaSummary(text: string): string | null {
 export function vaultContextParts(ctx: VaultContext): string[] {
   const parts: string[] = [];
   if (ctx.instructions) parts.push(ctx.instructions.path);
+  if (ctx.about) parts.push(ctx.about.path);
   if (ctx.skills.length) parts.push(`${ctx.skills.length} ${ctx.skills.length === 1 ? 'skill' : 'skills'}`);
   if (ctx.schema) parts.push(`schema, ${ctx.schema.types} ${ctx.schema.types === 1 ? 'type' : 'types'}`);
   return parts;
@@ -241,6 +250,13 @@ export function vaultSystemPrompt(ctx: VaultContext, tools: readonly string[]): 
     out.push(
       `The vault's own instructions, from ${ctx.instructions.path}. Follow them:\n\n${cut ? text.slice(0, AGENTS_CAP) : text}` +
         (cut ? `\n\n[${ctx.instructions.path} continues; read it with read_note for the rest.]` : ''),
+    );
+  }
+  if (ctx.about) {
+    const text = ctx.about.text.trim();
+    const cut = text.length > AGENTS_CAP;
+    out.push(
+      `Who the person is, in their own words, from ${ctx.about.path}. Take it into account in everything: write in their voice and decide by what they believe. It is read-only: never change it; if something should be added, tell them.\n\n${cut ? text.slice(0, AGENTS_CAP) : text}`,
     );
   }
   if (ctx.skills.length) {
@@ -274,6 +290,11 @@ export function isReadableVaultFile(path: string): boolean {
   if (path === LEGACY_SCHEMA_PATH) return true;
   if (path.startsWith('.icor-for-life/templates/') && path.endsWith('.md')) return true;
   return HIDDEN_SKILL_ROOTS.some((root) => path.startsWith(`${root}/`));
+}
+
+/** True for a file no write tool may touch: the person's own page. */
+export function isReadOnlyVaultFile(path: string): boolean {
+  return path.trim().replace(/^\/+/, '').toLowerCase() === ABOUT_FILE.toLowerCase();
 }
 
 /* ------------------------------------------------------- the adapter half */
@@ -321,9 +342,10 @@ async function readSchema(adapter: AdapterLike): Promise<VaultContext['schema']>
 }
 
 export async function readVaultContext(adapter: AdapterLike): Promise<VaultContext> {
-  const [agents, claude, skills, schema] = await Promise.all([
+  const [agents, claude, aboutText, skills, schema] = await Promise.all([
     readIfThere(adapter, AGENTS_FILE),
     readIfThere(adapter, CLAUDE_FILE),
+    readIfThere(adapter, ABOUT_FILE),
     readSkills(adapter),
     readSchema(adapter),
   ]);
@@ -333,5 +355,6 @@ export async function readVaultContext(adapter: AdapterLike): Promise<VaultConte
       : claude !== null && claude.trim()
         ? { path: CLAUDE_FILE, text: claude }
         : null;
-  return { instructions, skills, schema };
+  const about = aboutText !== null && aboutText.trim() ? { path: ABOUT_FILE, text: aboutText } : null;
+  return { instructions, about, skills, schema };
 }

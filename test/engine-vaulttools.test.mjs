@@ -120,6 +120,21 @@ test('create_note makes a new note and refuses to overwrite an existing one', as
   assert.match(dup.detail, /already exists/);
 });
 
+test('AboutMe.md is read-only: neither write tool touches it, whatever the case or a leading slash', async () => {
+  const vault = buildVault({ 'AboutMe.md': 'me' });
+  for (const path of ['AboutMe.md', '/AboutMe.md', 'aboutme.md']) {
+    const add = await runVaultTool('append_to_note', { path, text: ' more' }, ctxFor(vault));
+    assert.equal(add.ok, false, path);
+    assert.match(add.detail, /read-only/);
+  }
+  const made = await runVaultTool('create_note', { path: 'ABOUTME.md', content: 'x' }, ctxFor(vault));
+  assert.equal(made.ok, false);
+  assert.equal(vault.notes.get('AboutMe.md'), 'me');
+  assert.equal(vault.notes.has('ABOUTME.md'), false);
+  const read = await runVaultTool('read_note', { path: 'AboutMe.md' }, ctxFor(vault));
+  assert.equal(read.ok, true, 'reading it is the point');
+});
+
 test('an unknown tool name fails cleanly rather than throwing', async () => {
   const result = await runVaultTool('delete_everything', {}, ctxFor(buildVault({})));
   assert.equal(result.ok, false);

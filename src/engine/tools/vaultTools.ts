@@ -14,6 +14,10 @@
  * the way the rest of this plugin's pure logic already is. */
 
 import { RESULT_OUTPUT_CAP } from '../../provider/tooling';
+import { isReadOnlyVaultFile } from '../../vault/vaultContext';
+
+const READ_ONLY = (path: string) =>
+  fail(`${path} is the person's own page and read-only: take it into account, but never change it. Tell them what you would add and let them write it.`);
 
 export interface NoteLike {
   path: string;
@@ -187,6 +191,7 @@ export async function runAppendToNote(ctx: VaultToolsContext, input: Record<stri
   const text = typeof input.text === 'string' ? input.text : '';
   if (!path) return fail('No path given.');
   if (!text) return fail('No text given.');
+  if (isReadOnlyVaultFile(path)) return READ_ONLY(path);
   const file = ctx.vault.getFileByPath(path);
   if (!file) return fail(`No note at ${path}. Use create_note to make a new one.`);
   try {
@@ -203,6 +208,7 @@ export async function runCreateNote(ctx: VaultToolsContext, input: Record<string
   const path = normalizePath(input.path);
   const content = typeof input.content === 'string' ? input.content : '';
   if (!path) return fail('No path given.');
+  if (isReadOnlyVaultFile(path)) return READ_ONLY(path);
   if (ctx.vault.getFileByPath(path)) return fail(`A note already exists at ${path}.`);
   try {
     await ctx.vault.create(path, content);
