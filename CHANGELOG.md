@@ -3,6 +3,14 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.22.3
+
+- **Voice calls start** (Tom, 2026-11-29: "I've added the elevenlabs key, but a call is not working"). Three things stopped them, each checked against ElevenLabs with a real call:
+  - Set up failed with "English Agents must use turbo or flash v2": the agent's main language is English, so its voice model is now Flash v2. Every other language a bot may speak is a language preset, which ElevenLabs runs on Flash v2.5 by itself, so a bot set to German still starts. A bot on Auto-detect follows the person's language through ElevenLabs' language detection.
+  - The call's address carried an extra `source` that made ElevenLabs refuse the connection; the signed address is now used as it is.
+  - The first message carried a `source_info` ElevenLabs does not know, and it closed the call (1008); it is gone.
+- Set up keeps the `ask_bot` tool as soon as ElevenLabs makes it, so a failed step no longer leaves another one in the account. The agent version is 2: an existing agent is updated in place.
+
 ## 0.22.2
 
 - **The API keys link looks like a link** in every theme: underlined, in the text colour. In INKLINE it read as plain text.
