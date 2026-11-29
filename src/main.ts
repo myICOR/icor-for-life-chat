@@ -10,7 +10,7 @@
  * Independent implementation from a behavioural specification; no code is
  * inherited from any other repository. */
 
-import { FileSystemAdapter, Menu, Notice, Platform, Plugin, TFile } from 'obsidian';
+import { FileSystemAdapter, Menu, Notice, Platform, Plugin, TFile, normalizePath } from 'obsidian';
 import type { WorkspaceLeaf } from 'obsidian';
 /* `node:os` is NOT imported at module scope on purpose (2026-09-06, mobile
  * hardening): this file is the plugin's entry point, loaded on every
@@ -18,7 +18,10 @@ import type { WorkspaceLeaf } from 'obsidian';
  * top-of-file `import` would `require('node:os')` the instant the plugin
  * loads; the `get homeDir()` getter below defers that call and never makes
  * it off the desktop, where `Platform.isDesktopApp` guards it. */
-import { INK_PLUGIN_ATTR, INK_PLUGIN_NAME, VIEW_TYPE_CHAT, VIEW_TYPE_SUBAGENT } from './constants';
+import { BOT_SESSIONS_FILE, INK_PLUGIN_ATTR, INK_PLUGIN_NAME, VIEW_TYPE_BOTS, VIEW_TYPE_BOT_DETAILS, VIEW_TYPE_CHAT, VIEW_TYPE_SUBAGENT } from './constants';
+import { BotRegistry } from './bots/registry';
+import { BotsView, NewBotModal } from './view/BotsView';
+import { BotDetailsView } from './view/BotDetailsView';
 import { SubagentView } from './view/SubagentView';
 import { SubagentBus } from './state/subagents';
 import { ReplyActionRegistry } from './view/actions';
@@ -35,8 +38,8 @@ import { routeChatLeaf } from './view/leafRoute';
 import { terminalHoldsSession, terminalLeafFor } from './view/handoff';
 import { ChatSettingsTab } from './settings/SettingsTab';
 import { DEFAULT_SETTINGS, archiveRoot, pathSettingKey, settingsFrom } from './model/settings';
-import { detectDatabasesRoom } from './vault/databases';
-import { ARCHIVE_FOLDER_LEGACY } from './constants';
+import { detectAiFolder, detectDatabasesRoom } from './vault/databases';
+import { ARCHIVE_FOLDER_LEGACY, ARCHIVE_SUBFOLDER_DATABASES } from './constants';
 import { offerInstall } from './provider/install';
 import type { ChatSettings } from './model/settings';
 import type { ModelChoice } from './model/types';
@@ -128,6 +131,10 @@ export default class IcorChatPlugin extends Plugin {
    * `remoteControl/held.ts` for the pure parsing/lookup this wraps. */
   readonly remoteControlHeld = new Set<string>();
 
+  /* THE BOTS of this vault (src/bots/): one folder each in the AI folder's
+     Bots folder, read from their files and kept current. Set in onload. */
+  bots!: BotRegistry;
+
   override async onload(): Promise<void> {
     // BEFORE loadSettings: `settingsFrom` copies every stored field into
     // memory, and a plaintext key it copied would be written straight back
@@ -152,8 +159,24 @@ export default class IcorChatPlugin extends Plugin {
     }
     void this.refreshDetections();
 
+    this.bots = new BotRegistry(this.app, normalizePath(`${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/${BOT_SESSIONS_FILE}`));
     this.registerView(VIEW_TYPE_CHAT, (leaf) => new ChatView(leaf, this));
     this.registerView(VIEW_TYPE_SUBAGENT, (leaf) => new SubagentView(leaf, this));
+    this.registerView(VIEW_TYPE_BOTS, (leaf) => new BotsView(leaf, this));
+    this.registerView(VIEW_TYPE_BOT_DETAILS, (leaf) => new BotDetailsView(leaf, this));
+
+    this.addCommand({ id: 'open-bots', name: 'Open bots', callback: () => void this.revealBots() });
+    this.addCommand({ id: 'new-bot', name: 'New bot', callback: () => new NewBotModal(this).open() });
+    this.addCommand({
+      id: 'talk-to-lead',
+      name: 'Talk to the lead bot',
+      checkCallback: (checking) => {
+        const lead = this.bots.lead;
+        if (!lead) return false;
+        if (!checking) void this.openBot(lead.id);
+        return true;
+      },
+    });
 
     this.addCommand({
       id: 'open-chat',
@@ -274,7 +297,10 @@ export default class IcorChatPlugin extends Plugin {
 
     // An in-place upgrade from a build that injected into the file tree
     // leaves its node behind, and its stylesheet is gone.
-    this.app.workspace.onLayoutReady(() => this.sweepRetiredLauncher());
+    this.app.workspace.onLayoutReady(() => {
+      this.sweepRetiredLauncher();
+      void this.startBots();
+    });
   }
 
   override onunload(): void {
@@ -505,6 +531,13 @@ export default class IcorChatPlugin extends Plugin {
    * this file has no standing to make. */
   private async openLauncherMenu(at: { x: number; y: number }): Promise<void> {
     const menu = new Menu();
+    const lead = this.bots.lead;
+    if (lead) {
+      menu.addItem((item) => item.setTitle(`Talk to ${lead.name}`).setIcon('star').setSection('bots').onClick(() => void this.openBot(lead.id)));
+    }
+    if (this.bots.bots.length) {
+      menu.addItem((item) => item.setTitle('Bots').setIcon('bot').setSection('bots').onClick(() => void this.revealBots()));
+    }
     /* One start entry per runtime detection found. With one runtime the entry
        keeps its old name; with two, each names its runtime, and the settings
        default is listed first. */
@@ -687,11 +720,17 @@ export default class IcorChatPlugin extends Plugin {
 
   /** Where conversations are saved right now. */
   archiveFolder(): string {
-    return archiveRoot(this.settings, this.legacyArchiveDetected, this.databasesRoom);
+    return archiveRoot(this.settings, this.legacyArchiveDetected, this.databasesRoom, detectAiFolder(this.app), this.databasesArchiveExists);
+  }
+
+  /** True when an ICOR for Life vault already saved conversations into `<Databases>/AI Sessions`. */
+  private get databasesArchiveExists(): boolean {
+    const databases = this.databasesRoom;
+    return databases !== null && this.app.vault.getAbstractFileByPath(`${databases}/${ARCHIVE_SUBFOLDER_DATABASES}`) !== null;
   }
 
   defaultArchiveFolder(): string {
-    return archiveRoot({ ...this.settings, archiveFolder: '' }, this.legacyArchiveDetected, this.databasesRoom);
+    return archiveRoot({ ...this.settings, archiveFolder: '' }, this.legacyArchiveDetected, this.databasesRoom, detectAiFolder(this.app), this.databasesArchiveExists);
   }
 
   /* THE CHAT OPENS IN THE RIGHT SIDEBAR, beside the planner tray - Tom,
@@ -808,6 +847,84 @@ export default class IcorChatPlugin extends Plugin {
       if (resumeSessionId && route.kind !== 'reveal') await view.resume(resumeSessionId);
       view.focusComposer();
     }
+  }
+
+  /* ----------------------------------------------------------------- bots */
+
+  /** Read the bots, and give a vault that has some its Bots tab beside Files. */
+  private async startBots(): Promise<void> {
+    await this.bots.start((ref) => this.registerEvent(ref));
+    if (this.bots.bots.length && this.app.workspace.getLeavesOfType(VIEW_TYPE_BOTS).length === 0) {
+      await this.app.workspace.getLeftLeaf(false)?.setViewState({ type: VIEW_TYPE_BOTS, active: false });
+    }
+  }
+
+  /** The Bots tab, in the left sidebar. */
+  async revealBots(): Promise<void> {
+    let leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_BOTS)[0] ?? null;
+    if (!leaf) {
+      leaf = this.app.workspace.getLeftLeaf(false);
+      await leaf?.setViewState({ type: VIEW_TYPE_BOTS, active: true });
+    }
+    if (leaf) await this.app.workspace.revealLeaf(leaf);
+  }
+
+  /**
+   * A BOT'S ONE CONVERSATION, as a tab in the main area: the tab that has it
+   * is shown; otherwise a new tab resumes the session the bot holds on this
+   * computer, or starts fresh and carries on from its notes.
+   */
+  async openBot(id: string): Promise<void> {
+    const bot = this.bots.byId(id);
+    if (!bot) {
+      new Notice('That bot is no longer in the bots folder.');
+      return;
+    }
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_CHAT)) {
+      if (leaf.view instanceof ChatView && leaf.view.heldBotId === id) {
+        await this.app.workspace.revealLeaf(leaf);
+        this.app.workspace.setActiveLeaf(leaf, { focus: true });
+        leaf.view.focusComposer();
+        this.bots.markRead(id);
+        return;
+      }
+    }
+    const held = this.bots.sessions[id];
+    let resumeSessionId: string | null = null;
+    let provider: ProviderId = this.settings.defaultProvider;
+    const runtime = held ? providerFor(held.provider) : null;
+    if (held && runtime && this.detections[runtime.id]?.found === true) {
+      const exists = runtime.store ? await runtime.store.exists(held.sessionId, this.vaultPath) : false;
+      if (exists && !terminalHoldsSession(this.app, held.sessionId)) {
+        resumeSessionId = held.sessionId;
+        provider = runtime.id;
+      }
+    }
+    const leaf = this.app.workspace.getLeaf('tab');
+    await leaf.setViewState({
+      type: VIEW_TYPE_CHAT,
+      active: true,
+      state: resumeSessionId ? { bot: id, provider, resumeSessionId } : { bot: id, provider },
+    });
+    await this.app.workspace.revealLeaf(leaf);
+    const view = leaf.view;
+    if (view instanceof ChatView) {
+      if (resumeSessionId) await view.resume(resumeSessionId);
+      view.focusComposer();
+    }
+    this.bots.markRead(id);
+  }
+
+  /** A bot's details, in the right sidebar. */
+  async openBotDetails(id: string): Promise<void> {
+    let leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_BOT_DETAILS)[0] ?? null;
+    if (leaf?.view instanceof BotDetailsView) {
+      leaf.view.showBot(id);
+    } else {
+      leaf = this.app.workspace.getRightLeaf(false);
+      await leaf?.setViewState({ type: VIEW_TYPE_BOT_DETAILS, active: true, state: { bot: id } });
+    }
+    if (leaf) await this.app.workspace.revealLeaf(leaf);
   }
 
   /**

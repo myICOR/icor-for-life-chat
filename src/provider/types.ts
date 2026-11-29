@@ -189,6 +189,14 @@ export interface SessionConfig {
    * only by the Claude provider; every other provider ignores it.
    */
   allowEnvApiKey?: boolean;
+  /**
+   * A bot's own instructions (its role and memory, src/bots/instructions.ts),
+   * added after the runtime's own. Absent for a plain chat, which keeps the
+   * rule that the plugin sends no instructions of its own.
+   */
+  instructions?: string;
+  /** Helpers the session may hand work to: the lead bot gets every other bot here. */
+  agents?: Record<string, { description: string; prompt: string; model?: string }>;
 }
 
 export interface SessionHooks {

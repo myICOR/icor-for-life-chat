@@ -68,6 +68,11 @@ import type { Attachment } from './composer/Composer';
 import type IcorChatPlugin from '../main';
 import type { ActionTarget } from './stream/StreamRenderer';
 import { bindActions } from './actions';
+import type { Bot } from '../bots/format';
+import { RECENT_CAP, botInstructions, firstMessagePreamble, leadAgents } from '../bots/instructions';
+import type { LeadAgent } from '../bots/instructions';
+import type { LoggedTurn } from '../bots/conversation';
+import { BotFace } from '../bots/faceView';
 import type { ReplyAction, ReplyActionContext } from './actions';
 
 /** The newest slice of a stored conversation painted on resume. */
@@ -224,6 +229,17 @@ export class ChatView extends ItemView {
   /** What the vault says about itself (AGENTS.md, skills, schema), read on
    * open and again before the first own-key message of a conversation. */
   private vaultContext: VaultContext = EMPTY_VAULT_CONTEXT;
+  /* THE BOT this tab talks to, by its folder's name in the Bots folder; null
+     for a plain chat. A bot has one ongoing conversation: its id rides the
+     leaf state with the session id, and its words go into its own notes. */
+  private botId: string | null = null;
+  /** The bot's instructions and the lead's helpers, read from its files before the session starts. */
+  private botContext: { instructions: string; agents: Record<string, LeadAgent> | null } | null = null;
+  /** Codex takes no extra instructions: the bot's words travel ahead of the first message instead. */
+  private botPreambleOwed = false;
+  /** How many transcript entries are already in the bot's conversation notes. */
+  private botLogged = 0;
+  private botFace: BotFace | null = null;
 
   constructor(leaf: WorkspaceLeaf, private readonly plugin: IcorChatPlugin) {
     super(leaf);
@@ -308,11 +324,21 @@ export class ChatView extends ItemView {
   }
 
   override getDisplayText(): string {
-    return 'AI chat';
+    return this.bot?.name ?? 'AI chat';
   }
 
   override getIcon(): string {
-    return 'messages-square';
+    return this.botId ? 'bot' : 'messages-square';
+  }
+
+  /** The bot this tab talks to, as its files say now; null for a plain chat. */
+  get bot(): Bot | null {
+    return this.plugin.bots.byId(this.botId);
+  }
+
+  /** The bot's id, for the router that opens one tab per bot. */
+  get heldBotId(): string | null {
+    return this.botId;
   }
 
   /**
@@ -417,11 +443,13 @@ export class ChatView extends ItemView {
     this.composer?.setModeDetail(this.runtime?.modeLabel?.(this.permissionMode) ?? null);
     if (!this.runtime) this.requireRuntime();
     this.stream.renderEmptyState();
+    this.renderBotIntro();
     this.renderPins();
     /* Not awaited: the pane opens on the vault's own timing, and the empty
        state names what the vault holds when the adapter answers. */
     void this.refreshVaultContext();
     void this.fillResumeRows();
+    this.registerEvent(this.plugin.bots.on('changed', () => this.onBotsChanged()));
     /* THE IN-PANE ROW FIRST, so it is the first child of `.aic-root` and the
        host actions' click handlers exist by the time either surface can
        reach them. `pane.root` (== `this.contentEl`) is emptied and rebuilt
@@ -474,12 +502,18 @@ export class ChatView extends ItemView {
       this.app.workspace.on('active-leaf-change', (leaf) => {
         const view = leaf?.view;
         if (view instanceof MarkdownView) this.lastMarkdownView = view;
-        if (leaf === this.leaf) this.clearFinishBadge();
+        if (leaf === this.leaf) {
+          this.clearFinishBadge();
+          if (this.botId) this.plugin.bots.markRead(this.botId);
+        }
         this.refreshContext();
       }),
     );
     this.registerDomEvent(window, 'focus', () => {
-      if (this.isBeingLookedAt()) this.clearFinishBadge();
+      if (this.isBeingLookedAt()) {
+        this.clearFinishBadge();
+        if (this.botId) this.plugin.bots.markRead(this.botId);
+      }
     });
     this.registerEvent(this.app.workspace.on('file-open', () => this.refreshContext()));
     this.registerDomEvent(document, 'selectionchange', () => this.refreshContext());
@@ -1135,6 +1169,7 @@ export class ChatView extends ItemView {
     return {
       resumeSessionId: this.store.state.sessionId ?? this.resumeSessionId,
       provider: this.provider,
+      ...(this.botId ? { bot: this.botId } : {}),
       pins: pinsToState(this.pins),
       ...(this.continuedFrom ? { continuedFrom: this.continuedFrom } : {}),
       ...(this.remoteControlHandedOff
@@ -1214,6 +1249,13 @@ export class ChatView extends ItemView {
         this.resumeSessionId = null;
         arrivedId = null;
         new Notice(missingProviderMessage(id));
+      }
+    }
+    if (state && typeof state === 'object' && 'bot' in state) {
+      const id = (state as { bot?: unknown }).bot;
+      if (typeof id === 'string' && id && !this.botId) {
+        this.botId = id;
+        this.renderBotIntro();
       }
     }
     if (state && typeof state === 'object' && 'handover' in state) {
@@ -1438,6 +1480,8 @@ export class ChatView extends ItemView {
 
   /** Recent conversations for THIS vault only. Never machine-wide. */
   private async fillResumeRows(): Promise<void> {
+    // A bot has one conversation; the runtime's list of other sessions is not its.
+    if (this.botId) return;
     const sessions = (await this.sessionStore?.list(this.plugin.vaultPath, 6)) ?? [];
     if (!this.stream || !this.stream.isEmpty) return;
     this.stream.renderResumeRows(sessions, (sessionId) => void this.resume(sessionId));
@@ -1494,6 +1538,9 @@ export class ChatView extends ItemView {
       stream: null,
     });
     await this.replay(sessionId);
+    // What the replay painted is already in the bot's notes.
+    this.botLogged = this.transcript.length;
+    if (this.botId) await this.prepareBot(false);
     const session = this.ensureSession();
     if (session) {
       session.start();
@@ -1697,6 +1744,8 @@ export class ChatView extends ItemView {
       // session has connected) is the fact to show in Settings and the chat
       // header - see `provider/claude/authSource.ts`.
       allowEnvApiKey: settings.allowEnvApiKey,
+      ...(this.botContext ? { instructions: this.botContext.instructions } : {}),
+      ...(this.botContext?.agents ? { agents: this.botContext.agents } : {}),
     };
     const hooks: SessionHooks = {
         onEvent: (event) => this.store.apply(event),
@@ -1738,6 +1787,7 @@ export class ChatView extends ItemView {
        still owed: once it has travelled, a send never waits on the adapter
        again. Both engines pass through here, so neither needs its own read. */
     if (this.engine === 'own-key') return this.submitOwnKey(text, attachments);
+    if (this.botId && !this.session) await this.prepareBot(this.resumeSessionId === null && this.store.state.sessionId === null);
     const session = this.ensureSession();
     if (!session) {
       this.composer?.setStreaming(false);
@@ -1793,7 +1843,13 @@ export class ChatView extends ItemView {
     this.pins = pinFirstPrompt(this.pins, { key: String(index), text, index });
     this.renderPins();
     this.refreshContext();
-    session.send(withContext(text, ctx, refs), images);
+    const outgoing = withContext(text, ctx, refs);
+    if (this.botPreambleOwed && this.botContext) {
+      this.botPreambleOwed = false;
+      session.send(firstMessagePreamble(this.botContext.instructions, outgoing), images);
+    } else {
+      session.send(outgoing, images);
+    }
     this.scrollToBottom();
   }
 
@@ -1891,7 +1947,11 @@ export class ChatView extends ItemView {
      * their working directory; this engine has no runtime underneath it, so
      * the plugin hands them over (`src/vault/vaultContext.ts`). */
     await this.refreshVaultContext();
-    const system = vaultSystemPrompt(this.vaultContext, MOBILE_TOOLS.map((tool) => tool.name));
+    let system = vaultSystemPrompt(this.vaultContext, MOBILE_TOOLS.map((tool) => tool.name));
+    if (this.botId) {
+      if (!this.botContext) await this.prepareBot(this.ownKeyHistory.length === 0);
+      if (this.botContext) system = `${system}\n\n${this.botContext.instructions}`;
+    }
     const controller = new AbortController();
     this.ownKeyAbort = controller;
     this.composer?.setStreaming(true);
@@ -2057,8 +2117,105 @@ export class ChatView extends ItemView {
       this.renderChips();
       void this.archive();
     }
+    this.trackBot(event);
     this.statusline?.render(this.store.state);
     this.scrollToBottom();
+  }
+
+  /* ----------------------------------------------------------------- bots */
+
+  /** The bot's words for this session, read from its files. `fresh`: no working session to resume. */
+  private async prepareBot(fresh: boolean): Promise<void> {
+    const bot = this.bot;
+    if (!bot) return;
+    const registry = this.plugin.bots;
+    const memory = await registry.readMemory(bot);
+    const recent = fresh ? await registry.readRecent(bot, RECENT_CAP) : '';
+    const instructions = botInstructions({ bot, memory, recent, others: registry.bots.filter((b) => b.id !== bot.id) });
+    const agents = bot.lead && this.engine !== 'own-key' && this.provider === 'claude' ? leadAgents(bot, registry.bots) : null;
+    this.botContext = { instructions, agents };
+    this.botPreambleOwed = fresh && this.engine !== 'own-key' && this.provider === 'codex';
+  }
+
+  /** What the bot is doing, for the Bots tab and its face here; its words, into its notes. */
+  private trackBot(event: ChatEvent): void {
+    const id = this.botId;
+    if (!id) return;
+    const registry = this.plugin.bots;
+    if (event.kind === 'session' && event.sessionId && this.engine !== 'own-key') {
+      void registry.rememberSession(id, { provider: this.provider, sessionId: event.sessionId });
+    }
+    if (event.stream !== null) return;
+    switch (event.kind) {
+      case 'user-turn':
+      case 'text-open':
+      case 'tool-call':
+      case 'tool-approval-resolved':
+        registry.setActivity(id, { state: 'work' });
+        break;
+      case 'thinking-open':
+        registry.setActivity(id, { state: 'think' });
+        break;
+      case 'tool-approval':
+        registry.setActivity(id, { state: 'need', reason: event.purpose || event.name });
+        break;
+      case 'tool-question':
+        registry.setActivity(id, { state: 'need', reason: 'A question for you' });
+        break;
+      case 'turn-end':
+      case 'aborted':
+        registry.setActivity(id, { state: 'idle' }, event.kind === 'turn-end' && !this.isBeingLookedAt());
+        void this.logBotTurns();
+        break;
+      case 'error':
+        registry.setActivity(id, { state: 'sad', reason: 'Something went wrong' });
+        void this.logBotTurns();
+        break;
+      default:
+        return;
+    }
+    this.botFace?.setState(registry.activity.get(id)?.state ?? 'idle');
+  }
+
+  /** New turns into the bot's conversation notes, one note per day, appended. */
+  private async logBotTurns(): Promise<void> {
+    const bot = this.bot;
+    if (!bot) return;
+    const fresh = this.transcript.slice(this.botLogged);
+    if (fresh.length === 0) return;
+    this.botLogged = this.transcript.length;
+    const turns: LoggedTurn[] = fresh.map((t) => ({ role: t.role, text: t.text, at: t.at }));
+    try {
+      await this.plugin.bots.appendConversation(bot, turns, this.engine === 'own-key' ? 'own-key' : this.provider);
+    } catch (error) {
+      new Notice(`Could not save ${bot.name}'s conversation: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /** A bot's chat opens on its face and name. */
+  private renderBotIntro(): void {
+    const bot = this.bot;
+    if (!bot || !this.stream) return;
+    this.stream.renderBotEmpty((head) => {
+      this.botFace?.destroy();
+      this.botFace = null;
+      const faceEl = head.createDiv({ cls: 'aic-bot-head__face' });
+      if (bot.avatar) {
+        const file = this.app.vault.getAbstractFileByPath(bot.avatar);
+        if (file instanceof TFile) faceEl.createEl('img', { attr: { src: this.app.vault.getResourcePath(file), alt: '' } });
+      } else {
+        this.botFace = new BotFace(faceEl, { name: bot.name, shape: bot.face, eyes: bot.eyes }, 72, this.plugin.bots.activity.get(bot.id)?.state ?? 'idle');
+      }
+      head.createDiv({ cls: 'aic-bot-head__name', text: bot.name });
+      if (bot.description) head.createDiv({ cls: 'aic-bot-head__desc', text: bot.description });
+      if (!bot.role) head.createDiv({ cls: 'aic-bot-head__hint', text: 'Say hello: it starts by asking what it should take off your plate.' });
+    });
+    (this.leaf as unknown as { updateHeader?: () => void }).updateHeader?.();
+  }
+
+  private onBotsChanged(): void {
+    if (!this.botId) return;
+    this.renderBotIntro();
   }
 
   /* ----------------------------------------------------------- follow-ups */
@@ -2158,6 +2315,8 @@ export class ChatView extends ItemView {
 
   /** Rewritten in full after every completed turn: idempotent and cheap. */
   private async archive(): Promise<void> {
+    // A bot's conversation is kept in its own notes, turn by turn (logBotTurns).
+    if (this.botId) return;
     if (!this.plugin.settings.archiveEnabled || this.archiving) return;
     if (this.transcript.length === 0 || this.sessionIds.length === 0) return;
     this.archiving = true;

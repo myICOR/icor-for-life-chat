@@ -6,7 +6,7 @@
 
 /* ------------------------------------------------------------ 0.1 tokens */
 
-.aic-root, .aic-settings, .aic-menu, .aic-lightbox, .aic-ctx-modal {
+.aic-root, .aic-settings, .aic-menu, .aic-lightbox, .aic-ctx-modal, .aic-bots, .aic-bot-details, .aic-face {
   /* SIXTH room split, and the loudest of the six. A single
      fallback here painted the INK room's #FF5A2D in BOTH stock rooms, so on
      stock light the focus ring measured 2.80:1 against the composer card on 52
@@ -2819,3 +2819,104 @@
 }
 
 /* ==== END REGION Q1 ==== */
+
+
+/* ==== REGION B1: the bots (0.18) ====
+   Faces are one hairline in the text colour: the shape tells the bots apart,
+   never a colour. The marker shows only while a bot works (the dot laps its
+   line, the thought cloud) or needs you (the line pulses into it). An unread
+   answer is a dot in the paper colour. Ported from AYNIC 2.0's faces.css. */
+
+.aic-face { display: inline-block; flex: none; overflow: visible; vertical-align: middle; color: inherit; --aic-face-thin: 0.9; --aic-face-need: 0%; }
+.aic-face__ln { fill: none; stroke: color-mix(in srgb, var(--aic-marker) var(--aic-face-need), currentColor); stroke-width: calc(var(--aic-face-sw, 1px) * var(--aic-face-thin)); vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
+.aic-face__pu { fill: currentColor; transform-box: fill-box; transform-origin: center; transition: transform 240ms var(--aic-ease); }
+.aic-face__arc, .aic-face__lid { fill: none; stroke: currentColor; stroke-width: calc(var(--aic-face-sw, 1px) * var(--aic-face-thin)); vector-effect: non-scaling-stroke; stroke-linecap: round; opacity: 0; transition: opacity 160ms var(--aic-ease); }
+.aic-face__fig.is-rest .aic-face__pu, .aic-face__fig.is-happy .aic-face__pu { transform: scaleY(0.001); }
+.aic-face__fig.is-rest .aic-face__lid, .aic-face__fig.is-happy .aic-face__arc { opacity: 1; }
+.aic-face__bubble { fill: none; stroke: var(--aic-marker); stroke-width: calc(var(--aic-face-sw, 1px) * 1.2); opacity: 0; transition: opacity 240ms var(--aic-ease); }
+.aic-face__bubble * { vector-effect: non-scaling-stroke; transform-box: fill-box; }
+.aic-face__fig.deep .aic-face__bubble { opacity: 1; }
+.aic-face__fig.deep .aic-face__cl { transform-origin: 12% 88%; animation: aic-face-grow 1.6s var(--aic-ease) 120ms both; }
+@keyframes aic-face-grow { from { opacity: 0; transform: scale(0.15); } 12% { opacity: 1; } to { opacity: 1; transform: scale(1); } }
+.aic-face__mk { fill: var(--aic-marker); }
+.aic-face__tail { fill: none; stroke: var(--aic-marker); stroke-width: calc(var(--aic-face-sw, 1px) * 1.6); vector-effect: non-scaling-stroke; stroke-linecap: round; }
+.aic-face__fig:not(.is-work) .aic-face__mk, .aic-face__fig:not(.is-work) .aic-face__tail { display: none; }
+.aic-face__brow, .aic-face__tear { fill: none; stroke: currentColor; stroke-width: calc(var(--aic-face-sw, 1px) * var(--aic-face-thin) * 0.9); vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; opacity: 0; transition: opacity 160ms var(--aic-ease); }
+.aic-face__fig.is-angry .is-angry, .aic-face__fig.is-sad .is-sad, .aic-face__fig.is-confused .is-confused { opacity: 1; }
+.aic-face__fig.is-angry .aic-face__pu { transform: scaleY(0.6); }
+.aic-face__fig.is-sad .aic-face__pu { transform: scaleY(0.82); }
+.aic-face__tear { transform-box: fill-box; }
+.aic-face__fig.is-sad .aic-face__tear { animation: aic-face-tear 2.4s ease-in infinite; }
+@keyframes aic-face-tear { 0% { opacity: 0; transform: translateY(0) scale(0.6); } 18% { opacity: 1; transform: translateY(0) scale(1); } 70% { opacity: 1; } 100% { opacity: 0; transform: translateY(240%) scale(1); } }
+/* A small face that needs you: the line in the marker (no room to pulse). */
+.aic-face__fig.is-need .aic-face__ln { --aic-face-need: 100%; }
+@media (prefers-reduced-motion: reduce) {
+  .aic-face__fig.deep .aic-face__cl, .aic-face__fig.is-sad .aic-face__tear { animation: none; opacity: 1; }
+}
+
+/* The Bots tab. */
+.aic-bots { padding: 8px 8px 24px; color: var(--aic-paper); font-family: var(--aic-body); }
+.aic-bots__bar { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 8px; }
+.aic-bots__title { font-family: var(--aic-mono); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--aic-dim); }
+.aic-bots__lead { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 8px 16px; border-radius: 8px; cursor: pointer; text-align: center; }
+.aic-bots__lead:hover, .aic-bot-row:hover { background-color: var(--aic-wash, var(--background-modifier-hover)); }
+.aic-bots__lead:focus-visible, .aic-bot-row:focus-visible { outline: 1px solid var(--aic-marker); outline-offset: -1px; }
+.aic-bots__lead-face { position: relative; width: 80px; height: 80px; }
+.aic-bots__star { position: absolute; right: -4px; bottom: -4px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background-color: var(--aic-surface); border: 1px solid var(--aic-hairline-emphasis); color: var(--aic-paper); }
+.aic-bots__star svg { width: 12px; height: 12px; }
+.aic-bots__lead-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-ui-small); }
+.aic-bots__lead-sub { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-ui-smaller); color: var(--aic-dim); }
+.aic-bots__lead .aic-bots__dot { position: absolute; top: 0; right: 0; }
+.aic-bots__nolead { padding: 8px 4px 16px; font-size: var(--font-ui-smaller); color: var(--aic-dim); }
+.aic-bots__group { margin-top: 8px; }
+.aic-bots__heading { display: flex; align-items: center; gap: 4px; padding: 8px 4px 4px; font-size: var(--font-ui-smaller); color: var(--aic-dim); cursor: pointer; }
+.aic-bots__heading.is-quiet { margin-top: 16px; }
+.aic-bots__heading.is-drop, .aic-bot-row.is-drop { box-shadow: inset 0 2px 0 var(--aic-marker); }
+.aic-bots__heading.is-dragging, .aic-bot-row.is-dragging { opacity: 0.5; }
+.aic-bots__chevron { display: inline-flex; width: 12px; height: 12px; }
+.aic-bots__chevron svg { width: 12px; height: 12px; }
+.aic-bot-row { position: relative; display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: 8px; cursor: pointer; }
+.aic-bot-row__face { flex: none; width: 40px; height: 40px; }
+.aic-bot-row__text { flex: 1; min-width: 0; }
+.aic-bot-row__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-ui-medium); }
+.aic-bot-row__sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-ui-smaller); color: var(--aic-dim); }
+.aic-bot-row.is-need .aic-bot-row__sub { color: var(--aic-marker-text); }
+.aic-bot-row__side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: none; }
+.aic-bot-row__day { font-size: var(--font-ui-smaller); color: var(--aic-faint); }
+.aic-bot-row__more { position: absolute; right: 4px; top: 4px; opacity: 0; }
+.aic-bot-row:hover .aic-bot-row__more, .aic-bot-row__more:focus-visible { opacity: 1; }
+.aic-bots__dot { width: 8px; height: 8px; border-radius: 50%; background-color: transparent; }
+.aic-bots__dot.is-on { background-color: var(--aic-paper); }
+.aic-bots__avatar { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+.has-avatar { border-radius: 50%; box-shadow: 0 0 0 1px var(--aic-hairline); }
+.aic-bot-row.is-working .has-avatar, .aic-bots__lead .has-avatar.is-working { box-shadow: 0 0 0 2px var(--aic-marker); }
+.aic-bot-row.is-need .has-avatar { box-shadow: 0 0 0 2px var(--aic-marker); }
+.aic-bots__empty { display: flex; flex-direction: column; gap: 8px; padding: 24px 8px; }
+.aic-bots__empty-line { font-size: var(--font-ui-medium); }
+.aic-bots__empty-hand { font-size: var(--font-ui-smaller); color: var(--aic-dim); }
+
+/* A bot's chat opens on the bot. */
+.aic-empty.aic-empty--bot > .aic-kicker, .aic-empty.aic-empty--bot > .aic-empty-display, .aic-empty.aic-empty--bot > .aic-empty-hand { display: none; }
+.aic-bot-head { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 32px 0 16px; text-align: center; }
+.aic-bot-head__face { width: 72px; height: 72px; color: var(--aic-paper); }
+.aic-bot-head__face img { width: 72px; height: 72px; border-radius: 50%; object-fit: cover; }
+.aic-bot-head__name { font-family: var(--aic-display); font-size: 20px; color: var(--aic-paper); }
+.aic-bot-head__desc { font-size: var(--font-ui-small); color: var(--aic-dim); }
+.aic-bot-head__hint { font-family: var(--aic-hand); color: var(--aic-hand-ink); }
+
+/* A bot's details. */
+.aic-bot-details { padding: 16px; color: var(--aic-paper); }
+.aic-bot-details__head { display: flex; flex-direction: column; align-items: center; gap: 8px; padding-bottom: 16px; }
+.aic-bot-details__face { width: 96px; height: 96px; }
+.aic-bot-details__name { font-family: var(--aic-display); font-size: 20px; }
+.aic-bot-details__tag { padding: 0 8px; border: 1px solid var(--aic-hairline-emphasis); border-radius: 999px; font-family: var(--aic-mono); font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--aic-dim); }
+.aic-bot-details__shapes { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 4px; padding: 8px 0 16px; }
+.aic-bot-details__shape { display: grid; place-items: center; height: 40px; padding: 0; background: none; border: 1px solid transparent; border-radius: 8px; color: var(--aic-paper); box-shadow: none; }
+.aic-bot-details__shape:hover { border-color: var(--aic-hairline); }
+.aic-bot-details__shape.is-on { border-color: var(--aic-marker); }
+.aic-bot-details__role { width: 100%; min-height: 160px; font-family: var(--aic-body); }
+.aic-bot-details__save { margin: 8px 0 16px; }
+.aic-bot-details__hint { padding-bottom: 8px; }
+.aic-bot-details__empty { padding: 24px 0; color: var(--aic-dim); }
+
+/* ==== END REGION B1 ==== */

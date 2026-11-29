@@ -89,3 +89,10 @@ export * from '../src/engine/secrets';
 /* The safety rules for untrusted model output and the archive. */
 export * from '../src/safety/untrusted';
 export * from '../src/safety/secrets';
+/* The bots (0.18): their files, their words, their conversation notes and
+ * their faces' geometry - all pure. */
+export * from '../src/bots/format';
+export * from '../src/bots/instructions';
+export * from '../src/bots/conversation';
+export { figureGeometry, FIGURE_SHAPES, EYE_STYLES } from '../src/bots/face';
+export { aiFolder } from '../src/vault/databases';

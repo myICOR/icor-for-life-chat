@@ -27,10 +27,11 @@ Everything the chat knows about how to work comes from the vault:
 
 - **`AGENTS.md`** at the vault root (or `CLAUDE.md` when there is no
   `AGENTS.md`): the principles and where things live.
-- **Skills**, one folder each in `_System/Skills/<name>/SKILL.md`: how to do a
-  piece of work, step by step. The copies in `.agents/skills/` and
-  `.claude/skills/` count too, so a vault set up before `_System/` existed
-  still works.
+- **`AboutMe.md`** beside it: who you are, how you write and what you believe.
+  Read-only for the assistant.
+- **Skills**, one folder each in `09 AI/Skills/<name>/SKILL.md`: how to do a
+  piece of work, step by step. A vault that still has `_System/Skills/` keeps
+  working, and the copies in `.agents/skills/` and `.claude/skills/` count too.
 - **`_System/schema.json`** (in older vaults `.icor-for-life/schema.json`):
   the top folders grouped by stage (Input, Control, Output; Refine has no
   folder), every type of note, its folder, its fields, the values a field
@@ -49,6 +50,45 @@ your own API key, the plugin reads the three files (through Obsidian's file
 adapter, which also reaches the older hidden folders Obsidian does not index)
 and sends them as the instructions with every message; the model reads a
 skill's full text when it needs it.
+
+## Bots
+
+**A bot is a chat with a name, a face, a role and a memory, and one
+conversation that never ends.** The Bots tab sits in the left sidebar beside
+Files, Search and Bookmarks. Click a bot and its chat opens as a tab, or the
+tab that already has it comes forward.
+
+- **The lead** sits on top with a star. You talk to it first. It knows your
+  other bots, can hand a piece of its work to one of them as a helper, and is
+  the one that makes new bots. There is one lead.
+- **Pinned, your sections, No section.** Right-click a bot (or use the dots on
+  hover) to pin it, move it, rename it, hide it or open its details. Drag rows
+  and section headings to reorder them.
+- **Faces.** Each bot is one line with two eyes, its shape picked from its name
+  or chosen on its details page. It moves only while the bot works, thinks or
+  needs you, and stays still with reduced motion. Use a picture of your own
+  instead if you like.
+- **Details** opens in the right sidebar: name, line, lead, pinned, section,
+  face or picture, the model per engine, and the role.
+- **A new bot** starts with a name and one line; in its first chat it asks a
+  few questions and writes its own role.
+
+**Everything is a file in your vault.** In an ICOR for Life vault the bots live
+in `09 AI/Bots/` (in any other vault in `AI/Bots/`), one folder each:
+
+- `BOT.md`: name, description, face, section, lead; the body is the role in
+  plain words. It reads like a Claude Code subagent file, so other tools can
+  use the same bot.
+- `Memory.md`: what only this bot keeps. The vault's `09 AI/Memory.md` is
+  shared by every bot.
+- `Conversation/YYYY/MM/YYYY-MM-DD <Bot> conversation.md`: the conversation,
+  one note a day, written as you talk. Always kept, whatever the saving
+  setting says.
+
+The engine's own session is resumed when you come back. When it cannot be
+(another computer, a reset), the bot carries on from its memory and the end of
+its conversation notes, and says so. Each bot that works is a session on your
+own plan, so a bot you are not talking to costs nothing.
 
 ## Before you start
 
@@ -144,7 +184,10 @@ There is no prompt box, because your vault already has one: its `AGENTS.md`.
 - **Runs the command line tool you already installed**, in your vault folder.
 - **Reads and writes notes in your vault**, with your permission, the same as
   you would.
-- **Saves your conversations** as notes in a folder you choose, once you turn saving on.
+- **Saves your conversations** as notes in a folder you choose, once you turn
+  saving on. In an ICOR for Life vault the default is `09 AI/Conversations/`.
+- **Writes your bots' files** in the Bots folder: their `BOT.md` when you change
+  one in the Bots tab or its details, and each bot's conversation notes.
 - **Saves a reply as a note** when you ask, in your Daily notes folder as
   `YYYY/MM/YYYYMMDDHHmm.md`: the folder Obsidian's Daily notes setting names,
   else `00 Daily Notes/` when the vault has it, else the vault root. A 2.x
