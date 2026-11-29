@@ -3,6 +3,10 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.25.1
+
+- **Eyes without pupils** (Tom, 2026-11-29: "dont add pupils (black dots) into the eyes"). The glint added in 0.25.0 is gone: drawn in the page colour, it read as a black pupil on a dark theme. The eyes keep their depth by narrowing as they turn.
+
 ## 0.25.0
 
 Faces (Tom, 2026-11-29: "the animated image of the bot should only show in the left sidebar … in other places just a static icon styled version … increase eye size and make them elliptic rather than dots with a 3D movement animation").
