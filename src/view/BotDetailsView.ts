@@ -5,6 +5,7 @@
  * keeps nothing. */
 
 import { FuzzySuggestModal, ItemView, Notice, Setting, TFile, TFolder } from 'obsidian';
+import type { FuzzyMatch } from 'obsidian';
 import type { WorkspaceLeaf } from 'obsidian';
 import { INK_PLUGIN_ATTR, INK_PLUGIN_NAME, VIEW_TYPE_BOT_DETAILS } from '../constants';
 import type IcorChatPlugin from '../main';
@@ -18,16 +19,32 @@ const IMAGE = /\.(png|jpe?g|gif|webp|svg|avif)$/i;
    those two assistants. A file that names one still draws it. */
 const RESERVED_SHAPES = new Set(['holista', 'squiggle']);
 
+/* Pictures as pictures (Tom, 2026-11-29): each row shows the picture, its name without the extension, the folder it
+   is in, and its type as a badge (PNG, SVG). The row is INKLINE's shared picker row (.ink-pick, 1.14.5), so every
+   picker in the suite can show its content the same way. Newest first; search still reads the whole path. */
 class ImagePicker extends FuzzySuggestModal<TFile> {
   constructor(plugin: IcorChatPlugin, private readonly picked: (file: TFile) => void) {
     super(plugin.app);
     this.setPlaceholder('Pick a picture from the vault');
+    this.modalEl.addClass('ink-pick-modal');
+    this.limit = 60;
   }
   getItems(): TFile[] {
-    return this.app.vault.getFiles().filter((f) => IMAGE.test(f.path));
+    return this.app.vault.getFiles().filter((f) => IMAGE.test(f.path)).sort((a, b) => b.stat.mtime - a.stat.mtime);
   }
   getItemText(file: TFile): string {
     return file.path;
+  }
+  override renderSuggestion(match: FuzzyMatch<TFile>, el: HTMLElement): void {
+    const file = match.item;
+    const row = el.createDiv({ cls: 'ink-pick' });
+    const thumb = row.createDiv({ cls: 'ink-pick__thumb' });
+    thumb.createEl('img', { attr: { src: this.app.vault.getResourcePath(file), alt: '', loading: 'lazy', decoding: 'async' } });
+    const text = row.createDiv({ cls: 'ink-pick__text' });
+    text.createDiv({ cls: 'ink-pick__name', text: file.basename });
+    const folder = file.parent && file.parent.path !== '/' ? file.parent.path : '';
+    if (folder) text.createDiv({ cls: 'ink-pick__path', text: folder });
+    row.createSpan({ cls: 'ink-pick__badge', text: file.extension.toUpperCase() });
   }
   onChooseItem(file: TFile): void {
     this.picked(file);
