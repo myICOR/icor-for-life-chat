@@ -181,8 +181,9 @@ export function figureGeometry(name: string, shape: string | null | undefined, p
   const sh = shape && S[shape] ? shape : 'rosette';
   const [raw, [ex, ey, gap], ef = 1] = S[sh]!();
   const r = rng(name || sh, 2);
-  const style = (eyeStyle && (EYE_STYLES as readonly string[]).includes(eyeStyle) ? eyeStyle : sh === 'pixel' ? 'square' : sh === 'holista' ? 'wide' : pick(r, ['dot', 'dot', 'tall', 'wide', 'small'])) as EyeStyleName;
-  const size = lerp(2.5, 3.1, r()) * ef;
+  // Oval eyes unless a bot chose others, and larger (Tom, 2026-11-29: "increase eye size and make them elliptic rather than dots").
+  const style = (eyeStyle && (EYE_STYLES as readonly string[]).includes(eyeStyle) ? eyeStyle : sh === 'pixel' ? 'square' : sh === 'holista' ? 'wide' : pick(r, ['tall', 'tall', 'wide'])) as EyeStyleName;
+  const size = lerp(4.6, 5.4, r()) * ef;
   let b: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
   for (const [x, y] of raw) b = [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)];
   const s = 78 / Math.max(b[2] - b[0], b[3] - b[1]), cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
@@ -191,7 +192,8 @@ export function figureGeometry(name: string, shape: string | null | undefined, p
   const small = px < 40, er = Math.max(size, (1.1 * 100) / px);
   const sw = px >= 150 ? 2 : px >= 80 ? 1.4 : px >= 40 ? 1.15 : px >= 26 ? 1 : 0.9;
   const [rx, ry] = style === 'tall' ? [er * 0.78, er * 1.3] : style === 'wide' ? [er * 1.12, er * 0.88] : style === 'small' ? [er * 0.78, er * 0.78] : [er, er];
-  const smallGap = small ? Math.max(gap * s, er * 2.8) : gap * s;
+  // Larger eyes keep a clear space between them on every shape.
+  const smallGap = Math.max(gap * s, er * (small ? 2.8 : 2.6));
   const uneven = sh === 'squiggle';
   const eye = (side: number): FigureEye => ({ x: ex * s + 50 - cx * s + side * smallGap / 2, y: (ey - cy) * s + 50, r: er, rx, ry, square: style === 'square', scale: uneven ? (side < 0 ? 1.18 : 0.82) : 1 });
   const g: FigureGeometry = { shape: sh, pts: line, d: dPath(line), eyes: [eye(-1), eye(1)], sw, small, cloud: small ? null : cloudPath(85, 7, 16, 10.5), phase: (hash(name || sh) % 1000) / 1000, restless: sh === 'squiggle' };

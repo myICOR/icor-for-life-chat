@@ -101,3 +101,8 @@ test('each message says which cards are selected when a canvas is in front, and 
   // A selection says the selection, not the cursor.
   assert.doesNotMatch(contextPreamble({ path: 'N/Plan.md', basename: 'Plan', selection: 'x', fromLine: 3, toLine: 3, cursorLine: 3 }), /Cursor:/);
 });
+
+test('the canvas context says how big the board is, so "the only card" is never guessed', () => {
+  assert.match(contextPreamble({ path: 'B/Board.canvas', basename: 'Board', selection: null, fromLine: null, toLine: null, kind: 'canvas', cards: [], cardCount: 2 }), /^Open canvas: B\/Board\.canvas \(2 cards\)/);
+  assert.match(contextPreamble({ path: 'B/Board.canvas', basename: 'Board', selection: null, fromLine: null, toLine: null, kind: 'canvas', cards: [], cardCount: 1 }), /\(1 card\)/);
+});

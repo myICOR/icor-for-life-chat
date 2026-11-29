@@ -1,6 +1,13 @@
 /* A bot's face, drawn and moved: the plain-DOM port of AYNIC 2.0's
  * `AgentFace.tsx` (myICOR/aynic). The geometry is face.ts.
  *
+ * ALIVE IN ONE PLACE (0.25.0): a face moves only in the Bots sidebar. Every
+ * other face (the details page, the chat, the call bar, a mention, the voice
+ * cards) is `still`: its line and eyes as an icon, nothing moving (Tom,
+ * 2026-11-29). In the sidebar the eyes have depth: they wander slowly even
+ * at rest, narrow as they turn like a sphere would, a glint lags behind them,
+ * and now and then they blink; SVG transforms, no WebGL.
+ *
  * The face says what the bot is doing. Idle, it is a still drawing. It moves
  * only while the bot works (the marker laps the line and the eyes follow it),
  * thinks (looks up and around, a thought cloud), needs you (the outline pulses
@@ -22,7 +29,7 @@ export interface FaceSpec {
 
 const SVG = 'http://www.w3.org/2000/svg';
 const TAU = Math.PI * 2;
-const MOVING: readonly FaceState[] = ['work', 'think', 'need', 'happy', 'confused', 'angry', 'sad'];
+const MOVING: readonly FaceState[] = ['idle', 'work', 'think', 'need', 'happy', 'confused', 'angry', 'sad'];
 
 interface Live {
   root: SVGSVGElement;
@@ -31,6 +38,7 @@ interface Live {
   mk: SVGCircleElement;
   tail: SVGPathElement;
   eyes: SVGGElement[];
+  glints: (SVGElement | null)[];
   g: FigureGeometry;
   state: FaceState;
   px: number;
@@ -187,12 +195,29 @@ function frame(f: Live, dt: number): void {
     }
     if (x === 'sad') { dx = 0; dy = e.r * 0.4; }
     if (x === 'angry') { dx = 0; dy = e.r * 0.12; }
+    if (x === 'idle') {
+      // At rest the gaze wanders, slowly and smoothly, each face on its own beat.
+      const ph = g.phase * TAU;
+      const gx = Math.max(-1, Math.min(1, Math.sin(f.t * 0.37 + ph) * 0.85 + Math.sin(f.t * 0.13 + ph * 3) * 0.4));
+      dx = e.r * 0.55 * gx;
+      dy = e.r * 0.3 * Math.sin(f.t * 0.29 + ph * 5);
+    }
     look[0] += (dx - look[0]) * a;
     look[1] += (dy - look[1]) * a;
     f.look[i] = look;
     const k = (f.k[i] ?? 1) + (scale - (f.k[i] ?? 1)) * a;
     f.k[i] = k;
-    node.setAttribute('transform', `translate(${(e.x + look[0]).toFixed(2)} ${(e.y + look[1]).toFixed(2)}) scale(${k.toFixed(3)})`);
+    /* Depth: an eye turned to the side narrows as a sphere would, one looking
+       up or down a little less, and its glint lags behind the turn. A blink
+       now and then, on the face's own beat. */
+    const nx = Math.max(-1, Math.min(1, look[0] / (e.r * 0.6)));
+    const ny = Math.max(-1, Math.min(1, look[1] / (e.r * 0.6)));
+    const beat = (f.t + g.phase * 5.3) % 5.3;
+    const blink = x === 'idle' || x === 'work' || x === 'think' ? (beat < 0.16 ? 0.12 + Math.abs(beat - 0.08) * 11 : 1) : 1;
+    const sx = k * (1 - 0.26 * Math.abs(nx));
+    const sy = k * (1 - 0.1 * Math.abs(ny)) * blink;
+    node.setAttribute('transform', `translate(${(e.x + look[0]).toFixed(2)} ${(e.y + look[1]).toFixed(2)}) scale(${sx.toFixed(3)} ${sy.toFixed(3)})`);
+    f.glints[i]?.setAttribute('transform', `translate(${(-nx * e.rx * 0.35).toFixed(2)} ${(-ny * e.ry * 0.3).toFixed(2)})`);
   });
 }
 
@@ -280,11 +305,15 @@ export class BotFace {
   private subject: string | null = null;
   private subjectPts: Pt[] | null = null;
 
-  constructor(parent: HTMLElement, spec: FaceSpec, readonly size: number, state: FaceState = 'idle', title?: string) {
+  /** A still face: an icon of the bot, never moving or morphing; only its needs-you colour shows. */
+  private readonly still: boolean;
+
+  constructor(parent: HTMLElement, spec: FaceSpec, readonly size: number, state: FaceState = 'idle', title?: string, opts: { still?: boolean } = {}) {
+    this.still = opts.still === true;
     this.g = figureGeometry(spec.name, spec.shape ?? null, size, spec.eyes ?? null);
     const g = this.g;
-    const roomy = size >= 40;
-    this.root = el('svg', { class: 'aic-face', viewBox: '0 0 100 100', width: size, height: size });
+    const roomy = size >= 40 && !this.still;
+    this.root = el('svg', { class: `aic-face${this.still ? ' is-still' : ''}`, viewBox: '0 0 100 100', width: size, height: size });
     this.root.setCssProps({ '--aic-face-sw': `${g.sw}px` });
     if (title) {
       this.root.setAttribute('role', 'img');
@@ -298,6 +327,8 @@ export class BotFace {
       const eye = el('g', { class: 'aic-face__eye', transform: `translate(${e.x} ${e.y}) scale(${e.scale})` }, this.fig);
       if (e.square) el('rect', { class: 'aic-face__pu', x: -e.r * 0.9, y: -e.r * 0.9, width: e.r * 1.8, height: e.r * 1.8 }, eye);
       else el('ellipse', { class: 'aic-face__pu', rx: e.rx, ry: e.ry }, eye);
+      // The glint that gives the eye its depth; only a face that moves has one.
+      if (!this.still && !e.square) el('circle', { class: 'aic-face__glint', cx: -e.rx * 0.3, cy: -e.ry * 0.36, r: Math.max(0.6, e.r * 0.26) }, eye);
       el('path', { class: 'aic-face__arc', d: `M${-e.r * 1.2} ${e.r * 0.5} Q0 ${-e.r * 1.5} ${e.r * 1.2} ${e.r * 0.5}` }, eye);
       el('path', { class: 'aic-face__lid', d: `M${-e.r * 1.15} ${-e.r * 0.1} Q0 ${e.r * 1.1} ${e.r * 1.15} ${-e.r * 0.1}` }, eye);
       if (roomy) {
@@ -327,9 +358,10 @@ export class BotFace {
 
   /** What the bot is doing. A small face shows only rest and needs-you. */
   setState(state: FaceState): void {
-    const roomy = this.size >= 40;
+    const roomy = this.size >= 40 && !this.still;
     const shown: FaceState = roomy || state === 'need' || state === 'rest' ? state : 'idle';
-    const moves = roomy && !reducedMotion() && (MOVING.includes(shown) || this.g.restless);
+    // A small face in the sidebar still wanders and blinks; it just shows no moods.
+    const moves = !this.still && !reducedMotion() && (roomy ? MOVING.includes(shown) || this.g.restless : shown === 'idle' || shown === 'need');
     if (shown === this.state && moves === (this.live !== null)) return;
     this.state = shown;
     this.fig.setAttribute('class', `aic-face__fig is-${shown}`);
@@ -343,6 +375,7 @@ export class BotFace {
       mk: q<SVGCircleElement>('.aic-face__mk'),
       tail: q<SVGPathElement>('.aic-face__tail'),
       eyes: Array.from(this.fig.querySelectorAll<SVGGElement>('.aic-face__eye')),
+      glints: Array.from(this.fig.querySelectorAll<SVGGElement>('.aic-face__eye')).map((eye) => eye.querySelector<SVGElement>('.aic-face__glint')),
       g: this.g,
       state: shown,
       px: this.size,
@@ -368,7 +401,7 @@ export class BotFace {
    * moving morphs; a still one (small, or reduced motion) changes at once.
    */
   setSubject(shape: string | null): void {
-    if (shape === this.subject) return;
+    if (this.still || shape === this.subject) return;
     this.subject = shape;
     this.subjectPts = shape ? alignShape(this.g.pts, figureGeometry(`${shape}:${this.size}`, shape, this.size).pts) : null;
     this.fig.classList.toggle('is-morphed', shape !== null);

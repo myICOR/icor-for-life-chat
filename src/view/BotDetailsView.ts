@@ -151,7 +151,7 @@ export class BotDetailsView extends ItemView {
       const file = avatar;
       faceEl.createEl('img', { cls: 'aic-bots__avatar', attr: { src: this.app.vault.getResourcePath(file), alt: '' } });
     } else {
-      this.faces.push(new BotFace(faceEl, { name: bot.name, shape: bot.face, eyes: bot.eyes }, 96, registry.activity.get(bot.id)?.state ?? 'idle', bot.name));
+      this.faces.push(new BotFace(faceEl, { name: bot.name, shape: bot.face, eyes: bot.eyes }, 96, registry.activity.get(bot.id)?.state ?? 'idle', bot.name, { still: true }));
     }
     head.createDiv({ cls: 'aic-bot-details__name', text: bot.name });
     if (bot.lead) head.createDiv({ cls: 'aic-bot-details__tag', text: 'Lead' });
@@ -229,7 +229,7 @@ export class BotDetailsView extends ItemView {
       if (RESERVED_SHAPES.has(shape)) continue;
       const cell = grid.createEl('button', { cls: 'aic-bot-details__shape', attr: { 'aria-label': shape, title: shape } });
       if (shape === bot.face) cell.addClass('is-on');
-      this.faces.push(new BotFace(cell, { name: bot.name, shape, eyes: bot.eyes }, 32));
+      this.faces.push(new BotFace(cell, { name: bot.name, shape, eyes: bot.eyes }, 32, 'idle', undefined, { still: true }));
       cell.addEventListener('click', () => void registry.update(bot, { face: shape }));
     }
   }
