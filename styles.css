@@ -2578,7 +2578,8 @@
 .aic-voice-getkey { margin: -4px 0 16px; font-size: 12.5px; color: var(--text-muted); }
 .aic-voice-getkey ol { margin: 0; padding-left: 20px; }
 .aic-voice-getkey li { margin: 2px 0; }
-.aic-voice-getkey a { color: var(--aic-hand-ink); }
+/* A link the eye can find in any theme: the text colour, underlined (INKLINE keeps its one accent for the Set up button). */
+.aic-voice-getkey a { color: var(--text-normal); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 
 /* M1.5 the per-reply cost line (spec §3/§4): the same quiet mono voice a
    tool row's own duration already carries - a fact about the turn, never a

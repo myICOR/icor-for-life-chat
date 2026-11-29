@@ -3,6 +3,10 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.22.2
+
+- **The API keys link looks like a link** in every theme: underlined, in the text colour. In INKLINE it read as plain text.
+
 ## 0.22.1
 
 - **The settings tab no longer freezes Obsidian with voice calls on** (Tom, 2026-11-29: "if I click settings in the community plugins for AI Chat obsidian freezes"). The key row's description was set from a promise callback that returned the Setting row; every Obsidian Setting has a chaining `then` method, so the promise kept adopting the row in an endless microtask loop. The callback now returns nothing, and a test (`test/thenable.test.mjs`) keeps every `.then` callback in the UI code to a block body. Present since voice calls arrived in 0.19; it showed only once voice calls were switched on.
