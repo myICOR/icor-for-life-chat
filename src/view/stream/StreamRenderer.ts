@@ -183,6 +183,16 @@ export class StreamRenderer {
     this.emptyEl = wrap;
   }
 
+  /** A bot's chat opens on the bot (its face, name and line) instead of the plain chat's words. */
+  renderBotEmpty(draw: (head: HTMLElement) => void): void {
+    if (!this.emptyEl) return;
+    this.emptyEl.addClass('aic-empty--bot');
+    this.emptyEl.querySelector('.aic-bot-head')?.remove();
+    const head = this.emptyEl.createDiv({ cls: 'aic-bot-head' });
+    this.emptyEl.prepend(head);
+    draw(head);
+  }
+
   /**
    * What the chat found in this vault to work from, one quiet line under the
    * hand note: the vault's AGENTS.md, its skills and its schema. Absent parts

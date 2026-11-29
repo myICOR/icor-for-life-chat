@@ -6,7 +6,7 @@ import type { EffortName, PermissionModeName } from './types';
 import type { ProviderId } from '../provider/types';
 import { isProviderId } from '../provider/types';
 import type { FactId } from './facts';
-import { ARCHIVE_FOLDER_DEFAULT, ARCHIVE_FOLDER_LEGACY, ARCHIVE_SUBFOLDER_DATABASES } from '../constants';
+import { ARCHIVE_FOLDER_DEFAULT, ARCHIVE_FOLDER_LEGACY, ARCHIVE_SUBFOLDER_AI, ARCHIVE_SUBFOLDER_DATABASES } from '../constants';
 
 export interface ChatSettings {
   /** The runtime new conversations open with. A conversation keeps its provider for life. */
@@ -87,14 +87,27 @@ export const FACT_VISIBILITY: Readonly<Record<FactId, boolean>> = {
  * The archive root, first match wins:
  *   1. the folder the settings name;
  *   2. the folder 0.16 and older archived into, while this vault still has it;
- *   3. `<Databases room>/AI Sessions` in an ICOR for Life vault (`databasesFolder`,
+ *   3. `<AI folder>/Conversations` in an ICOR for Life vault with an `NN AI` folder,
+ *      unless the vault already saved into `<Databases room>/AI Sessions`;
+ *   3b. `<Databases room>/AI Sessions` in an ICOR for Life vault (`databasesFolder`,
  *      from `vault/databases.ts`; null when the vault is not one or has no such room);
  *   4. `AI Sessions` at the vault root.
  */
-export function archiveRoot(settings: ChatSettings, legacyDetected: boolean, databasesFolder: string | null = null): string {
+export function archiveRoot(
+  settings: ChatSettings,
+  legacyDetected: boolean,
+  databasesFolder: string | null = null,
+  aiFolder: string | null = null,
+  databasesArchiveExists = false,
+): string {
   const named = settings.archiveFolder.trim().replace(/^\/+|\/+$/g, '');
   if (named) return named;
   if (legacyDetected) return ARCHIVE_FOLDER_LEGACY;
+  /* ICOR for Life keeps every conversation with the AI's record (Tom,
+     2026-11-29): `<AI folder>/Conversations`, beside the bots and the Log. A
+     vault that already saved into `<Databases>/AI Sessions` keeps it. */
+  if (databasesFolder && databasesArchiveExists) return `${databasesFolder}/${ARCHIVE_SUBFOLDER_DATABASES}`;
+  if (aiFolder) return `${aiFolder}/${ARCHIVE_SUBFOLDER_AI}`;
   if (databasesFolder) return `${databasesFolder}/${ARCHIVE_SUBFOLDER_DATABASES}`;
   return ARCHIVE_FOLDER_DEFAULT;
 }

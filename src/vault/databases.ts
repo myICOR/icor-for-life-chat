@@ -54,3 +54,18 @@ export function detectDatabasesRoom(app: App): string | null {
   const names = root.children.filter(isFolder).map((c) => c.name);
   return databasesRoom(names, isIcorVault(app));
 }
+
+/** `09 AI`: two digits, a space, AI. */
+const AI_FOLDER = /^\d{2} AI$/;
+
+/** The AI folder among the vault root's folder names, in an ICOR for Life vault only. */
+export function aiFolder(rootFolders: readonly string[], isScaffold: boolean): string | null {
+  if (!isScaffold) return null;
+  return rootFolders.filter((name) => AI_FOLDER.test(name)).sort()[0] ?? null;
+}
+
+/** This vault's AI folder (`09 AI`), or null. */
+export function detectAiFolder(app: App): string | null {
+  const names = app.vault.getRoot().children.filter(isFolder).map((c) => c.name);
+  return aiFolder(names, isIcorVault(app));
+}

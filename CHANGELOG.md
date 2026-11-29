@@ -3,6 +3,18 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.18.0
+
+Bots (Tom, 2026-11-29): a chat with a name, a face, a role and a memory, and one conversation that never ends.
+
+- **The Bots tab**, in the left sidebar beside Files: the lead on top with a star, then Pinned, your sections and No section. Each row shows the bot's face, its last line (or why it needs you), the day and an unread dot. Click a bot to open its chat as a tab, or bring the open one forward. Right-click to pin, move, rename, hide, make it the lead or open its details; drag rows and section headings to reorder.
+- **Faces** from AYNIC 2.0: each bot is one line with two eyes, its shape picked from its name or chosen from about sixty. A face moves only while its bot works (the marker laps the line), thinks or needs you (the line pulses into the marker), and stays still with reduced motion. A picture of your own can take its place.
+- **Details** in the right sidebar: name, line, lead, pinned, section, face or picture, the model per engine, and the role.
+- **Bots are files** in `09 AI/Bots/<Bot>/` (in other vaults `AI/Bots/`): `BOT.md` (the body is the role), `Memory.md` and the conversation, one note a day, `YYYY-MM-DD <Bot> conversation.md`. A bot's role and memory are added to the session after the vault's own instructions; Codex gets them ahead of the first message.
+- **The lead** is the bot you talk to first and the one that makes new bots. Every other bot is available to it as a helper (a Claude Code subagent), so it can hand over a piece of work without waking that bot's own conversation. The ribbon menu and **Talk to the lead bot** open it.
+- **A new bot** needs a name and one line; its first chat is a short interview, after which it writes its own role.
+- **Conversations in ICOR for Life go to `09 AI/Conversations/`** by default, beside the AI's other records. A vault that already saved into `11 Databases/AI Sessions/` keeps it.
+
 ## 0.17.7
 
 - Your own page, `AboutMe.md`, travels with every chat: who you are, how you write and what you believe, so the answers sound like you. It is read-only for the assistant: neither write tool will change it, it tells you what to add instead.

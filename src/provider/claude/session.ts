@@ -435,6 +435,11 @@ export class ChatSession implements ProviderSession {
        without asking: Claude Code's Read, Grep and Glob run unprompted in Ask
        mode, and the working folder is the vault (src/safety/secrets.ts). */
     options.disallowedTools = secretReadDeny(config.configDir);
+    /* A BOT'S OWN WORDS, after Claude Code's: its role and memory come from
+       its files in the vault, never from the plugin (src/bots/). A plain chat
+       sends none. The lead also gets every other bot as a helper. */
+    if (config.instructions) options.systemPrompt = { type: 'preset', preset: 'claude_code', append: config.instructions };
+    if (config.agents && Object.keys(config.agents).length) options.agents = config.agents;
     if (config.model) options.model = config.model;
     if (config.effort) options.effort = config.effort;
     if (config.resumeSessionId) options.resume = config.resumeSessionId;
