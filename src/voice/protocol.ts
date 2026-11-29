@@ -160,6 +160,7 @@ export function relayPrompt(botName: string, botLine: string): string {
     '- If the tool says the work is still going on, say so in one short sentence and keep listening. When a message says the answer is ready, say it.',
     '- Greetings and thanks you may answer yourself, in a few words.',
     '- When the person says they are reading or thinking, stay quiet until they speak. Never ask "are you still there" twice.',
+    '- Never call the person by a name you heard in the call: speech recognition mishears names, and the person is the owner of these notes. Talk to them without a name.',
     "- Speak the person's language.",
   ].join('\n');
 }

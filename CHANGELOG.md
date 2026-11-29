@@ -3,6 +3,17 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.24.0
+
+A bot that sees the board and works on it with you (Holista's own request after a brainstorm call, 08 Workbench/2026-11-29 AI Chat Bots/request-canvas-awareness.md: "Tom asked me which card he had selected on a canvas, and I could not tell him").
+
+- **The canvas, seen.** With a canvas in front, `on_screen` and every message say which cards are selected (id, what each says or points to, where), what is in view and how big the board is. Messages used to carry the last note's selection instead, even with a board in front.
+- **The canvas, worked on.** `canvas_edit` adds text, note and link cards beside the selection (or in view), changes their text and colour, moves, connects with labels, groups, removes, selects and zooms, all through the open board: each change appears at once, is one step on the board's undo, and saves like a change by hand. It follows the chat's permission mode, like Claude Code's own edits.
+- **Where you are in a note.** Without a selection, messages and `on_screen` say the cursor's line and the headings it is under; `on_screen` also says when a note has edits not saved yet, and `read_open` reads the note as it is on screen.
+- **Showing, not just opening.** `show` scrolls to a heading or line and can select it (a heading selects its section), opens beside the current note, or selects cards on a board and brings them into view. `close_tab` closes a tab and leaves the file alone.
+- **What Obsidian knows.** `links` (backlinks, links, unresolved links, aliases, tags, headings, from Obsidian's own index), `plugins` (what is on, with versions), `commands` and `run_command` (the command palette; running asks first), `notify` (a notice in Obsidian), and for other views (a PDF's page and selection, the Planner, the Journal, Bases, dashboards) whatever they say they show.
+- **The voice keeps no misheard names:** it no longer greets the person by a name speech recognition made up.
+
 ## 0.23.1
 
 Found in the first calls with the renamed lead (Tom, 2026-11-29).

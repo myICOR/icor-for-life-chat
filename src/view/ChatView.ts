@@ -2,7 +2,7 @@
  * else; it never imports a provider SDK, only the Provider seam that wraps
  * whichever runtime answers. */
 
-import { ItemView, MarkdownView, Menu, Notice, Platform, TFile, normalizePath, setIcon, setTooltip } from 'obsidian';
+import { FileView, ItemView, MarkdownView, Menu, Notice, Platform, TFile, normalizePath, setIcon, setTooltip } from 'obsidian';
 import type { WorkspaceLeaf } from 'obsidian';
 import { VIEW_TYPE_CHAT } from '../constants';
 import { TERMINAL_VIEW_TYPE, handoffUnavailableReason, terminalHoldsSession, terminalInstalled, terminalLeafFor, terminalState } from './handoff';
@@ -133,6 +133,7 @@ export class ChatView extends ItemView {
   /** The last sent turn's group refs, so a chip in the transcript can open its list. */
   private readonly sentGroups = new Map<string, ContextRef>();
   private lastMarkdownView: MarkdownView | null = null;
+  private lastFileLeaf: WorkspaceLeaf | null = null;
   private resumeSessionId: string | null = null;
   private tick: number | null = null;
   /** The conversation as this tab heard it: the archive and the pins read it. */
@@ -564,6 +565,8 @@ export class ChatView extends ItemView {
       this.app.workspace.on('active-leaf-change', (leaf) => {
         const view = leaf?.view;
         if (view instanceof MarkdownView) this.lastMarkdownView = view;
+        // The note, canvas or PDF the person looks at last, wherever this chat is (0.24.0).
+        if (leaf && view instanceof FileView && leaf.getRoot() === this.app.workspace.rootSplit) this.lastFileLeaf = leaf;
         if (leaf === this.leaf) {
           this.clearFinishBadge();
           if (this.botId) this.plugin.bots.markRead(this.botId);
@@ -1409,7 +1412,7 @@ export class ChatView extends ItemView {
 
   /** The open note and its link counts, for the `Linked notes` rows. Null with no note open. */
   private linkedNoteFacts(): { path: string; basename: string; from: number; to: number } | null {
-    const ctx = readContext(this.app, this.lastMarkdownView);
+    const ctx = readContext(this.app, this.lastMarkdownView, this.liveFileLeaf());
     if (!ctx) return null;
     return {
       path: ctx.path,
@@ -1433,7 +1436,7 @@ export class ChatView extends ItemView {
   /** A `+` menu pick, resolved into the notes it stands for. Public: a reply action pins a folder through it. */
   addPick(pick: ContextPick): void {
     if (pick.kind === 'active') {
-      const ctx = readContext(this.app, this.lastMarkdownView);
+      const ctx = readContext(this.app, this.lastMarkdownView, this.liveFileLeaf());
       if (!ctx) {
         new Notice('No note is open.');
         return;
@@ -1724,6 +1727,13 @@ export class ChatView extends ItemView {
 
   /* -------------------------------------------------------------- context */
 
+  /** The last file leaf, while it is still open. */
+  private liveFileLeaf(): WorkspaceLeaf | null {
+    const leaf = this.lastFileLeaf;
+    if (!leaf || !(leaf.view instanceof FileView) || leaf.getRoot() !== this.app.workspace.rootSplit) return null;
+    return leaf;
+  }
+
   private refreshContext(): void {
     const refChips = this.refs.map((ref) => this.chipFor(ref));
     if (!this.plugin.settings.contextAwareness || !this.contextPinned) {
@@ -1731,7 +1741,7 @@ export class ChatView extends ItemView {
       this.context = null;
       return;
     }
-    const next = readContext(this.app, this.lastMarkdownView);
+    const next = readContext(this.app, this.lastMarkdownView, this.liveFileLeaf());
     this.context = next;
     if (!next) {
       this.composer?.renderTray(refChips);
@@ -1877,6 +1887,8 @@ export class ChatView extends ItemView {
       this.composer?.setStreaming(false);
       return;
     }
+    // Read now, not at the last selection change: a canvas selection fires none (0.24.0).
+    this.refreshContext();
     const ctx = this.plugin.settings.contextAwareness && this.contextPinned ? this.context : null;
     const index = this.turnCounter;
     this.turnCounter += 1;
