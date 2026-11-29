@@ -3,6 +3,15 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.20.0
+
+Mentions (Tom, 2026-11-29): bring a bot into any chat by naming it.
+
+- **`@` lists your bots** above your notes, with their line. Picking one writes `@Name` (or `@"Social Media"` for a name with a space).
+- **A message that names a bot goes to that bot's own conversation**, not to the chat you typed in: "↪ From Larry's chat: …", with the last eight turns of that chat. Its tab is used when open, or opened in the background without taking your focus, and its one conversation is resumed first. Naming two bots asks both.
+- **The answer comes back as a card** in the chat you asked from: who you asked, your words, and the answer's first part, with a button to open the bot's chat. The bot of that chat hears the answer with your next message, and both bots' conversation notes keep it.
+- **One hop, asked by you.** A message handed over never routes again, and bots never start talking to each other on their own.
+
 ## 0.19.0
 
 Voice calls (Tom, 2026-11-29): call a bot and talk to it, through your own ElevenLabs account.

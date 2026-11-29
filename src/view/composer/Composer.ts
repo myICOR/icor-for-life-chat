@@ -32,7 +32,7 @@ import { Menu, setIcon, setTooltip } from 'obsidian';
 import type { EffortName, ModelChoice, PermissionModeName } from '../../model/types';
 import type { ProviderId } from '../../provider/types';
 import { applyCommand, filterCommands, normalizeCommands, slashQuery } from './slash';
-import { applyMention, applyWikilink, filterMentions, mentionQuery, wikilinkQuery } from './mention';
+import { applyBotMention, applyMention, applyWikilink, filterMentions, mentionQuery, wikilinkQuery } from './mention';
 import type { MentionFile } from './mention';
 import { baseOf, folderOf } from '../../model/context';
 import type { ContextPick } from '../../model/context';
@@ -251,6 +251,7 @@ export class Composer {
   private slashOpen = false;
   /** The vault's notes, supplied by the view. Empty until it hands them over. */
   private mentionFiles: readonly MentionFile[] = [];
+  private mentionBots: ReadonlyArray<{ name: string; description: string; ref: string }> = [];
   private state: ComposerState;
   /** The SDK's catalogue, or null while it has not answered yet. */
   private catalog: ModelChoice[] | null = null;
@@ -649,6 +650,11 @@ export class Composer {
     this.mentionFiles = files;
   }
 
+  /** The bots @ can name (0.20): listed above the notes, and picking one writes `@Name`. */
+  setMentionBots(bots: ReadonlyArray<{ name: string; description: string; ref: string }>): void {
+    this.mentionBots = bots;
+  }
+
   /** The `+` menu's lists, as functions the menu calls when a submenu opens. */
   setContextSources(sources: ContextSources): void {
     this.sources = sources;
@@ -706,9 +712,15 @@ export class Composer {
       }));
     }
     const mention = mentionQuery(value, caret);
-    if (mention !== null && this.mentionFiles.length > 0) {
+    if (mention !== null && (this.mentionFiles.length > 0 || this.mentionBots.length > 0)) {
       this.pickerKind = 'mention';
-      return filterMentions(this.mentionFiles, mention).map((file) => ({
+      const q = mention.toLowerCase();
+      const bots = this.mentionBots
+        .filter((b) => b.name.toLowerCase().includes(q))
+        .sort((a, b) => Number(!a.name.toLowerCase().startsWith(q)) - Number(!b.name.toLowerCase().startsWith(q)))
+        .slice(0, 5)
+        .map((b) => ({ id: b.ref, label: b.name, detail: b.description ? `Bot · ${b.description}` : 'Bot', prefix: '@', path: null }));
+      return [...bots, ...filterMentions(this.mentionFiles, mention).map((file) => ({
         id: file.path,
         label: file.basename,
         // The folder, so two notes with the same name are told apart. Without
@@ -716,7 +728,7 @@ export class Composer {
         detail: file.folder ?? folderOf(file.path),
         prefix: '@',
         path: file.path,
-      }));
+      }))];
     }
     return null;
   }
@@ -821,7 +833,9 @@ export class Composer {
       ? applyCommand(this.textarea.value, item.id)
       : this.pickerKind === 'wikilink'
         ? applyWikilink(this.textarea.value, caret, item.id)
-        : applyMention(this.textarea.value, caret, item.id);
+        : item.path === null
+          ? applyBotMention(this.textarea.value, caret, item.id)
+          : applyMention(this.textarea.value, caret, item.id);
     this.textarea.value = next.value;
     this.textarea.setSelectionRange(next.caret, next.caret);
     this.closeSlash();

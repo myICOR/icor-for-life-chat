@@ -1012,6 +1012,48 @@ export default class IcorChatPlugin extends Plugin {
     await this.openBot(id);
   }
 
+  /**
+   * A MENTION: the message goes into the bot's own chat, and its answer comes
+   * back. The bot's tab is used when it is open; otherwise one is opened
+   * without taking the focus from where the person is typing, and its one
+   * conversation is resumed first.
+   */
+  async relayToBot(id: string, message: string): Promise<string> {
+    const bot = this.bots.byId(id);
+    if (!bot) throw new Error('that bot is no longer in the bots folder');
+    let view: ChatView | null = null;
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_CHAT)) {
+      if (leaf.view instanceof ChatView && leaf.view.heldBotId === id) view = leaf.view;
+    }
+    if (!view) {
+      const before = this.app.workspace.getMostRecentLeaf();
+      const held = this.bots.sessions[id];
+      const runtime = held ? providerFor(held.provider) : null;
+      let resumeSessionId: string | null = null;
+      let provider: ProviderId = this.settings.defaultProvider;
+      if (held && runtime && this.detections[runtime.id]?.found === true && runtime.store
+        && (await runtime.store.exists(held.sessionId, this.vaultPath)) && !terminalHoldsSession(this.app, held.sessionId)) {
+        resumeSessionId = held.sessionId;
+        provider = runtime.id;
+      }
+      const leaf = this.settings.botsOpenIn === 'sidebar'
+        ? (this.app.workspace.getRightLeaf(false) ?? this.app.workspace.getLeaf('tab'))
+        : this.app.workspace.getLeaf('tab');
+      await leaf.setViewState({
+        type: VIEW_TYPE_CHAT,
+        active: false,
+        state: resumeSessionId ? { bot: id, provider, resumeSessionId } : { bot: id, provider },
+      });
+      if (before && before !== leaf) this.app.workspace.setActiveLeaf(before, { focus: true });
+      if (leaf.view instanceof ChatView) {
+        view = leaf.view;
+        if (resumeSessionId) await view.resume(resumeSessionId);
+      }
+    }
+    if (!view) throw new Error(`${bot.name}'s chat could not be opened`);
+    return view.relay(message);
+  }
+
   /** A bot's details, in the right sidebar. */
   async openBotDetails(id: string): Promise<void> {
     let leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_BOT_DETAILS)[0] ?? null;

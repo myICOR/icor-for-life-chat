@@ -1349,6 +1349,12 @@ export class StreamRenderer {
   }
 
   /** A quiet line of plugin-voice narration. Never styled as the assistant talking. */
+  /** An empty block at the end of the stream for a view to fill (a mention card). */
+  block(cls: string): HTMLElement {
+    this.clearEmptyState();
+    return this.column.createDiv({ cls });
+  }
+
   note(text: string): void {
     this.clearEmptyState();
     this.column.createDiv({ cls: 'aic-note', text });
