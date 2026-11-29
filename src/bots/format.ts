@@ -9,6 +9,9 @@
  * Code, Codex and Gemini. The fields this plugin adds (face, eyes, avatar,
  * section, pinned, order, lead, hidden) are ignored by those tools. */
 
+import { botVoiceFrom } from '../voice/protocol';
+import type { BotVoice } from '../voice/protocol';
+
 export const BOT_FILE = 'BOT.md';
 export const BOT_MEMORY_FILE = 'Memory.md';
 export const BOTS_README = 'README.md';
@@ -44,6 +47,8 @@ export interface Bot {
   order: number | null;
   lead: boolean;
   hidden: boolean;
+  /** Its voice in calls: voice, speed, language. Null: the default voice. */
+  voice: BotVoice | null;
 }
 
 /** Where the bots live: `NN AI/Bots` in a vault that has an `NN AI` folder at the top, else `AI/Bots`. */
@@ -114,6 +119,7 @@ export function botFrom(id: string, folder: string, fm: Record<string, unknown> 
     order,
     lead: bool(f.lead),
     hidden: bool(f.hidden),
+    voice: botVoiceFrom(f.voice),
   };
 }
 

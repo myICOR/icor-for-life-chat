@@ -1,0 +1,323 @@
+/* VOICE CALLS WITH A BOT: everything that is words and data, no DOM, no
+ * network. The agent ElevenLabs runs, the relay prompt it speaks by, the
+ * messages of its WebSocket protocol, and the PCM audio conversions.
+ *
+ * The design (08 Workbench/2026-11-29 AI Chat Bots/analysis.md, "Voice calls"):
+ * one ElevenLabs agent for every bot, set per call to that bot's voice, speed,
+ * language and prompt. The voice model is only a relay: everything the person
+ * says goes word for word to the bot's own session through one client tool,
+ * `ask_bot`, which the plugin runs. The payload shapes follow AYNIC 2.0's
+ * working agent (server/src/voice-agent.ts) and ElevenLabs' own client
+ * (`@elevenlabs/client` 1.38, WebSocket mode), read rather than bundled: the
+ * client and its WebRTC library would add some 650 KB to main.js. */
+
+/** Bump when the agent's config or tool below changes: the plugin then updates the agent in place. */
+export const VOICE_AGENT_VERSION = 1;
+export const VOICE_AGENT_NAME = 'ICOR AI Chat voice';
+export const ASK_BOT_TOOL = 'ask_bot';
+/** The text-to-speech model: Flash v2.5 is the one that honours speed, in 32 languages, at about 100 ms. */
+export const VOICE_TTS_MODEL = 'eleven_flash_v2_5';
+/** How long the voice waits for the bot before it says the bot is still working. */
+export const ASK_BOT_WAIT_MS = 45_000;
+/** ElevenLabs' speed range (Flash models only). */
+export const SPEED_MIN = 0.7;
+export const SPEED_MAX = 1.2;
+
+export interface BotVoice {
+  id: string;
+  name: string;
+  speed: number;
+  /** An ISO 639-1 code, or 'auto' for the person's own language. */
+  language: string;
+}
+
+/** The languages offered per bot. 'auto' sets nothing and lets the voice follow the person. */
+export const VOICE_LANGUAGES: ReadonlyArray<{ id: string; label: string }> = [
+  { id: 'auto', label: 'Auto-detect' },
+  { id: 'en', label: 'English' },
+  { id: 'de', label: 'German' },
+  { id: 'es', label: 'Spanish' },
+  { id: 'fr', label: 'French' },
+  { id: 'it', label: 'Italian' },
+  { id: 'pt', label: 'Portuguese' },
+  { id: 'nl', label: 'Dutch' },
+  { id: 'pl', label: 'Polish' },
+  { id: 'sv', label: 'Swedish' },
+  { id: 'da', label: 'Danish' },
+  { id: 'no', label: 'Norwegian' },
+  { id: 'fi', label: 'Finnish' },
+  { id: 'cs', label: 'Czech' },
+  { id: 'tr', label: 'Turkish' },
+  { id: 'ja', label: 'Japanese' },
+  { id: 'zh', label: 'Chinese' },
+  { id: 'hi', label: 'Hindi' },
+];
+
+export function clampSpeed(n: unknown): number {
+  const v = typeof n === 'number' ? n : Number(n);
+  if (!Number.isFinite(v)) return 1;
+  return Math.round(Math.min(SPEED_MAX, Math.max(SPEED_MIN, v)) * 100) / 100;
+}
+
+/** A bot's voice from its BOT.md `voice:` value; null when it has none. */
+export function botVoiceFrom(raw: unknown): BotVoice | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  const id = typeof r.id === 'string' ? r.id.trim() : '';
+  if (!id) return null;
+  const language = typeof r.language === 'string' && VOICE_LANGUAGES.some((l) => l.id === r.language) ? r.language : 'auto';
+  return { id, name: typeof r.name === 'string' && r.name.trim() ? r.name.trim() : id, speed: clampSpeed(r.speed ?? 1), language };
+}
+
+/* ------------------------------------------------------------- the agent */
+
+/** The one client tool: what the person said, passed word for word to the bot. */
+export function askBotToolConfig(): Record<string, unknown> {
+  return {
+    tool_config: {
+      type: 'client',
+      name: ASK_BOT_TOOL,
+      description:
+        'Pass what the person said to the bot, word for word, with anything earlier in the call it depends on. The bot does all the work and answers. Use it for every question, task, note or correction.',
+      expects_response: true,
+      response_timeout_secs: 60,
+      parameters: {
+        type: 'object',
+        required: ['request'],
+        properties: { request: { type: 'string', description: "The person's words, word for word, plus the earlier context it needs" } },
+      },
+    },
+  };
+}
+
+/** The agent, made once in the person's ElevenLabs account and set per call by overrides. */
+export function voiceAgentConfig(toolId: string, defaultVoiceId: string): Record<string, unknown> {
+  return {
+    name: VOICE_AGENT_NAME,
+    conversation_config: {
+      agent: {
+        first_message: 'Hi.',
+        language: 'en',
+        prompt: { prompt: relayPrompt('the bot', ''), temperature: 0.3, tool_ids: [toolId] },
+      },
+      tts: { model_id: VOICE_TTS_MODEL, voice_id: defaultVoiceId, stability: 0.5, similarity_boost: 0.8, speed: 1, optimize_streaming_latency: 3, agent_output_audio_format: 'pcm_16000' },
+      asr: { provider: 'scribe_realtime', quality: 'high' },
+      // 15 s before the voice speaks again (AYNIC: at 7 s it asked "are you still there" three times in one call).
+      turn: { turn_model: 'turn_v3', turn_timeout: 15.0, mode: 'turn', turn_eagerness: 'normal' },
+      conversation: {
+        text_only: false,
+        max_duration_seconds: 1800,
+        client_events: ['audio', 'interruption', 'agent_response', 'user_transcript', 'agent_response_correction', 'agent_tool_response'],
+      },
+    },
+    platform_settings: {
+      auth: { enable_auth: true },
+      overrides: {
+        conversation_config_override: {
+          agent: { first_message: true, language: true, prompt: { prompt: true } },
+          tts: { voice_id: true, speed: true },
+        },
+      },
+    },
+  };
+}
+
+/**
+ * THE RELAY PROMPT. The rules come from two real products: OpenBot's ("call
+ * the one tool with the user's words word for word, speak as the agent") and
+ * AYNIC's call post-mortem of 6 October 2026 (never refuse before handing
+ * over, never announce before the tool answered, short answers, quiet while
+ * the person reads, never ask "are you still there" twice).
+ */
+export function relayPrompt(botName: string, botLine: string): string {
+  return [
+    `You are the voice of ${botName}, one of the person's bots in their notes app${botLine ? `: ${botLine}` : ''}.`,
+    `${botName} does the work; you are only the voice. Speak as ${botName}, in the first person, and never say you are passing anything on.`,
+    '',
+    'Rules:',
+    `- For anything the person asks or tells you (a question, a task, a thought to keep, a correction), call ${ASK_BOT_TOOL} with their words, word for word, plus anything earlier in the call it depends on. Then say what it answered.`,
+    '- Never answer from your own knowledge. Never say you cannot do something, or that you will do something, before the tool answered.',
+    '- Say the answer the way a person speaks: one to three short sentences, no lists, no markdown, no links, no ids, no file names. If there is more, say it is in the chat.',
+    '- If the tool says the work is still going on, say so in one short sentence and keep listening. When a message says the answer is ready, say it.',
+    '- Greetings and thanks you may answer yourself, in a few words.',
+    '- When the person says they are reading or thinking, stay quiet until they speak. Never ask "are you still there" twice.',
+    "- Speak the person's language.",
+  ].join('\n');
+}
+
+export interface CallSetup {
+  botName: string;
+  botLine: string;
+  voice: BotVoice;
+  firstMessage: string;
+}
+
+/** The first message on the socket: this call's bot, voice, speed and language. */
+export function initiationMessage(setup: CallSetup): Record<string, unknown> {
+  const agent: Record<string, unknown> = {
+    prompt: { prompt: relayPrompt(setup.botName, setup.botLine) },
+    first_message: setup.firstMessage,
+  };
+  if (setup.voice.language !== 'auto') agent.language = setup.voice.language;
+  return {
+    type: 'conversation_initiation_client_data',
+    conversation_config_override: {
+      agent,
+      tts: { voice_id: setup.voice.id, speed: clampSpeed(setup.voice.speed) },
+    },
+    source_info: { source: 'icor-for-life-chat', version: '1' },
+  };
+}
+
+/* ---------------------------------------------------------- the messages */
+
+export type IncomingEvent =
+  | { kind: 'metadata'; conversationId: string; outputFormat: string; inputFormat: string }
+  | { kind: 'audio'; base64: string; eventId: number }
+  | { kind: 'user'; text: string }
+  | { kind: 'agent'; text: string; eventId: number }
+  | { kind: 'correction'; text: string }
+  | { kind: 'interruption'; eventId: number }
+  | { kind: 'tool'; name: string; callId: string; parameters: Record<string, unknown> }
+  | { kind: 'ping'; eventId: number }
+  | { kind: 'error'; message: string }
+  | { kind: 'other'; type: string };
+
+const rec = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+const num = (v: unknown): number => (typeof v === 'number' ? v : Number(v) || 0);
+const txt = (v: unknown): string => (typeof v === 'string' ? v : '');
+
+/** One message from ElevenLabs' socket, as something the call can act on. */
+export function parseIncoming(raw: unknown): IncomingEvent {
+  const m = rec(raw);
+  const type = txt(m.type);
+  switch (type) {
+    case 'conversation_initiation_metadata': {
+      const e = rec(m.conversation_initiation_metadata_event);
+      return { kind: 'metadata', conversationId: txt(e.conversation_id), outputFormat: txt(e.agent_output_audio_format) || 'pcm_16000', inputFormat: txt(e.user_input_audio_format) || 'pcm_16000' };
+    }
+    case 'audio': {
+      const e = rec(m.audio_event);
+      return { kind: 'audio', base64: txt(e.audio_base_64), eventId: num(e.event_id) };
+    }
+    case 'user_transcript':
+      return { kind: 'user', text: txt(rec(m.user_transcription_event).user_transcript) };
+    case 'agent_response': {
+      const e = rec(m.agent_response_event);
+      return { kind: 'agent', text: txt(e.agent_response), eventId: num(e.event_id) };
+    }
+    case 'agent_response_correction':
+      return { kind: 'correction', text: txt(rec(m.agent_response_correction_event).corrected_agent_response) };
+    case 'interruption':
+      return { kind: 'interruption', eventId: num(rec(m.interruption_event).event_id) };
+    case 'client_tool_call': {
+      const e = rec(m.client_tool_call);
+      return { kind: 'tool', name: txt(e.tool_name), callId: txt(e.tool_call_id), parameters: rec(e.parameters) };
+    }
+    case 'ping':
+      return { kind: 'ping', eventId: num(rec(m.ping_event).event_id) };
+    case 'error':
+      return { kind: 'error', message: txt(m.message) || txt(rec(m.error_event).message) || 'The voice connection reported an error.' };
+    default:
+      return { kind: 'other', type };
+  }
+}
+
+export const toolResult = (callId: string, result: string, isError = false) => ({ type: 'client_tool_result', tool_call_id: callId, result, is_error: isError });
+export const pong = (eventId: number) => ({ type: 'pong', event_id: eventId });
+export const audioChunk = (base64: string) => ({ user_audio_chunk: base64 });
+export const userMessage = (text: string) => ({ type: 'user_message', text });
+export const contextualUpdate = (text: string) => ({ type: 'contextual_update', text });
+
+/** The sample rate of a format like `pcm_16000`; 16 kHz when it says nothing usable. */
+export function sampleRateOf(format: string): number {
+  const m = /^pcm_(\d+)$/.exec(format);
+  return m ? Number(m[1]) : 16000;
+}
+
+/* ------------------------------------------------------------- the audio */
+
+/** Float samples (-1..1) as 16-bit little-endian PCM, base64. */
+export function floatToPcm16Base64(samples: Float32Array): string {
+  const bytes = new Uint8Array(samples.length * 2);
+  const view = new DataView(bytes.buffer);
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i] ?? 0));
+    view.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+  }
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+/** Base64 16-bit little-endian PCM as float samples. */
+export function pcm16Base64ToFloat(base64: string): Float32Array {
+  const bin = atob(base64);
+  const out = new Float32Array(Math.floor(bin.length / 2));
+  for (let i = 0; i < out.length; i++) {
+    let v = bin.charCodeAt(i * 2) | (bin.charCodeAt(i * 2 + 1) << 8);
+    if (v >= 0x8000) v -= 0x10000;
+    out[i] = v / 0x8000;
+  }
+  return out;
+}
+
+/** Resample by linear interpolation (the microphone's rate to the agent's). */
+export function resample(input: Float32Array, from: number, to: number): Float32Array {
+  if (from === to) return input;
+  const ratio = from / to;
+  const out = new Float32Array(Math.floor(input.length / ratio));
+  for (let i = 0; i < out.length; i++) {
+    const at = i * ratio;
+    const i0 = Math.floor(at);
+    const f = at - i0;
+    out[i] = (input[i0] ?? 0) * (1 - f) + (input[i0 + 1] ?? input[i0] ?? 0) * f;
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------ the answer */
+
+/**
+ * What the voice says of a bot's answer. A bot in a call answers with one to
+ * three spoken sentences, then a line `---`, then the details for the screen
+ * (AYNIC's format); the voice gets the part above the line. An answer without
+ * the line is spoken as it is up to about 600 characters (OpenBot's cut-off),
+ * else its start, with "the rest is in the chat".
+ */
+export function spokenPart(answer: string, max = 600): string {
+  const text = answer.replace(/\r/g, '').trim();
+  const cut = text.split(/\n\s*-{3,}\s*\n/)[0] ?? text;
+  const plain = cut.replace(/```[\s\S]*?```/g, ' ').replace(/[*_`#>]/g, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\s+/g, ' ').trim();
+  if (plain.length <= max) return plain;
+  const head = plain.slice(0, max);
+  const end = Math.max(head.lastIndexOf('. '), head.lastIndexOf('! '), head.lastIndexOf('? '));
+  return `${end > 200 ? head.slice(0, end + 1) : head}… The rest is in the chat.`;
+}
+
+/** What the bot's chat shows for a request spoken in a call: a microphone, then the words. */
+export function spokenRequest(request: string): string {
+  return `🎙 ${request.trim()}`;
+}
+
+export interface CallLine {
+  who: 'you' | 'voice';
+  text: string;
+  at: number;
+}
+
+/** A finished call as text for the bot's conversation note. */
+export function renderCall(botName: string, lines: readonly CallLine[], startedAt: number, endedAt: number): string {
+  const hhmm = (ms: number) => {
+    const d = new Date(ms);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  };
+  const out = [`**Voice call** · ${hhmm(startedAt)}–${hhmm(endedAt)}`, ''];
+  for (const l of lines) {
+    const t = l.text.trim();
+    if (t) out.push(`> **${l.who === 'you' ? 'You' : botName}:** ${t}`, '>');
+  }
+  if (out[out.length - 1] === '>') out.pop();
+  out.push('');
+  return out.join('\n');
+}

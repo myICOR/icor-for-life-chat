@@ -1,0 +1,302 @@
+/* ONE VOICE CALL WITH ONE BOT: the microphone in, the voice out, and
+ * ElevenLabs' WebSocket in between. The voice model only relays: when it
+ * calls `ask_bot`, the handler runs the request in the bot's own chat and the
+ * answer goes back as the tool's result (protocol.ts).
+ *
+ * Plain browser APIs only (WebSocket, getUserMedia, Web Audio), so the call
+ * needs no library and works wherever Obsidian runs them. The microphone is
+ * read through an AudioWorklet loaded from a small blob, with the older
+ * ScriptProcessor as the fallback, resampled to the agent's rate and sent in
+ * quarter-second chunks; the voice is queued as it arrives and cut off at
+ * once when the person talks over it. */
+
+import {
+  ASK_BOT_TOOL, audioChunk, contextualUpdate, floatToPcm16Base64, initiationMessage, parseIncoming, pcm16Base64ToFloat, pong, resample,
+  sampleRateOf, toolResult, userMessage,
+} from './protocol';
+import type { CallLine, CallSetup } from './protocol';
+
+export type CallPhase = 'connecting' | 'listening' | 'thinking' | 'speaking' | 'ended';
+
+export interface CallHandlers {
+  phase(phase: CallPhase): void;
+  line(line: CallLine): void;
+  /** Run the request in the bot's chat; resolves with what the voice should say. */
+  askBot(request: string): Promise<string>;
+  error(message: string): void;
+  ended(lines: CallLine[], startedAt: number, endedAt: number): void;
+}
+
+const WORKLET = `class AicVoiceCapture extends AudioWorkletProcessor {
+  process(inputs) { const ch = inputs[0] && inputs[0][0]; if (ch) this.port.postMessage(ch.slice(0)); return true; }
+}
+registerProcessor('aic-voice-capture', AicVoiceCapture);`;
+
+/** Quarter-second chunks, as ElevenLabs' own client sends them. */
+const CHUNK_SECONDS = 0.25;
+
+export class VoiceCall {
+  readonly lines: CallLine[] = [];
+  startedAt = Date.now();
+  conversationId = '';
+  private socket: WebSocket | null = null;
+  private stream: MediaStream | null = null;
+  private inCtx: AudioContext | null = null;
+  private outCtx: AudioContext | null = null;
+  private sources: AudioBufferSourceNode[] = [];
+  private playAt = 0;
+  private pending: Float32Array[] = [];
+  private pendingLength = 0;
+  private inputRate = 16000;
+  private outputRate = 16000;
+  private muted = false;
+  private over = false;
+  private busy = 0;
+  private lastInterruption = -1;
+  private nodes: AudioNode[] = [];
+
+  constructor(private readonly signedUrl: string, private readonly setup: CallSetup, private readonly on: CallHandlers) {}
+
+  async connect(): Promise<void> {
+    this.on.phase('connecting');
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+      });
+    } catch {
+      this.fail('Obsidian may not use the microphone. Allow it in your system settings, then call again.');
+      return;
+    }
+    const url = `${this.signedUrl}${this.signedUrl.includes('?') ? '&' : '?'}source=icor-for-life-chat`;
+    const socket = new WebSocket(url, ['convai']);
+    this.socket = socket;
+    socket.addEventListener('open', () => socket.send(JSON.stringify(initiationMessage(this.setup))));
+    socket.addEventListener('message', (ev: MessageEvent) => {
+      let raw: unknown = null;
+      try {
+        raw = JSON.parse(String(ev.data));
+      } catch {
+        return;
+      }
+      void this.handle(raw);
+    });
+    socket.addEventListener('close', (ev: CloseEvent) => {
+      if (this.over) return;
+      if (ev.code !== 1000 && ev.reason) this.on.error(`The call ended: ${ev.reason}`);
+      this.finish();
+    });
+    socket.addEventListener('error', () => {
+      if (!this.over) this.on.error('The voice connection failed.');
+    });
+  }
+
+  private send(message: unknown): void {
+    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
+  }
+
+  private async handle(raw: unknown): Promise<void> {
+    const e = parseIncoming(raw);
+    switch (e.kind) {
+      case 'metadata':
+        this.conversationId = e.conversationId;
+        this.inputRate = sampleRateOf(e.inputFormat);
+        this.outputRate = sampleRateOf(e.outputFormat);
+        await this.startAudio();
+        this.on.phase('listening');
+        return;
+      case 'audio':
+        if (e.eventId <= this.lastInterruption) return;
+        this.play(e.base64);
+        return;
+      case 'interruption':
+        this.lastInterruption = e.eventId;
+        this.stopPlayback();
+        return;
+      case 'user':
+        if (e.text.trim()) this.addLine('you', e.text);
+        if (!this.busy) this.on.phase('thinking');
+        return;
+      case 'agent':
+        if (e.text.trim()) this.addLine('voice', e.text);
+        return;
+      case 'correction': {
+        const last = [...this.lines].reverse().find((l) => l.who === 'voice');
+        if (last && e.text.trim()) last.text = e.text;
+        return;
+      }
+      case 'tool':
+        await this.runTool(e.name, e.callId, e.parameters);
+        return;
+      case 'ping':
+        this.send(pong(e.eventId));
+        return;
+      case 'error':
+        this.on.error(e.message);
+        return;
+      default:
+        return;
+    }
+  }
+
+  private async runTool(name: string, callId: string, params: Record<string, unknown>): Promise<void> {
+    if (name !== ASK_BOT_TOOL) {
+      this.send(toolResult(callId, `There is no tool called ${name}.`, true));
+      return;
+    }
+    const request = typeof params.request === 'string' ? params.request.trim() : '';
+    if (!request) {
+      this.send(toolResult(callId, 'Nothing was asked.', true));
+      return;
+    }
+    this.busy += 1;
+    this.on.phase('thinking');
+    try {
+      const answer = await this.on.askBot(request);
+      this.send(toolResult(callId, answer || 'Done.'));
+    } catch (error) {
+      this.send(toolResult(callId, `That did not work: ${error instanceof Error ? error.message : String(error)}`, true));
+    } finally {
+      this.busy -= 1;
+      if (!this.busy && !this.over) this.on.phase('listening');
+    }
+  }
+
+  /** A late answer: the bot finished after the voice moved on. The voice says it. */
+  announce(text: string): void {
+    this.send(userMessage(`(The answer is ready. Say it now, briefly.) ${text}`));
+  }
+
+  /** Background for the voice that it does not answer to. */
+  tell(text: string): void {
+    this.send(contextualUpdate(text));
+  }
+
+  private addLine(who: CallLine['who'], text: string): void {
+    const line = { who, text, at: Date.now() };
+    this.lines.push(line);
+    this.on.line(line);
+  }
+
+  /* --------------------------------------------------------- microphone */
+
+  private async startAudio(): Promise<void> {
+    if (!this.stream || this.inCtx) return;
+    const ctx = new AudioContext();
+    this.inCtx = ctx;
+    const source = ctx.createMediaStreamSource(this.stream);
+    this.nodes.push(source);
+    const onFrame = (frame: Float32Array) => this.capture(frame, ctx.sampleRate);
+    try {
+      const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
+      await ctx.audioWorklet.addModule(url);
+      URL.revokeObjectURL(url);
+      const node = new AudioWorkletNode(ctx, 'aic-voice-capture');
+      node.port.onmessage = (ev: MessageEvent<Float32Array>) => onFrame(ev.data);
+      source.connect(node);
+      this.nodes.push(node);
+    } catch {
+      // No AudioWorklet here: the older processor does the same job.
+      const node = ctx.createScriptProcessor(4096, 1, 1);
+      node.onaudioprocess = (ev: AudioProcessingEvent) => onFrame(new Float32Array(ev.inputBuffer.getChannelData(0)));
+      source.connect(node);
+      node.connect(ctx.destination);
+      this.nodes.push(node);
+    }
+  }
+
+  private capture(frame: Float32Array, rate: number): void {
+    if (this.over || this.muted) return;
+    const chunk = resample(frame, rate, this.inputRate);
+    this.pending.push(chunk);
+    this.pendingLength += chunk.length;
+    if (this.pendingLength < this.inputRate * CHUNK_SECONDS) return;
+    const all = new Float32Array(this.pendingLength);
+    let at = 0;
+    for (const c of this.pending) {
+      all.set(c, at);
+      at += c.length;
+    }
+    this.pending = [];
+    this.pendingLength = 0;
+    this.send(audioChunk(floatToPcm16Base64(all)));
+  }
+
+  setMuted(muted: boolean): void {
+    this.muted = muted;
+  }
+
+  get isMuted(): boolean {
+    return this.muted;
+  }
+
+  /* -------------------------------------------------------------- voice */
+
+  private play(base64: string): void {
+    const samples = pcm16Base64ToFloat(base64);
+    if (!samples.length) return;
+    const ctx = (this.outCtx ??= new AudioContext());
+    void ctx.resume();
+    const buffer = ctx.createBuffer(1, samples.length, this.outputRate);
+    buffer.copyToChannel(samples as Float32Array<ArrayBuffer>, 0);
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(ctx.destination);
+    this.playAt = Math.max(this.playAt, ctx.currentTime + 0.02);
+    src.start(this.playAt);
+    this.playAt += buffer.duration;
+    this.sources.push(src);
+    this.on.phase('speaking');
+    src.onended = () => {
+      this.sources = this.sources.filter((s) => s !== src);
+      if (!this.sources.length && !this.over) this.on.phase(this.busy ? 'thinking' : 'listening');
+    };
+  }
+
+  private stopPlayback(): void {
+    for (const s of this.sources) {
+      try {
+        s.stop();
+      } catch {
+        // Already stopped.
+      }
+    }
+    this.sources = [];
+    this.playAt = 0;
+  }
+
+  /* --------------------------------------------------------------- end */
+
+  hangUp(): void {
+    if (this.over) return;
+    try {
+      this.socket?.close(1000, 'The person ended the call');
+    } catch {
+      // Closing a closed socket.
+    }
+    this.finish();
+  }
+
+  private fail(message: string): void {
+    this.on.error(message);
+    this.finish();
+  }
+
+  private finish(): void {
+    if (this.over) return;
+    this.over = true;
+    this.stopPlayback();
+    for (const n of this.nodes) {
+      try {
+        n.disconnect();
+      } catch {
+        // Already disconnected.
+      }
+    }
+    this.nodes = [];
+    this.stream?.getTracks().forEach((t) => t.stop());
+    void this.inCtx?.close();
+    void this.outCtx?.close();
+    this.on.phase('ended');
+    this.on.ended(this.lines, this.startedAt, Date.now());
+  }
+}

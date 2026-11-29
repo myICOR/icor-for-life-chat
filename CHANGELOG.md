@@ -3,6 +3,17 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.19.0
+
+Voice calls (Tom, 2026-11-29): call a bot and talk to it, through your own ElevenLabs account.
+
+- **Settings, Voice calls:** switch it on, save your ElevenLabs API key (kept in the keychain or the env file, never in data.json), and **Set up** makes one agent in your ElevenLabs account. Your voices show as cards, each with a preview and the faces of the bots that speak with it; click one to make it the default.
+- **Per bot**, on its details page: voice, speed (0.7 to 1.2) and language (Auto-detect or a fixed one), kept as `voice:` in its `BOT.md`.
+- **The call:** a phone button in the bot's chat (and **Call this bot** in the command palette). A call bar shows the bot's face listening, thinking and speaking, the last words said, mute and hang up. The Bots tab says who is on a call.
+- **One brain:** the voice model only relays. Each request goes word for word into the bot's chat as a message marked 🎙, the bot answers with one to three spoken sentences, `---`, then the details for the screen, and the voice says the first part. After 45 seconds the voice says the bot is still working and speaks the answer when it comes; an approval the bot needs is asked on the screen. The rules come from AYNIC's call post-mortem and OpenBot's relay.
+- **Kept:** the whole call goes into the day's conversation note when it ends.
+- **No new dependency.** ElevenLabs' WebSocket protocol is spoken directly (`src/voice/`), so voice adds about 25 KB, not the 650 KB their client library with WebRTC would.
+
 ## 0.18.7
 
 - **Folder pickers show folders like the picture picker shows pictures:** a folder icon, the folder's name and the folder it sits in, in INKLINE's shared picker row (`.ink-pick`). Both ways of choosing the saved-conversations folder use it: the folder button's list and the suggestions while you type. The row is drawn by one helper (`src/view/pickRow.ts`) for the next pickers too.

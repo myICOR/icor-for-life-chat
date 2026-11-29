@@ -6,7 +6,7 @@
 
 /* ------------------------------------------------------------ 0.1 tokens */
 
-.aic-root, .aic-settings, .aic-menu, .aic-lightbox, .aic-ctx-modal, .aic-bots, .aic-bot-details, .aic-face {
+.aic-root, .aic-settings, .aic-menu, .aic-lightbox, .aic-ctx-modal, .aic-bots, .aic-bot-details, .aic-face, .aic-voice-grid {
   /* SIXTH room split, and the loudest of the six. A single
      fallback here painted the INK room's #FF5A2D in BOTH stock rooms, so on
      stock light the focus ring measured 2.80:1 against the composer card on 52
@@ -2929,3 +2929,36 @@
 .aic-modal .aic-setting-stack .setting-item-control input,
 .aic-modal .aic-setting-stack .setting-item-control textarea { flex: 1; width: 100%; }
 .aic-modal .aic-setting-stack textarea { min-height: 72px; }
+
+
+/* ==== REGION V1: voice calls (0.19) ====
+   The call bar sits on top of the bot's chat while a call is on: the face
+   (it listens, thinks, speaks), the name, what is happening and the time,
+   the last words said, mute and hang up. Hang up is the one red control. */
+.aic-call-bar { display: flex; align-items: center; gap: 12px; margin: 8px 12px 0; padding: 8px 12px; border: 1px solid var(--aic-hairline-emphasis); border-radius: 12px; background-color: var(--aic-surface); color: var(--aic-paper); }
+.aic-call-bar__face { flex: none; width: 40px; height: 40px; }
+.aic-call-bar__text { flex: 1; min-width: 0; }
+.aic-call-bar__name { font-size: var(--font-ui-medium); }
+.aic-call-bar__status { font-family: var(--aic-mono); font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--aic-dim); }
+.aic-call-bar__line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-ui-smaller); color: var(--aic-dim); }
+.aic-call-bar__mute.is-on { color: var(--aic-marker); }
+.aic-root .aic-call-bar__end { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background-color: var(--aic-destructive); color: var(--aic-on-marker); box-shadow: none; cursor: pointer; }
+.aic-call-bar__end svg { width: 18px; height: 18px; }
+.aic-bot-head__call { display: inline-flex; align-items: center; gap: 8px; margin-top: 8px; }
+.aic-bot-head__call svg { width: 16px; height: 16px; }
+
+/* The voices in the settings: a card each, with the faces of the bots that speak with it. */
+.aic-voice-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; padding: 8px 0 16px; }
+.aic-voice-card { display: flex; flex-direction: column; gap: 4px; padding: 12px; border: 1px solid var(--aic-hairline); border-radius: 12px; cursor: pointer; color: var(--aic-paper); }
+.aic-voice-card:hover { border-color: var(--aic-hairline-emphasis); }
+.aic-voice-card.is-default { border-color: var(--aic-marker); }
+.aic-voice-card:focus-visible { outline: 1px solid var(--aic-marker); outline-offset: 1px; }
+.aic-voice-card__top { display: flex; align-items: center; justify-content: space-between; min-height: 28px; }
+.aic-voice-card__bots { display: flex; gap: 2px; }
+.aic-voice-card__face { width: 22px; height: 22px; }
+.aic-voice-card__name { font-size: var(--font-ui-medium); }
+.aic-voice-card__traits { font-size: var(--font-ui-smaller); color: var(--aic-dim); }
+.aic-voice-card__tag { align-self: flex-start; padding: 0 8px; border: 1px solid var(--aic-marker); border-radius: 999px; font-family: var(--aic-mono); font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--aic-marker-text); }
+.aic-bot-row.is-on-call .aic-bot-row__sub { color: var(--aic-paper); }
+
+/* ==== END REGION V1 ==== */

@@ -73,6 +73,11 @@ import { RECENT_CAP, botInstructions, firstMessagePreamble, leadAgents } from '.
 import type { LeadAgent } from '../bots/instructions';
 import type { LoggedTurn } from '../bots/conversation';
 import { BotFace } from '../bots/faceView';
+import type { FaceState } from '../bots/faceView';
+import { VoiceCall } from '../voice/call';
+import type { CallPhase } from '../voice/call';
+import { ASK_BOT_WAIT_MS, renderCall, spokenPart, spokenRequest } from '../voice/protocol';
+import type { CallLine } from '../voice/protocol';
 import type { ReplyAction, ReplyActionContext } from './actions';
 
 /** The newest slice of a stored conversation painted on resume. */
@@ -240,6 +245,16 @@ export class ChatView extends ItemView {
   /** How many transcript entries are already in the bot's conversation notes. */
   private botLogged = 0;
   private botFace: BotFace | null = null;
+  /* A VOICE CALL WITH THIS TAB'S BOT (src/voice/). The voice relays: each
+     request it passes on is sent here like a typed message (marked 🎙), and
+     the answer goes back to be spoken. `voiceWait` is the request in flight. */
+  private call: VoiceCall | null = null;
+  private callAction: HTMLElement | null = null;
+  private callActionInPane: HTMLElement | null = null;
+  private callBar: HTMLElement | null = null;
+  private callFace: BotFace | null = null;
+  private callTimer: number | null = null;
+  private voiceWait: { before: number; resolve: (spoken: string) => void; timer: number; late: boolean } | null = null;
 
   constructor(leaf: WorkspaceLeaf, private readonly plugin: IcorChatPlugin) {
     super(leaf);
@@ -487,6 +502,7 @@ export class ChatView extends ItemView {
       this.paneHeaderEl, 'smartphone', 'Continue on your phone', () => void this.onRemoteControlAction(),
     );
     this.paintRemoteControlAction();
+    this.paintCallButton();
     this.trackPaneHeaderVisibility();
     /* LANDING BACK FROM THE TERMINAL. `Back to chat` swaps the leaf with
        `{ resumeSessionId, provider }` and nothing else, and the pane used to
@@ -1278,6 +1294,7 @@ export class ChatView extends ItemView {
       if (typeof id === 'string' && id && !this.botId) {
         this.botId = id;
         this.renderBotIntro();
+        this.paintCallButton();
       }
     }
     if (state && typeof state === 'object' && 'handover' in state) {
@@ -1320,6 +1337,7 @@ export class ChatView extends ItemView {
   }
 
   override async onClose(): Promise<void> {
+    this.call?.hangUp();
     this.clearFinishBadge();
     this.stopTicking();
     this.clearanceObserver?.disconnect();
@@ -2188,18 +2206,22 @@ export class ChatView extends ItemView {
         break;
       case 'tool-approval':
         registry.setActivity(id, { state: 'need', reason: event.purpose || event.name });
+        this.voiceNeedsYou(event.purpose || event.name);
         break;
       case 'tool-question':
         registry.setActivity(id, { state: 'need', reason: 'A question for you' });
+        this.voiceNeedsYou('a question');
         break;
       case 'turn-end':
       case 'aborted':
         registry.setActivity(id, { state: 'idle' }, event.kind === 'turn-end' && !this.isBeingLookedAt());
         void this.logBotTurns();
+        this.voiceAnswered();
         break;
       case 'error':
         registry.setActivity(id, { state: 'sad', reason: 'Something went wrong' });
         void this.logBotTurns();
+        this.voiceAnswered();
         break;
       default:
         return;
@@ -2222,6 +2244,161 @@ export class ChatView extends ItemView {
     }
   }
 
+  /* ---------------------------------------------------------- voice calls */
+
+  /** The call button, in the view header and in the pane's own row: only for a bot, only with voice calls on. */
+  paintCallButton(): void {
+    const show = this.botId !== null && this.plugin.voice.state.enabled;
+    if (show && !this.callAction) {
+      this.callAction = this.addAction('phone', 'Call', () => void this.toggleCall());
+      if (this.paneHeaderEl) this.callActionInPane = iconButton(this.paneHeaderEl, 'phone', 'Call', () => void this.toggleCall());
+    }
+    for (const el of [this.callAction, this.callActionInPane]) {
+      if (!el) continue;
+      el.toggleClass('is-hidden', !show);
+      const label = this.call ? 'Hang up' : `Call ${this.bot?.name ?? 'this bot'}`;
+      el.setAttr('aria-label', label);
+      setIcon(el, this.call ? 'phone-off' : 'phone');
+    }
+  }
+
+  /** Start a call with this tab's bot, or end the one that is on. */
+  async toggleCall(): Promise<void> {
+    if (this.call) {
+      this.call.hangUp();
+      return;
+    }
+    const bot = this.bot;
+    const voice = this.plugin.voice;
+    if (!bot || !voice.state.enabled) return;
+    let url: string;
+    try {
+      url = await voice.signedUrl();
+    } catch (error) {
+      new Notice(error instanceof Error ? error.message : String(error));
+      return;
+    }
+    const botVoice = bot.voice ?? { id: voice.state.defaultVoiceId, name: voice.state.defaultVoiceName, speed: 1, language: 'auto' };
+    const call = new VoiceCall(url, { botName: bot.name, botLine: bot.description, voice: botVoice, firstMessage: `Hi, it's ${bot.name}.` }, {
+      phase: (phase) => this.paintCallPhase(phase),
+      line: (line) => this.paintCallLine(line),
+      askBot: (request) => this.askFromCall(request),
+      error: (message) => new Notice(message),
+      ended: (lines, startedAt, endedAt) => void this.callEnded(lines, startedAt, endedAt),
+    });
+    this.call = call;
+    this.plugin.bots.setOnCall(bot.id, true);
+    this.renderCallBar();
+    this.paintCallButton();
+    await call.connect();
+  }
+
+  /** A request the voice passed on: sent here like a typed one, answered back to be spoken. */
+  private askFromCall(request: string): Promise<string> {
+    return new Promise((resolve) => {
+      const before = this.transcript.length;
+      const timer = window.setTimeout(() => {
+        if (!this.voiceWait) return;
+        this.voiceWait.late = true;
+        resolve("I'm still working on that. I'll tell you as soon as it's done.");
+      }, ASK_BOT_WAIT_MS);
+      this.voiceWait = { before, resolve, timer, late: false };
+      void this.submit(spokenRequest(request));
+    });
+  }
+
+  /** The bot finished: its answer to the voice, or, when the voice moved on, said as soon as it is ready. */
+  private voiceAnswered(): void {
+    const wait = this.voiceWait;
+    if (!wait) return;
+    this.voiceWait = null;
+    window.clearTimeout(wait.timer);
+    const answer = this.transcript.slice(wait.before).filter((t) => t.role === 'assistant').map((t) => t.text).join('\n\n');
+    const spoken = spokenPart(answer) || 'Done.';
+    if (!wait.late) wait.resolve(spoken);
+    else this.call?.announce(spoken);
+  }
+
+  /** The bot is waiting for an OK on the screen: the voice says so instead of going quiet. */
+  private voiceNeedsYou(reason: string): void {
+    const wait = this.voiceWait;
+    if (!wait || wait.late) return;
+    wait.late = true;
+    window.clearTimeout(wait.timer);
+    wait.resolve(`I need your OK on the screen first: ${reason}.`);
+  }
+
+  private renderCallBar(): void {
+    this.callBar?.remove();
+    this.callFace?.destroy();
+    const bot = this.bot;
+    if (!bot) return;
+    const bar = createDiv({ cls: 'aic-call-bar' });
+    this.contentEl.prepend(bar);
+    this.callBar = bar;
+    const faceEl = bar.createDiv({ cls: 'aic-call-bar__face' });
+    this.callFace = new BotFace(faceEl, { name: bot.name, shape: bot.face, eyes: bot.eyes }, 40, 'rest');
+    const text = bar.createDiv({ cls: 'aic-call-bar__text' });
+    text.createDiv({ cls: 'aic-call-bar__name', text: bot.name });
+    text.createDiv({ cls: 'aic-call-bar__status', text: 'Connecting…' });
+    text.createDiv({ cls: 'aic-call-bar__line' });
+    const mute = bar.createEl('button', { cls: 'clickable-icon aic-call-bar__mute', attr: { 'aria-label': 'Mute' } });
+    setIcon(mute, 'mic');
+    mute.addEventListener('click', () => {
+      if (!this.call) return;
+      this.call.setMuted(!this.call.isMuted);
+      setIcon(mute, this.call.isMuted ? 'mic-off' : 'mic');
+      mute.setAttr('aria-label', this.call.isMuted ? 'Unmute' : 'Mute');
+      mute.toggleClass('is-on', this.call.isMuted);
+    });
+    const end = bar.createEl('button', { cls: 'aic-call-bar__end', attr: { 'aria-label': 'Hang up' } });
+    setIcon(end, 'phone-off');
+    end.addEventListener('click', () => this.call?.hangUp());
+    const started = Date.now();
+    this.callTimer = window.setInterval(() => {
+      const s = Math.floor((Date.now() - started) / 1000);
+      bar.setAttr('data-time', `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
+      this.paintCallPhase(null);
+    }, 1000);
+  }
+
+  private callPhase: CallPhase = 'connecting';
+  private paintCallPhase(phase: CallPhase | null): void {
+    if (phase) this.callPhase = phase;
+    const bar = this.callBar;
+    if (!bar) return;
+    const words: Record<CallPhase, string> = { connecting: 'Connecting…', listening: 'Listening', thinking: 'Working on it', speaking: 'Speaking', ended: 'Call ended' };
+    const time = bar.getAttr('data-time');
+    bar.querySelector('.aic-call-bar__status')?.setText(time ? `${words[this.callPhase]} · ${time}` : words[this.callPhase]);
+    const face: Record<CallPhase, FaceState> = { connecting: 'rest', listening: 'idle', thinking: 'think', speaking: 'work', ended: 'rest' };
+    this.callFace?.setState(face[this.callPhase]);
+  }
+
+  private paintCallLine(line: CallLine): void {
+    this.callBar?.querySelector('.aic-call-bar__line')?.setText(`${line.who === 'you' ? 'You' : (this.bot?.name ?? 'Bot')}: ${line.text}`);
+  }
+
+  /** The call is over: the bar goes, and the call's words go into the bot's conversation note. */
+  private async callEnded(lines: CallLine[], startedAt: number, endedAt: number): Promise<void> {
+    const bot = this.bot;
+    this.call = null;
+    if (this.callTimer !== null) window.clearInterval(this.callTimer);
+    this.callTimer = null;
+    this.callFace?.destroy();
+    this.callFace = null;
+    this.callBar?.remove();
+    this.callBar = null;
+    this.paintCallButton();
+    if (!bot) return;
+    this.plugin.bots.setOnCall(bot.id, false);
+    if (!lines.some((l) => l.text.trim())) return;
+    try {
+      await this.plugin.bots.appendBlock(bot, renderCall(bot.name, lines, startedAt, endedAt), startedAt, this.engine === 'own-key' ? 'own-key' : this.provider);
+    } catch (error) {
+      new Notice(`Could not save the call: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
   /** A bot's chat opens on its face and name. */
   private renderBotIntro(): void {
     const bot = this.bot;
@@ -2239,6 +2416,12 @@ export class ChatView extends ItemView {
       head.createDiv({ cls: 'aic-bot-head__name', text: bot.name });
       if (bot.description) head.createDiv({ cls: 'aic-bot-head__desc', text: bot.description });
       if (!bot.role) head.createDiv({ cls: 'aic-bot-head__hint', text: 'Say hello: it starts by asking what it should take off your plate.' });
+      if (this.plugin.voice.state.enabled) {
+        const callBtn = head.createEl('button', { cls: 'aic-bot-head__call' });
+        setIcon(callBtn.createSpan(), 'phone');
+        callBtn.createSpan({ text: `Call ${bot.name}` });
+        callBtn.addEventListener('click', () => void this.toggleCall());
+      }
     });
     (this.leaf as unknown as { updateHeader?: () => void }).updateHeader?.();
     // The view's own title row, which reads getDisplayText only when it is drawn.
@@ -2254,6 +2437,7 @@ export class ChatView extends ItemView {
   private onBotsChanged(): void {
     if (!this.botId) return;
     this.renderBotIntro();
+    this.paintCallButton();
   }
 
   /* ----------------------------------------------------------- follow-ups */

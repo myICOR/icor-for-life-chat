@@ -90,6 +90,33 @@ The engine's own session is resumed when you come back. When it cannot be
 its conversation notes, and says so. Each bot that works is a session on your
 own plan, so a bot you are not talking to costs nothing.
 
+## Voice calls
+
+**Call a bot and talk to it.** Optional, and off until you switch it on in
+the settings (Voice calls) with your own ElevenLabs API key.
+
+- **Set up** makes one agent in your ElevenLabs account that every bot speaks
+  through. Each call sets it to that bot's voice, speed and language.
+- **The voice only relays.** What you say goes, word for word, into the bot's
+  own chat as a message marked 🎙, and the bot does the work there with its
+  role, memory and tools, as if you had typed it. Its answer is spoken: one to
+  three sentences, the details stay in the chat. Work that takes longer than
+  45 seconds is spoken when it is done; an approval the bot needs is asked on
+  the screen.
+- **The call** has its bar on top of the bot's chat: its face listens, thinks
+  and speaks, the last words said, mute and hang up. When it ends, the whole
+  call is written into the day's conversation note.
+- **Voices** are your ElevenLabs voices, as cards with a preview and the faces
+  of the bots that use each one. Each bot can have its own voice, speed (0.7
+  to 1.2, ElevenLabs' range) and language on its details page; it is kept in
+  its `BOT.md` as `voice:`.
+- **Costs** are ElevenLabs' agent minutes on your account. Your Claude plan is
+  used only for the bot's work, as when you type.
+
+The key is kept where the own-key engine keeps its keys (Obsidian's keychain
+or the env file), never in the plugin's settings file. The call uses the
+microphone through Obsidian's own permission.
+
 ## Before you start
 
 **You need the Claude Code command line tool**, installed and signed in on
