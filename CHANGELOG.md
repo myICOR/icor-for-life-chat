@@ -3,6 +3,10 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.18.6
+
+- The picture picker shows pictures (Tom): each row is the picture itself, its name without the extension, the folder it is in, and its type as a badge (PNG, JPG, SVG), newest first. It uses INKLINE's shared picker row (1.14.5).
+
 ## 0.18.5
 
 - **"/" lists the commands before you send anything** (Tom, 2026-11-29: "with / nothing gets listed"). The list used to arrive with the session's first answer, so a new or resumed tab showed nothing. Now:
