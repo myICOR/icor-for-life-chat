@@ -205,7 +205,7 @@ export default class IcorChatPlugin extends Plugin {
     }
     void this.refreshDetections();
 
-    this.bots = new BotRegistry(this.app, normalizePath(`${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/${BOT_SESSIONS_FILE}`));
+    this.bots = new BotRegistry(this.app, normalizePath(`${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/${BOT_SESSIONS_FILE}`), () => this.archiveFolder());
     this.voice = new VoiceService(this.app, normalizePath(`${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/voice.json`));
     await this.voice.load();
     this.registerView(VIEW_TYPE_CHAT, (leaf) => new ChatView(leaf, this));
@@ -565,7 +565,8 @@ export default class IcorChatPlugin extends Plugin {
       new Notice('This conversation note carries nothing to continue from.');
       return;
     }
-    const folder = file.parent?.path ?? file.path;
+    // A folder from before 0.22 is named by its folder; a conversation note since by its own path.
+    const folder = file.name === 'conversation.md' ? (file.parent?.path ?? file.path) : file.path;
     await this.openChat(undefined, provider, { handover: text, continuedFrom: folder });
   }
 

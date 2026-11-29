@@ -25,8 +25,8 @@ export const HANDOVER_CAP = 60_000;
  */
 export function handoverText(source: string, title: string): string {
   const body = stripFrontmatter(source).trim();
-  // `## The team` is how 0.16 and older wrote the replies.
-  if (!body || !/^## (You|Assistant|The team)$/m.test(body)) return '';
+  // `## The team` is how 0.16 and older wrote the replies; `**You** · 14:32` is how 0.22 and later write a turn.
+  if (!body || !/^(## (You|Assistant|The team)|\*\*You\*\*( · \d{2}:\d{2})?)$/m.test(body)) return '';
   const cut = body.length > HANDOVER_CAP;
   const kept = cut ? body.slice(body.length - HANDOVER_CAP) : body;
   return [

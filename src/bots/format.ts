@@ -1,21 +1,35 @@
-/* The bots, as files: one folder per bot in the vault's Bots folder, with a
- * BOT.md (who it is) and a Memory.md (what only it keeps). The vault owns the
- * format (`09 AI/Bots/README.md` in an ICOR for Life vault describes it); this
- * file reads and writes it and holds no state. Pure: the registry hands it
- * parsed frontmatter and text, so node:test runs every rule here.
+/* The bots, as objects: one folder per bot in the vault's Bots folder, with
+ * the bot's own note `<Name>.md` (`type: bot`; who it is, its face and voice
+ * as flat properties, its role as the body) and `<Name> memory.md` (what only
+ * it keeps). Its conversation is with every other conversation, in the
+ * conversations folder (conversation.ts). The vault owns the format
+ * (`09 AI/Bots/README.md` in an ICOR for Life vault describes it, and its
+ * schema declares the `bot` type); this file reads and writes it and holds no
+ * state. Pure: the registry hands it parsed frontmatter and text.
  *
- * BOT.md looks like a Claude Code subagent file on purpose (name, description,
- * model, tools; the body is the role), so the same file also works in Claude
- * Code, Codex and Gemini. The fields this plugin adds (face, eyes, avatar,
- * section, pinned, order, lead, hidden) are ignored by those tools. */
+ * Because the bot is a note named after it, `[[Larry]]` anywhere in the vault
+ * is a link to the bot: its conversations, its memory and the notes that
+ * mention it show in its backlinks and the graph, and whatever changes on the
+ * note (its name, voice, model) is what every AI reads next.
+ *
+ * The note still reads as a Claude Code subagent file (name, description,
+ * model, tools; the body is the role). Before 0.22 the files were BOT.md and
+ * Memory.md and the conversation lived in the bot's folder; the registry moves
+ * those on first start (legacyBotFields flattens the old fields). */
 
-import { botVoiceFrom } from '../voice/protocol';
+import { VOICE_LANGUAGES, botVoiceFrom } from '../voice/protocol';
 import type { BotVoice } from '../voice/protocol';
 
-export const BOT_FILE = 'BOT.md';
-export const BOT_MEMORY_FILE = 'Memory.md';
 export const BOTS_README = 'README.md';
-export const CONVERSATION_FOLDER = 'Conversation';
+/** The files before 0.22, read once and moved. */
+export const LEGACY_BOT_FILE = 'BOT.md';
+export const LEGACY_MEMORY_FILE = 'Memory.md';
+export const LEGACY_CONVERSATION_FOLDER = 'Conversation';
+
+/** The bot's own note in its folder. */
+export const botFileName = (id: string): string => `${id}.md`;
+/** What only it keeps, beside it. */
+export const memoryFileName = (id: string): string => `${id} memory.md`;
 
 /** The model per engine; an engine left out takes its own default. */
 export interface BotModels {
@@ -29,10 +43,14 @@ export interface Bot {
   id: string;
   /** The bot's folder, vault-relative. */
   folder: string;
+  /** Its note, `<folder>/<id>.md`. */
+  file: string;
+  /** Its memory, `<folder>/<id> memory.md`. */
+  memoryFile: string;
   name: string;
   /** One line: what it does. Shown under its name and to the lead. */
   description: string;
-  /** The body of BOT.md: the role in plain words. */
+  /** The body of its note: the role in plain words. */
   role: string;
   models: BotModels;
   tools: string[];
@@ -87,24 +105,38 @@ export function linkPath(v: unknown): string | null {
   return (m?.[1] ?? s).trim() || null;
 }
 
+const num = (v: unknown): number | null => (typeof v === 'number' ? v : Number.isFinite(Number(v)) && str(v) ? Number(v) : null);
+
+/** Its voice from flat properties (`voice_id`, `voice`, `voice_speed`, `voice_language`), or the nested shape of 0.20 and 0.21. */
+function voiceFrom(f: Record<string, unknown>): BotVoice | null {
+  const id = str(f.voice_id);
+  if (!id) return botVoiceFrom(f.voice);
+  return botVoiceFrom({ id, name: str(f.voice) ?? id, speed: num(f.voice_speed) ?? 1, language: str(f.voice_language) ?? 'auto' });
+}
+
 /** One bot from its parsed frontmatter and body. A file with no name takes its folder's. */
 export function botFrom(id: string, folder: string, fm: Record<string, unknown> | null, body: string): Bot {
   const f = fm ?? {};
-  const modelsIn = f.models;
   const models: BotModels = {};
+  const modelsIn = f.models;
   if (modelsIn && typeof modelsIn === 'object' && !Array.isArray(modelsIn)) {
     for (const key of ['claude', 'codex', 'gemini'] as const) {
       const v = str((modelsIn as Record<string, unknown>)[key]);
       if (v) models[key] = v;
     }
   }
-  // A plain Claude Code subagent file says `model:`; it counts for Claude.
-  const single = str(f.model);
-  if (single && !models.claude) models.claude = single;
-  const order = typeof f.order === 'number' ? f.order : Number.isFinite(Number(f.order)) && str(f.order) ? Number(f.order) : null;
+  // `model:` is Claude's, as in a Claude Code subagent file; the others say whose.
+  const claude = str(f.model);
+  if (claude) models.claude = claude;
+  const codex = str(f.codex_model);
+  if (codex) models.codex = codex;
+  const gemini = str(f.gemini_model);
+  if (gemini) models.gemini = gemini;
   return {
     id,
     folder,
+    file: `${folder}/${botFileName(id)}`,
+    memoryFile: `${folder}/${memoryFileName(id)}`,
     name: str(f.name) ?? id,
     description: str(f.description) ?? '',
     role: body.trim(),
@@ -116,11 +148,51 @@ export function botFrom(id: string, folder: string, fm: Record<string, unknown> 
     avatar: linkPath(f.avatar),
     section: str(f.section),
     pinned: bool(f.pinned),
-    order,
+    order: num(f.order),
     lead: bool(f.lead),
     hidden: bool(f.hidden),
-    voice: botVoiceFrom(f.voice),
+    voice: voiceFrom(f),
   };
+}
+
+/** The flat properties of a voice, for the bot's note; null clears them. */
+export function voiceFields(voice: BotVoice | null): Record<string, unknown> {
+  if (!voice) return { voice: null, voice_id: null, voice_speed: null, voice_language: null };
+  return {
+    voice: voice.name,
+    voice_id: voice.id,
+    voice_speed: voice.speed,
+    voice_language: voice.language && voice.language !== 'auto' && VOICE_LANGUAGES.some((l) => l.id === voice.language) ? voice.language : null,
+  };
+}
+
+/** The models as flat properties: `model` (Claude), `codex_model`, `gemini_model`; null clears one. */
+export function modelFields(models: BotModels): Record<string, unknown> {
+  return { model: models.claude ?? null, codex_model: models.codex ?? null, gemini_model: models.gemini ?? null };
+}
+
+/**
+ * The changes that turn a 0.21 BOT.md frontmatter into a bot object's: a
+ * `type`, and the nested `models` and `voice` as flat properties. Every other
+ * field stays as it was. Null removes a field.
+ */
+export function legacyBotFields(fm: Record<string, unknown>, created: string): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (fm.type !== 'bot') out.type = 'bot';
+  const models = fm.models;
+  if (models && typeof models === 'object' && !Array.isArray(models)) {
+    const m = models as Record<string, unknown>;
+    const flat = modelFields({ claude: str(m.claude) ?? str(fm.model) ?? undefined, codex: str(m.codex) ?? undefined, gemini: str(m.gemini) ?? undefined });
+    for (const [k, v] of Object.entries(flat)) if (v !== null) out[k] = v;
+    out.models = null;
+  }
+  if (fm.voice && typeof fm.voice === 'object' && !Array.isArray(fm.voice)) {
+    const voice = botVoiceFrom(fm.voice);
+    if (voice) Object.assign(out, Object.fromEntries(Object.entries(voiceFields(voice)).filter(([, v]) => v !== null)));
+    if (!voice) out.voice = null;
+  }
+  if (!fm.created) out.created = created;
+  return out;
 }
 
 /** A folder name for a new bot: the name without characters a file system or a link refuses. */
@@ -133,14 +205,14 @@ export function botFolderName(name: string, taken: readonly string[]): string {
 
 const yamlString = (s: string): string => JSON.stringify(s);
 
-/** A new bot's BOT.md. The role stays empty until the interview writes it. */
-export function newBotFile(input: { name: string; description: string; face: string | null; lead: boolean; section?: string | null }): string {
-  const lines = ['---', `name: ${yamlString(input.name)}`, `description: ${yamlString(input.description)}`];
+/** A new bot's note. The role stays empty until the interview writes it. */
+export function newBotFile(input: { name: string; description: string; face: string | null; lead: boolean; section?: string | null; created: string }): string {
+  const lines = ['---', 'type: bot', `name: ${yamlString(input.name)}`, `description: ${yamlString(input.description)}`];
   if (input.face) lines.push(`face: ${input.face}`);
   if (input.section) lines.push(`section: ${yamlString(input.section)}`);
   lines.push('pinned: false');
   if (input.lead) lines.push('lead: true');
-  lines.push('---', '');
+  lines.push(`created: ${input.created}`, '---', '');
   return lines.join('\n');
 }
 
@@ -152,13 +224,19 @@ export const LEAD_DESCRIPTION = 'Your lead: runs your day and makes your other b
 export const LEAD_ROLE = `You are the person's lead bot: they come to you first, with anything.
 
 - Help with what they bring. When a piece of work fits one of their other bots better, hand it to that bot as a helper and bring the result back, or tell them to mention the bot when they want it themselves.
-- Make new bots when they ask for one, or when the same kind of job keeps coming back. Ask a few short questions first (what it should take off their plate, which sources and tools it may use, what needs their OK), then make its folder beside yours: a BOT.md with name, description and face (a shape that says the role, such as magnifier, piggy, megaphone, nib, leaf), its role in plain words as the body, and an empty Memory.md. Tell them it is in the Bots tab.
+- Make new bots when they ask for one, or when the same kind of job keeps coming back. Ask a few short questions first (what it should take off their plate, which sources and tools it may use, what needs their OK), then make its folder beside yours, named after it: its note <Name>/<Name>.md with type: bot, name, description and face (a shape that says the role, such as magnifier, piggy, megaphone, nib, leaf), its role in plain words as the body, and <Name>/<Name> memory.md. Tell them it is in the Bots tab.\n- Write a bot's name as a link, [[Name]], wherever you write about it.
 - Keep it short and plain. Ask before anything that sends, deletes, publishes or pays.
 `;
 
-/** A new bot's Memory.md: empty on purpose, with one line that says what goes in. */
-export function newMemoryFile(name: string): string {
+/** The first line 0.18 to 0.21 wrote into a new Memory.md, which the move replaces. */
+export function legacyMemoryLine(name: string): string {
   return `What only ${name} keeps: facts that stay true across conversations. Rules ("always", "never") go in BOT.md, how-tos become skills, and lines you wrote are never changed.\n`;
+}
+
+/** A new bot's memory note: empty on purpose, with one line that says what goes in, and a link to the bot. */
+export function newMemoryFile(id: string, name: string): string {
+  const who = id === name ? `[[${id}]]` : `[[${id}|${name}]]`;
+  return `What only ${who} keeps: facts that stay true across conversations. Rules ("always", "never") go in the body of ${who}, how-tos become skills, and lines you wrote are never changed.\n`;
 }
 
 /* ------------------------------------------------------------------ order */

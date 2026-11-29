@@ -81,17 +81,27 @@ tab that already has it comes forward.
   answer, and the bot of your chat hears it with your next message. Bots never
   start talking to each other on their own: a mention is you asking.
 
-**Everything is a file in your vault.** In an ICOR for Life vault the bots live
-in `09 AI/Bots/` (in any other vault in `AI/Bots/`), one folder each:
+**Every bot is an object in your vault.** In an ICOR for Life vault the bots
+live in `09 AI/Bots/` (in any other vault in `AI/Bots/`), one folder each:
 
-- `BOT.md`: name, description, face, section, lead; the body is the role in
-  plain words. It reads like a Claude Code subagent file, so other tools can
-  use the same bot.
-- `Memory.md`: what only this bot keeps. The vault's `09 AI/Memory.md` is
-  shared by every bot.
-- `Conversation/YYYY/MM/YYYY-MM-DD <Bot> conversation.md`: the conversation,
-  one note a day, written as you talk. Always kept, whatever the saving
-  setting says.
+- `<Name>.md`, `type: bot`: name, description, face, section, lead, model,
+  voice, voice speed and voice language as properties; the body is the role
+  in plain words. Because the note is named after the bot, `[[Larry]]`
+  anywhere links to it, and what changes on it is what every AI reads next.
+  It still reads like a Claude Code subagent file, so other tools can use the
+  same bot.
+- `<Name> memory.md`: what only this bot keeps, linked to it. The vault's
+  `09 AI/Memory.md` is shared by every bot.
+
+**Every conversation is an object too**, `type: conversation`, in one place:
+`09 AI/Conversations/YYYY/MM/` (the folder the settings name). A bot's is one
+note a day, `YYYY-MM-DD <Bot> conversation.md`, with `bot: "[[Larry]]"`, always
+kept. A chat without a bot is one note, `YYYY-MM-DD HHmm <title>.md`, when you
+switch saving on. In both, the bot's name, the notes you named with `@` and the
+notes the answer read or changed (a "Worked on:" line under it) are links, so
+they show in the backlinks and the graph and you can click through. Bots from
+0.21 and earlier (`BOT.md`, `Memory.md`, `Conversation/`) are moved to this
+shape on the first start, through Obsidian, so links to them follow.
 
 The engine's own session is resumed when you come back. When it cannot be
 (another computer, a reset), the bot carries on from its memory and the end of
@@ -116,8 +126,8 @@ the settings (Voice calls) with your own ElevenLabs API key.
   call is written into the day's conversation note.
 - **Voices** are your ElevenLabs voices, as cards with a preview and the faces
   of the bots that use each one. Each bot can have its own voice, speed (0.7
-  to 1.2, ElevenLabs' range) and language on its details page; it is kept in
-  its `BOT.md` as `voice:`.
+  to 1.2, ElevenLabs' range) and language on its details page; they are kept
+  on its note as `voice`, `voice_id`, `voice_speed` and `voice_language`.
 - **Costs** are ElevenLabs' agent minutes on your account. Your Claude plan is
   used only for the bot's work, as when you type.
 
@@ -221,10 +231,13 @@ There is no prompt box, because your vault already has one: its `AGENTS.md`.
 - **Runs the command line tool you already installed**, in your vault folder.
 - **Reads and writes notes in your vault**, with your permission, the same as
   you would.
-- **Saves your conversations** as notes in a folder you choose, once you turn
-  saving on. In an ICOR for Life vault the default is `09 AI/Conversations/`.
-- **Writes your bots' files** in the Bots folder: their `BOT.md` when you change
-  one in the Bots tab or its details, and each bot's conversation notes.
+- **Keeps conversations** as notes in a folder you choose, by year and month
+  (in an ICOR for Life vault `09 AI/Conversations/`): every bot conversation,
+  and your other chats once you turn saving on. A saved chat's resume data
+  sits beside them in a hidden `.sessions/` folder.
+- **Writes your bots' files** in the Bots folder: their note when you change
+  one in the Bots tab or its details, and moves bots from before 0.22 to
+  their new files once.
 - **Saves a reply as a note** when you ask, in your Daily notes folder as
   `YYYY/MM/YYYYMMDDHHmm.md`: the folder Obsidian's Daily notes setting names,
   else `00 Daily Notes/` when the vault has it, else the vault root. A 2.x

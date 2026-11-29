@@ -59,7 +59,7 @@ export function clampSpeed(n: unknown): number {
   return Math.round(Math.min(SPEED_MAX, Math.max(SPEED_MIN, v)) * 100) / 100;
 }
 
-/** A bot's voice from its BOT.md `voice:` value; null when it has none. */
+/** A bot's voice from its note (the nested `voice:` of 0.20 and 0.21, or the flat fields built into one); null when it has none. */
 export function botVoiceFrom(raw: unknown): BotVoice | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;

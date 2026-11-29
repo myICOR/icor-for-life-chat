@@ -1,11 +1,11 @@
 /* What a bot adds to a conversation, on top of the vault's own instructions
  * (AGENTS.md, AboutMe.md, the skills, which every engine already reads). The
- * words come from the bot's own files: its role (the body of BOT.md) and its
- * memory (Memory.md). The plugin adds only the frame: who the bot is, where
- * its files are, and how it keeps them. Pure. */
+ * words come from the bot's own files: its role (the body of its note,
+ * `<Name>.md`) and its memory (`<Name> memory.md`). The plugin adds only the
+ * frame: who the bot is, where its files are, how it keeps them, and that
+ * names are written as links. Pure. */
 
 import type { Bot } from './format';
-import { BOT_FILE, BOT_MEMORY_FILE, CONVERSATION_FOLDER } from './format';
 
 /** How much of a bot's memory and recent conversation travels with every message. */
 export const MEMORY_CAP = 8000;
@@ -20,6 +20,8 @@ export interface BotContext {
   recent: string;
   /** Every other bot, for the lead's roster. */
   others: readonly Bot[];
+  /** Where the conversations are, vault-relative. */
+  conversations: string;
 }
 
 /** The bot's own instructions, appended to the engine's. */
@@ -28,43 +30,48 @@ export function botInstructions(ctx: BotContext): string {
   const out: string[] = [];
   out.push(
     `You are ${bot.name}, one of the person's bots in this vault${bot.description ? `: ${bot.description}` : ''}. ` +
-      `Your files are in "${bot.folder}/": ${BOT_FILE} (who you are; its body is your role), ${BOT_MEMORY_FILE} (what only you keep) ` +
-      `and ${CONVERSATION_FOLDER}/ (this conversation, one note a day). Everything else follows the vault's own instructions.`,
+      `You are a note in the vault: ${bot.file} (type: bot; who you are, your face, voice and model as properties; its body is your role), ` +
+      `with ${bot.memoryFile} beside it (what only you keep). This conversation is kept in ${ctx.conversations}/, one note a day, linked to you. ` +
+      `Everything else follows the vault's own instructions.`,
+  );
+  out.push(
+    `Whenever you write in a note, write a bot's name as a link ([[${bot.id}]] for you), and the notes, people and projects you mean as [[links]] to their notes, so they connect.`,
   );
   if (bot.role) {
-    out.push(`Your role, from ${bot.folder}/${BOT_FILE}:\n\n${bot.role}`);
+    out.push(`Your role, from ${bot.file}:\n\n${bot.role}`);
   } else {
     out.push(
       `Your role is not written yet. Start by interviewing the person, a few short questions at a time: what you should take off their plate first, ` +
-        `which sources and tools you may use, what needs their OK. Then write your role in plain words into the body of ${bot.folder}/${BOT_FILE} ` +
-        `(keep its frontmatter) and put a one-line description in its "description" field.`,
+        `which sources and tools you may use, what needs their OK. Then write your role in plain words into the body of ${bot.file} ` +
+        `(keep its properties) and put a one-line description in its "description" field.`,
     );
   }
   const memory = ctx.memory.trim();
-  if (memory) out.push(`What you keep, from ${bot.folder}/${BOT_MEMORY_FILE}:\n\n${cap(memory, MEMORY_CAP)}`);
+  if (memory) out.push(`What you keep, from ${bot.memoryFile}:\n\n${cap(memory, MEMORY_CAP)}`);
   out.push(
     'A message that starts with 🎙 was spoken in a voice call, and your answer will be read aloud. Answer it with one to three short spoken sentences first (no lists, no markdown, no links), then a line with only ---, then any details for the screen.',
   );
   out.push(
-    `Keep ${BOT_MEMORY_FILE} clean: add facts that stay true across conversations; "always" and "never" rules go into ${BOT_FILE}; ` +
+    `Keep ${bot.memoryFile} clean: add facts that stay true across conversations; "always" and "never" rules go into the body of ${bot.file}; ` +
       `never put task logs in it; a how-to you repeat becomes a proposed skill; never change a line the person wrote.`,
   );
   const recent = ctx.recent.trim();
   if (recent) {
     out.push(
-      `This is a fresh session: the one before could not be resumed on this computer. The end of your conversation so far, from ${bot.folder}/${CONVERSATION_FOLDER}/:\n\n${cap(recent, RECENT_CAP)}`,
+      `This is a fresh session: the one before could not be resumed on this computer. The end of your conversation so far, from ${ctx.conversations}/:\n\n${cap(recent, RECENT_CAP)}`,
     );
   }
   if (bot.lead) {
     const others = ctx.others.filter((b) => !b.hidden);
     out.push(
-      'You are the lead: the person comes to you first. You are the only bot that creates bots: when they ask for one, interview them, then make a folder for it beside yours ' +
-        `with a ${BOT_FILE} (frontmatter name, description, face; the body is the role) and an empty ${BOT_MEMORY_FILE}.`,
+      'You are the lead: the person comes to you first. You are the only bot that creates bots: when they ask for one, interview them, then make a folder for it beside yours, ' +
+        'named after it, with its note <Name>/<Name>.md (properties type: bot, name, description, face, pinned: false, created; the body is the role) ' +
+        'and <Name>/<Name> memory.md (one line saying what only [[<Name>]] keeps).',
     );
     if (others.length) {
       out.push(
         'The other bots, each available to you as a helper (a subagent) for a piece of your work. Their own conversations are theirs; when the person wants a bot itself, tell them to mention it.\n' +
-          others.map((b) => `- ${b.name} (${b.folder}/${BOT_FILE})${b.description ? `: ${b.description}` : ''}`).join('\n'),
+          others.map((b) => `- [[${b.id}]]${b.id === b.name ? '' : ` (${b.name})`}, ${b.file}${b.description ? `: ${b.description}` : ''}`).join('\n'),
       );
     }
   }
