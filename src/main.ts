@@ -535,9 +535,7 @@ export default class IcorChatPlugin extends Plugin {
     if (lead) {
       menu.addItem((item) => item.setTitle(`Talk to ${lead.name}`).setIcon('star').setSection('bots').onClick(() => void this.openBot(lead.id)));
     }
-    if (this.bots.bots.length) {
-      menu.addItem((item) => item.setTitle('Bots').setIcon('bot').setSection('bots').onClick(() => void this.revealBots()));
-    }
+    menu.addItem((item) => item.setTitle('Bots').setIcon('bot').setSection('bots').onClick(() => void this.revealBots()));
     /* One start entry per runtime detection found. With one runtime the entry
        keeps its old name; with two, each names its runtime, and the settings
        default is listed first. */
@@ -854,7 +852,10 @@ export default class IcorChatPlugin extends Plugin {
   /** Read the bots, and give a vault that has some its Bots tab beside Files. */
   private async startBots(): Promise<void> {
     await this.bots.start((ref) => this.registerEvent(ref));
-    if (this.bots.bots.length && this.app.workspace.getLeavesOfType(VIEW_TYPE_BOTS).length === 0) {
+    /* A vault with bots, or with a Bots folder waiting for its first one (an
+       ICOR for Life vault ships `09 AI/Bots/`), gets the tab once. */
+    const hasFolder = this.app.vault.getAbstractFileByPath(this.bots.root) !== null;
+    if ((this.bots.bots.length || hasFolder) && this.app.workspace.getLeavesOfType(VIEW_TYPE_BOTS).length === 0) {
       await this.app.workspace.getLeftLeaf(false)?.setViewState({ type: VIEW_TYPE_BOTS, active: false });
     }
   }

@@ -3,6 +3,10 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.18.1
+
+- **The Bots tab shows up before your first bot.** A vault with a Bots folder (ICOR for Life ships `09 AI/Bots/`) gets the tab beside Files, where **Create your lead bot** starts you off, and the ribbon menu always offers **Bots**.
+
 ## 0.18.0
 
 Bots (Tom, 2026-11-29): a chat with a name, a face, a role and a memory, and one conversation that never ends.
