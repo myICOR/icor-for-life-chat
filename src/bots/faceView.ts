@@ -5,7 +5,8 @@
  * other face (the details page, the chat, the call bar, a mention, the voice
  * cards) is `still`: its line and eyes as an icon, nothing moving (Tom,
  * 2026-11-29). In the sidebar the eyes have depth: they wander slowly even
- * at rest, narrow as they turn like a sphere would, a glint lags behind them,
+ * at rest, narrow as they turn like a sphere would (no pupil, no glint: Tom,
+ * 2026-11-29, "dont add pupils (black dots) into the eyes"),
  * and now and then they blink; SVG transforms, no WebGL.
  *
  * The face says what the bot is doing. Idle, it is a still drawing. It moves
@@ -38,7 +39,6 @@ interface Live {
   mk: SVGCircleElement;
   tail: SVGPathElement;
   eyes: SVGGElement[];
-  glints: (SVGElement | null)[];
   g: FigureGeometry;
   state: FaceState;
   px: number;
@@ -208,7 +208,7 @@ function frame(f: Live, dt: number): void {
     const k = (f.k[i] ?? 1) + (scale - (f.k[i] ?? 1)) * a;
     f.k[i] = k;
     /* Depth: an eye turned to the side narrows as a sphere would, one looking
-       up or down a little less, and its glint lags behind the turn. A blink
+       up or down a little less. A blink
        now and then, on the face's own beat. */
     const nx = Math.max(-1, Math.min(1, look[0] / (e.r * 0.6)));
     const ny = Math.max(-1, Math.min(1, look[1] / (e.r * 0.6)));
@@ -217,7 +217,6 @@ function frame(f: Live, dt: number): void {
     const sx = k * (1 - 0.26 * Math.abs(nx));
     const sy = k * (1 - 0.1 * Math.abs(ny)) * blink;
     node.setAttribute('transform', `translate(${(e.x + look[0]).toFixed(2)} ${(e.y + look[1]).toFixed(2)}) scale(${sx.toFixed(3)} ${sy.toFixed(3)})`);
-    f.glints[i]?.setAttribute('transform', `translate(${(-nx * e.rx * 0.35).toFixed(2)} ${(-ny * e.ry * 0.3).toFixed(2)})`);
   });
 }
 
@@ -327,8 +326,6 @@ export class BotFace {
       const eye = el('g', { class: 'aic-face__eye', transform: `translate(${e.x} ${e.y}) scale(${e.scale})` }, this.fig);
       if (e.square) el('rect', { class: 'aic-face__pu', x: -e.r * 0.9, y: -e.r * 0.9, width: e.r * 1.8, height: e.r * 1.8 }, eye);
       else el('ellipse', { class: 'aic-face__pu', rx: e.rx, ry: e.ry }, eye);
-      // The glint that gives the eye its depth; only a face that moves has one.
-      if (!this.still && !e.square) el('circle', { class: 'aic-face__glint', cx: -e.rx * 0.3, cy: -e.ry * 0.36, r: Math.max(0.6, e.r * 0.26) }, eye);
       el('path', { class: 'aic-face__arc', d: `M${-e.r * 1.2} ${e.r * 0.5} Q0 ${-e.r * 1.5} ${e.r * 1.2} ${e.r * 0.5}` }, eye);
       el('path', { class: 'aic-face__lid', d: `M${-e.r * 1.15} ${-e.r * 0.1} Q0 ${e.r * 1.1} ${e.r * 1.15} ${-e.r * 0.1}` }, eye);
       if (roomy) {
@@ -375,7 +372,6 @@ export class BotFace {
       mk: q<SVGCircleElement>('.aic-face__mk'),
       tail: q<SVGPathElement>('.aic-face__tail'),
       eyes: Array.from(this.fig.querySelectorAll<SVGGElement>('.aic-face__eye')),
-      glints: Array.from(this.fig.querySelectorAll<SVGGElement>('.aic-face__eye')).map((eye) => eye.querySelector<SVGElement>('.aic-face__glint')),
       g: this.g,
       state: shown,
       px: this.size,

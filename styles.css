@@ -2850,8 +2850,6 @@
 .aic-face__fig.deep .aic-face__cl { transform-origin: 12% 88%; animation: aic-face-grow 1.6s var(--aic-ease) 120ms both; }
 @keyframes aic-face-grow { from { opacity: 0; transform: scale(0.15); } 12% { opacity: 1; } to { opacity: 1; transform: scale(1); } }
 .aic-face__mk { fill: var(--aic-marker); }
-.aic-face__glint { fill: var(--background-primary); opacity: 0.85; pointer-events: none; }
-.aic-face__fig.is-rest .aic-face__glint, .aic-face__fig.is-happy .aic-face__glint { opacity: 0; }
 .aic-face__tail { fill: none; stroke: var(--aic-marker); stroke-width: calc(var(--aic-face-sw, 1px) * 1.6); vector-effect: non-scaling-stroke; stroke-linecap: round; }
 .aic-face__fig:not(.is-work) .aic-face__mk, .aic-face__fig:not(.is-work) .aic-face__tail { display: none; }
 .aic-face__brow, .aic-face__tear { fill: none; stroke: currentColor; stroke-width: calc(var(--aic-face-sw, 1px) * var(--aic-face-thin) * 0.9); vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; opacity: 0; transition: opacity 160ms var(--aic-ease); }
