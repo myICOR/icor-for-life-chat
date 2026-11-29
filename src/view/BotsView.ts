@@ -196,8 +196,10 @@ export class BotsView extends ItemView {
 
     if (groups.lead) this.renderLead(root, groups.lead);
     else {
+      // The lead is not chosen from the others: a vault without one meets Larry.
       const none = root.createDiv({ cls: 'aic-bots__nolead' });
-      none.setText('No lead yet. Open a bot\'s menu to make it the lead.');
+      const meet = none.createEl('button', { cls: 'mod-cta', text: 'Meet Larry, your lead' });
+      meet.addEventListener('click', () => void this.plugin.meetTheLead());
     }
 
     const list = root.createDiv({ cls: 'aic-bots__list' });
@@ -433,13 +435,15 @@ export class BotsView extends ItemView {
           })();
         }).open();
       }));
-      menu.addItem((i) => i.setTitle('Make lead').setIcon('star').setSection('lead').onClick(() => void registry.update(bot, { lead: true, pinned: null })));
     }
     menu.addItem((i) => i.setTitle('Rename').setIcon('pencil').setSection('edit').onClick(() => {
       new TextPrompt(this.plugin, 'Rename bot', bot.name, (name) => void registry.update(bot, { name })).open();
     }));
-    menu.addItem((i) => i.setTitle(bot.hidden ? 'Show' : 'Hide').setIcon(bot.hidden ? 'eye' : 'eye-off').setSection('edit')
-      .onClick(() => void registry.update(bot, { hidden: !bot.hidden })));
+    // The lead is always there: it can be renamed and changed, never hidden.
+    if (!bot.lead) {
+      menu.addItem((i) => i.setTitle(bot.hidden ? 'Show' : 'Hide').setIcon(bot.hidden ? 'eye' : 'eye-off').setSection('edit')
+        .onClick(() => void registry.update(bot, { hidden: !bot.hidden })));
+    }
     const dom = (menu as unknown as { dom?: HTMLElement }).dom;
     dom?.setAttr(INK_PLUGIN_ATTR, INK_PLUGIN_NAME);
     menu.showAtPosition(at);
