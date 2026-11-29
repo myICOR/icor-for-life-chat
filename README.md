@@ -171,11 +171,13 @@ each key is and can move it. No key is ever shown back.
 
 Plumbing only, by design, and few of them: where the program is, which
 model, how hard it thinks, the default permission mode, whether the open note
-travels with a message, and whether conversations are saved, where and for
-how long. Saving is off until you turn it on. Pick the folder with the folder
+travels with a message, where a bot's chat opens (a tab in the main window or
+the right sidebar), and whether conversations are saved, where and for how
+long. Saving is off until you turn it on. Pick the folder with the folder
 field or its folder button; left empty, an ICOR for Life vault saves in
-`05 Databases/AI Sessions/`, any other vault in `AI Sessions/`, and a 2.x
-vault that already has `06 AI Team/AI Sessions/` keeps using it.
+`09 AI/Conversations/` (or `11 Databases/AI Sessions/` if it already saved
+there), any other vault in `AI Sessions/`, and a 2.x vault that already has
+`06 AI Team/AI Sessions/` keeps using it.
 
 There is no prompt box, because your vault already has one: its `AGENTS.md`.
 

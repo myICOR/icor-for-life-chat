@@ -44,6 +44,8 @@ export interface ChatSettings {
      for is the one thing a plugin should never ship on. */
   finishBadge: boolean;
   finishChime: boolean;
+  /** Where a bot's chat opens from the Bots tab: a tab in the main window, or the right sidebar (Tom, 2026-11-29). */
+  botsOpenIn: 'main' | 'sidebar';
 }
 
 export const DEFAULT_SETTINGS: ChatSettings = {
@@ -64,6 +66,7 @@ export const DEFAULT_SETTINGS: ChatSettings = {
   allowEnvApiKey: false,
   finishBadge: true,
   finishChime: false,
+  botsOpenIn: 'main',
 };
 
 /* THE STATUSLINE'S READOUTS, fixed (0.17.0; they were eight switches before).
@@ -128,6 +131,7 @@ export function settingsFrom(stored: unknown): ChatSettings {
     if (key in partial) (merged as unknown as Record<string, unknown>)[key] = partial[key];
   }
   if (!isProviderId(merged.defaultProvider)) merged.defaultProvider = DEFAULT_SETTINGS.defaultProvider;
+  if (merged.botsOpenIn !== 'main' && merged.botsOpenIn !== 'sidebar') merged.botsOpenIn = DEFAULT_SETTINGS.botsOpenIn;
   return merged;
 }
 
