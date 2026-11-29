@@ -12,11 +12,23 @@
  * client and its WebRTC library would add some 650 KB to main.js. */
 
 /** Bump when the agent's config or tool below changes: the plugin then updates the agent in place. */
-export const VOICE_AGENT_VERSION = 1;
+export const VOICE_AGENT_VERSION = 2;
 export const VOICE_AGENT_NAME = 'ICOR AI Chat voice';
 export const ASK_BOT_TOOL = 'ask_bot';
-/** The text-to-speech model: Flash v2.5 is the one that honours speed, in 32 languages, at about 100 ms. */
-export const VOICE_TTS_MODEL = 'eleven_flash_v2_5';
+/**
+ * The text-to-speech model of the agent's main language, English. ElevenLabs
+ * refuses an English agent on a v2.5 model ("English Agents must use turbo or
+ * flash v2", 0.22.3) and a v2 model for any other language; a language in
+ * `language_presets` runs on Flash v2.5 by itself. Both honour speed.
+ */
+export const VOICE_TTS_MODEL = 'eleven_flash_v2';
+
+/** Every language a bot may speak besides English, so a call may set it and the voice may switch to it. */
+export function voiceLanguagePresets(): Record<string, { overrides: { agent: { first_message: string } } }> {
+  const out: Record<string, { overrides: { agent: { first_message: string } } }> = {};
+  for (const l of VOICE_LANGUAGES) if (l.id !== 'auto' && l.id !== 'en') out[l.id] = { overrides: { agent: { first_message: 'Hi.' } } };
+  return out;
+}
 /** How long the voice waits for the bot before it says the bot is still working. */
 export const ASK_BOT_WAIT_MS = 45_000;
 /** ElevenLabs' speed range (Flash models only). */
@@ -98,8 +110,15 @@ export function voiceAgentConfig(toolId: string, defaultVoiceId: string): Record
       agent: {
         first_message: 'Hi.',
         language: 'en',
-        prompt: { prompt: relayPrompt('the bot', ''), temperature: 0.3, tool_ids: [toolId] },
+        prompt: {
+          prompt: relayPrompt('the bot', ''),
+          temperature: 0.3,
+          tool_ids: [toolId],
+          // A bot on "auto" follows the person: when they speak German, the voice switches to German.
+          built_in_tools: { language_detection: { type: 'system', name: 'language_detection', description: '', params: { system_tool_type: 'language_detection' } } },
+        },
       },
+      language_presets: voiceLanguagePresets(),
       tts: { model_id: VOICE_TTS_MODEL, voice_id: defaultVoiceId, stability: 0.5, similarity_boost: 0.8, speed: 1, optimize_streaming_latency: 3, agent_output_audio_format: 'pcm_16000' },
       asr: { provider: 'scribe_realtime', quality: 'high' },
       // 15 s before the voice speaks again (AYNIC: at 7 s it asked "are you still there" three times in one call).
@@ -152,7 +171,7 @@ export interface CallSetup {
   firstMessage: string;
 }
 
-/** The first message on the socket: this call's bot, voice, speed and language. */
+/** The first message on the socket: this call's bot, voice, speed and language. No `source_info`: ElevenLabs closes the call on a source it does not know (1008, 0.22.3). */
 export function initiationMessage(setup: CallSetup): Record<string, unknown> {
   const agent: Record<string, unknown> = {
     prompt: { prompt: relayPrompt(setup.botName, setup.botLine) },
@@ -165,7 +184,6 @@ export function initiationMessage(setup: CallSetup): Record<string, unknown> {
       agent,
       tts: { voice_id: setup.voice.id, speed: clampSpeed(setup.voice.speed) },
     },
-    source_info: { source: 'icor-for-life-chat', version: '1' },
   };
 }
 
