@@ -43,6 +43,9 @@ interface Live {
   jclock: number;
   jit: Pt[] | null;
   jt: Pt[] | null;
+  /** The line as it is drawn now, and the shape it eases to (null when it is home). */
+  cur: Pt[];
+  goal: Pt[] | null;
 }
 
 const live = new Set<Live>();
@@ -68,6 +71,25 @@ function at(pts: Pt[], i: number): Pt {
 function frame(f: Live, dt: number): void {
   const { g, state: x } = f;
   f.t += dt;
+  /* THE MORPH: every point eases toward its place in the goal shape (the
+     shapes share 192 points, aligned so the line does not twist), and the
+     line is home again once it gets there. */
+  let morphing = false;
+  if (f.goal) {
+    const k = 1 - Math.exp(-dt * 6);
+    let most = 0;
+    for (let i = 0; i < f.cur.length; i++) {
+      const c = f.cur[i] ?? [50, 50];
+      const t = f.goal[i] ?? c;
+      c[0] += (t[0] - c[0]) * k;
+      c[1] += (t[1] - c[1]) * k;
+      f.cur[i] = c;
+      most = Math.max(most, Math.abs(t[0] - c[0]) + Math.abs(t[1] - c[1]));
+    }
+    morphing = most > 0.02;
+    if (!morphing && f.goal === g.pts) f.goal = null;
+  }
+  const line = f.cur;
   // The line: needs you pulses into the marker and trembles with it; angry trembles; a restless figure shivers a little.
   let strength = x === 'angry' ? 1 : g.restless && x !== 'rest' ? 0.25 : 0;
   if (x === 'need') {
@@ -80,13 +102,13 @@ function frame(f: Live, dt: number): void {
     f.jclock -= dt;
     if (strength > 0.001 && f.jclock <= 0) {
       f.jclock = 0.07;
-      f.jt = trembled(g.pts, Math.max(1.1, 45 / f.px) * strength).map((p, i) => [p[0] - at(g.pts, i)[0], p[1] - at(g.pts, i)[1]] as Pt);
+      f.jt = trembled(line, Math.max(1.1, 45 / f.px) * strength).map((p, i) => [p[0] - at(line, i)[0], p[1] - at(line, i)[1]] as Pt);
     }
-    if (strength <= 0.001) f.jt = g.pts.map(() => [0, 0] as Pt);
-    const jit = (f.jit ??= g.pts.map(() => [0, 0] as Pt));
+    if (strength <= 0.001) f.jt = line.map(() => [0, 0] as Pt);
+    const jit = (f.jit ??= line.map(() => [0, 0] as Pt));
     const a = 1 - Math.exp(-dt * 35);
     let most = 0;
-    const jt = f.jt ?? g.pts.map(() => [0, 0] as Pt);
+    const jt = f.jt ?? line.map(() => [0, 0] as Pt);
     for (let i = 0; i < jit.length; i++) {
       const cur = jit[i] ?? [0, 0];
       const goal = jt[i] ?? [0, 0];
@@ -95,27 +117,29 @@ function frame(f: Live, dt: number): void {
       jit[i] = cur;
       most = Math.max(most, Math.abs(cur[0]) + Math.abs(cur[1]));
     }
-    f.ln.setAttribute('d', dPath(g.pts.map((p, i) => [p[0] + (jit[i]?.[0] ?? 0), p[1] + (jit[i]?.[1] ?? 0)] as Pt)));
+    f.ln.setAttribute('d', dPath(line.map((p, i) => [p[0] + (jit[i]?.[0] ?? 0), p[1] + (jit[i]?.[1] ?? 0)] as Pt)));
     if (strength <= 0.001 && most < 0.02) {
       f.jit = null;
-      f.ln.setAttribute('d', g.d);
+      f.ln.setAttribute('d', dPath(line));
     }
+  } else if (morphing || f.goal) {
+    f.ln.setAttribute('d', dPath(line));
   }
   // The marker laps the line while working, and the eyes follow it.
   let target: Pt | null = null;
   if (x === 'work') {
     f.phase = (f.phase + dt * 0.28) % 1;
-    const n = g.pts.length;
+    const n = line.length;
     const i = f.phase * n;
     const i0 = Math.floor(i) % n;
     const fr = i - Math.floor(i);
-    const p = at(g.pts, i0);
-    const q = at(g.pts, i0 + 1);
+    const p = at(line, i0);
+    const q = at(line, i0 + 1);
     const m: Pt = [p[0] + (q[0] - p[0]) * fr, p[1] + (q[1] - p[1]) * fr];
     f.mk.setAttribute('cx', String(m[0]));
     f.mk.setAttribute('cy', String(m[1]));
     const tl: Pt[] = [];
-    for (let k = 18; k >= 0; k--) tl.push(at(g.pts, i0 - k));
+    for (let k = 18; k >= 0; k--) tl.push(at(line, i0 - k));
     tl.push(m);
     f.tail.setAttribute('d', dPath(tl, false));
     target = m;
@@ -213,6 +237,38 @@ function join(f: Live): void {
   }
 }
 
+/**
+ * The goal shape's points, started where they move the line least (both
+ * directions, every fourth start point, measured on every sixth point:
+ * AYNIC's `alignTo`), so a morph eases rather than twists.
+ */
+export function alignShape(from: readonly Pt[], to: readonly Pt[]): Pt[] {
+  const n = Math.min(from.length, to.length);
+  if (!n) return [...to];
+  let best = Infinity;
+  let bestShift = 0;
+  let bestDir = 1;
+  for (const dir of [1, -1]) {
+    for (let shift = 0; shift < n; shift += 4) {
+      let sum = 0;
+      for (let i = 0; i < n; i += 6) {
+        const a = from[i] ?? [0, 0];
+        const b = to[(((dir * i + shift) % n) + n) % n] ?? [0, 0];
+        sum += (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2;
+      }
+      if (sum < best) {
+        best = sum;
+        bestShift = shift;
+        bestDir = dir;
+      }
+    }
+  }
+  return Array.from({ length: n }, (_, i) => {
+    const p = to[(((bestDir * i + bestShift) % n) + n) % n] ?? [0, 0];
+    return [p[0], p[1]] as Pt;
+  });
+}
+
 /** One bot's face, drawn into `parent`. Change what it does with `setState`. */
 export class BotFace {
   readonly root: SVGSVGElement;
@@ -220,6 +276,9 @@ export class BotFace {
   private g: FigureGeometry;
   private live: Live | null = null;
   private state: FaceState;
+  /** The shape it is working on (a face shape name), or null when it is itself. */
+  private subject: string | null = null;
+  private subjectPts: Pt[] | null = null;
 
   constructor(parent: HTMLElement, spec: FaceSpec, readonly size: number, state: FaceState = 'idle', title?: string) {
     this.g = figureGeometry(spec.name, spec.shape ?? null, size, spec.eyes ?? null);
@@ -296,9 +355,29 @@ export class BotFace {
       jclock: 0,
       jit: null,
       jt: null,
+      cur: this.g.pts.map((p) => [p[0], p[1]] as Pt),
+      goal: this.subjectPts,
     };
     this.live = f;
     join(f);
+  }
+
+  /**
+   * What the bot works on, as a shape: the line eases into it and the eyes
+   * go; null brings it home and the eyes come back. Only a face that is
+   * moving morphs; a still one (small, or reduced motion) changes at once.
+   */
+  setSubject(shape: string | null): void {
+    if (shape === this.subject) return;
+    this.subject = shape;
+    this.subjectPts = shape ? alignShape(this.g.pts, figureGeometry(`${shape}:${this.size}`, shape, this.size).pts) : null;
+    this.fig.classList.toggle('is-morphed', shape !== null);
+    const ln = this.fig.querySelector<SVGPathElement>('.aic-face__ln');
+    if (this.live) {
+      this.live.goal = this.subjectPts ?? this.g.pts;
+    } else {
+      ln?.setAttribute('d', this.subjectPts ? dPath(this.subjectPts) : this.g.d);
+    }
   }
 
   private stop(): void {
@@ -307,7 +386,7 @@ export class BotFace {
     this.live = null;
     this.fig.removeAttribute('transform');
     const ln = this.fig.querySelector<SVGPathElement>('.aic-face__ln');
-    ln?.setAttribute('d', this.g.d);
+    ln?.setAttribute('d', this.subjectPts ? dPath(this.subjectPts) : this.g.d);
     ln?.setCssProps({ '--aic-face-need': '0%' });
   }
 

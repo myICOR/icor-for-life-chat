@@ -66,8 +66,10 @@ tab that already has it comes forward.
   and section headings to reorder them.
 - **Faces.** Each bot is one line with two eyes, its shape picked from its name
   or chosen on its details page. It moves only while the bot works, thinks or
-  needs you, and stays still with reduced motion. Use a picture of your own
-  instead if you like.
+  needs you, and stays still with reduced motion. While it works, the line
+  becomes what it works on (a book while it reads, a magnifier while it
+  searches, a nib while it edits) and comes home when it speaks. Use a
+  picture of your own instead if you like.
 - **Details** opens in the right sidebar: name, line, lead, pinned, section,
   face or picture, the model per engine, and the role.
 - **A new bot** starts with a name and one line; in its first chat it asks a

@@ -2832,6 +2832,9 @@
 .aic-face__pu { fill: currentColor; transform-box: fill-box; transform-origin: center; transition: transform 240ms var(--aic-ease); }
 .aic-face__arc, .aic-face__lid { fill: none; stroke: currentColor; stroke-width: calc(var(--aic-face-sw, 1px) * var(--aic-face-thin)); vector-effect: non-scaling-stroke; stroke-linecap: round; opacity: 0; transition: opacity 160ms var(--aic-ease); }
 .aic-face__fig.is-rest .aic-face__pu, .aic-face__fig.is-happy .aic-face__pu { transform: scaleY(0.001); }
+/* Morphed into what it works on: the line alone, the eyes gone (as Holista's line becomes a shape). */
+.aic-face__eye { transition: opacity 240ms var(--aic-ease); }
+.aic-face__fig.is-morphed .aic-face__eye { opacity: 0; }
 .aic-face__fig.is-rest .aic-face__lid, .aic-face__fig.is-happy .aic-face__arc { opacity: 1; }
 .aic-face__bubble { fill: none; stroke: var(--aic-marker); stroke-width: calc(var(--aic-face-sw, 1px) * 1.2); opacity: 0; transition: opacity 240ms var(--aic-ease); }
 .aic-face__bubble * { vector-effect: non-scaling-stroke; transform-box: fill-box; }

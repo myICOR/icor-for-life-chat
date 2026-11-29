@@ -78,6 +78,7 @@ import { VoiceCall } from '../voice/call';
 import type { CallPhase } from '../voice/call';
 import { ASK_BOT_WAIT_MS, renderCall, spokenPart, spokenRequest } from '../voice/protocol';
 import { answerNote, botMentionsIn, botRef, handOverText } from '../bots/mentions';
+import { shapeOfTool } from '../bots/work';
 import type { CallLine } from '../voice/protocol';
 import type { ReplyAction, ReplyActionContext } from './actions';
 
@@ -2219,11 +2220,17 @@ export class ChatView extends ItemView {
     }
     if (event.stream !== null) return;
     switch (event.kind) {
+      case 'tool-call':
+        // The face becomes what it works on: a book while it reads, a magnifier while it searches.
+        registry.setActivity(id, { state: 'work', subject: shapeOfTool(event.name, event.target) });
+        break;
+      case 'tool-approval-resolved':
+        registry.setActivity(id, { state: 'work', subject: registry.activity.get(id)?.subject ?? null });
+        break;
       case 'user-turn':
       case 'text-open':
-      case 'tool-call':
-      case 'tool-approval-resolved':
-        registry.setActivity(id, { state: 'work' });
+        // Its own words: the face comes home.
+        registry.setActivity(id, { state: 'work', subject: null });
         break;
       case 'thinking-open':
         registry.setActivity(id, { state: 'think' });
@@ -2252,7 +2259,10 @@ export class ChatView extends ItemView {
       default:
         return;
     }
-    this.botFace?.setState(registry.activity.get(id)?.state ?? 'idle');
+    const now = registry.activity.get(id);
+    this.botFace?.setState(now?.state ?? 'idle');
+    this.botFace?.setSubject(now?.state === 'work' ? (now.subject ?? null) : null);
+    if (this.call) this.callFace?.setSubject(now?.state === 'work' ? (now.subject ?? null) : null);
   }
 
   /** New turns into the bot's conversation notes, one note per day, appended. */
