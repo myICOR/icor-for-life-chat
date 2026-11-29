@@ -411,7 +411,7 @@ export class Composer {
           const step = ev.key === 'ArrowDown' ? 1 : -1;
           const n = this.picker.length;
           if (n > 0) this.slashActive = (this.slashActive + step + n) % n;
-          this.paintSlash();
+          this.markActive();
           return;
         }
         if (ev.key === 'Enter' || ev.key === 'Tab') {
@@ -433,6 +433,8 @@ export class Composer {
     /* Moving the caret changes the answer without changing the text: clicking
        behind the slash, or arrowing out of the word, has to close the picker. */
     this.textarea.addEventListener('keyup', (ev: KeyboardEvent) => {
+      // Up and down move the highlight while the list is open (keydown); they never move the caret then.
+      if (this.slashOpen && (ev.key === 'ArrowUp' || ev.key === 'ArrowDown')) return;
       if (ev.key.startsWith('Arrow') || ev.key === 'Home' || ev.key === 'End') this.refreshSlash();
     });
     this.textarea.addEventListener('click', () => this.refreshSlash());
@@ -764,10 +766,32 @@ export class Composer {
         ev.preventDefault();
         this.accept(item);
       });
-      row.addEventListener('mouseenter', () => {
+      /* MOUSEMOVE, NOT MOUSEENTER (Tom, 2026-11-29: "I cannot select using
+         arrow keys"). A row drawn under a pointer that is resting on the list
+         gets a mouseenter without the mouse moving, and that took the
+         highlight back from the arrow keys on every press. Only a real move
+         of the mouse moves the highlight, and nothing is redrawn for it. */
+      row.addEventListener('mousemove', () => {
+        if (this.slashActive === i) return;
         this.slashActive = i;
-        this.paintSlash();
+        this.markActive(false);
       });
+    });
+    this.markActive();
+  }
+
+  /**
+   * The highlighted row, marked in place: the rows are not redrawn, so the
+   * list keeps its scroll, and a row the arrows reach below the fold is
+   * scrolled into view (`scroll` false for the mouse, which is already there).
+   */
+  private markActive(scroll = true): void {
+    const rows = Array.from(this.slashListEl.children) as HTMLElement[];
+    rows.forEach((row, i) => {
+      const on = i === this.slashActive;
+      row.toggleClass('is-active', on);
+      row.setAttr('aria-selected', on ? 'true' : 'false');
+      if (on && scroll) row.scrollIntoView({ block: 'nearest' });
     });
     if (this.picker[this.slashActive] !== undefined) {
       this.textarea.setAttr('aria-activedescendant', `${this.slashId}-${this.slashActive}`);
