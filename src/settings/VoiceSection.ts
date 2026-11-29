@@ -11,7 +11,7 @@
 import { Notice, Setting, setIcon } from 'obsidian';
 import type IcorChatPlugin from '../main';
 import { BotFace } from '../bots/faceView';
-import { VoiceSetupError } from '../voice/elevenlabs';
+import { GET_KEY_URL, VoiceSetupError } from '../voice/elevenlabs';
 
 export class VoiceSettingsSection {
   private draft = '';
@@ -53,7 +53,13 @@ export class VoiceSettingsSection {
     const keyRow = new Setting(container)
       .setName('ElevenLabs API key')
       .setDesc(`Kept in ${voice.keyPlaceWords()}, never shown again. It needs access to Agents, Voices and Text to speech.`);
-    void voice.readKey().then((k) => keyRow.setDesc(`${k ? 'A key is saved' : 'No key yet'}; kept in ${voice.keyPlaceWords()}, never shown again. It needs access to Agents, Voices and Text to speech.`));
+    // A block body, never `(k) => keyRow.setDesc(...)`: every Obsidian Setting
+    // and component has a `then` method, so returning one from a promise
+    // callback makes the promise adopt it, forever. That froze Obsidian
+    // whenever this tab opened with voice calls on (0.22.1).
+    void voice.readKey().then((k) => {
+      keyRow.setDesc(`${k ? 'A key is saved' : 'No key yet'}; kept in ${voice.keyPlaceWords()}, never shown again. It needs access to Agents, Voices and Text to speech.`);
+    });
     keyRow.addText((t) => {
       t.inputEl.type = 'password';
       t.setPlaceholder('Paste a new key').onChange((v) => (this.draft = v));
@@ -71,6 +77,7 @@ export class VoiceSettingsSection {
         }
       }),
     );
+    this.renderGetKey(container);
 
     const ready = state.agentId ? 'Ready: the voice agent is set up in your ElevenLabs account.' : 'Makes one agent in your ElevenLabs account that every bot speaks through.';
     new Setting(container)
@@ -94,6 +101,20 @@ export class VoiceSettingsSection {
       );
 
     this.renderVoices(container);
+  }
+
+  /** How to get a key, with the page one click away: the three steps ElevenLabs asks for. */
+  private renderGetKey(container: HTMLElement): void {
+    const box = container.createDiv({ cls: 'aic-voice-getkey' });
+    const steps = box.createEl('ol');
+    const first = steps.createEl('li');
+    first.appendText('Sign in to ElevenLabs, or make a free account, and open ');
+    const link = first.createEl('a', { text: 'API keys', href: GET_KEY_URL });
+    link.setAttr('target', '_blank');
+    link.setAttr('rel', 'noopener');
+    first.appendText(' in its dashboard.');
+    steps.createEl('li', { text: 'Create an API key with access to agents, voices and text to speech; the others can stay off.' });
+    steps.createEl('li', { text: 'Copy it, paste it above and save it. ElevenLabs shows a key only once.' });
   }
 
   /** The voices as cards: name, a few traits, a preview, the bots that use it; the default marked. */

@@ -2575,6 +2575,10 @@
 
 .aic-own-key-getkey { margin: -4px 0 16px; }
 .aic-own-key-getkey a { font-size: 12.5px; color: var(--aic-hand-ink); }
+.aic-voice-getkey { margin: -4px 0 16px; font-size: 12.5px; color: var(--text-muted); }
+.aic-voice-getkey ol { margin: 0; padding-left: 20px; }
+.aic-voice-getkey li { margin: 2px 0; }
+.aic-voice-getkey a { color: var(--aic-hand-ink); }
 
 /* M1.5 the per-reply cost line (spec §3/§4): the same quiet mono voice a
    tool row's own duration already carries - a fact about the turn, never a
@@ -2588,6 +2592,9 @@
 }
 
 .aic-settings-engine-host { margin-bottom: 8px; }
+/* Voice calls on Obsidian 1.13+: the section renders its own Setting rows inside
+   one declarative item, so that item stacks them instead of laying them in a row. */
+.setting-item.aic-settings-voice-host { display: block; }
 
 /* M1.6 where the keys live (0.13.0, the suite-wide secrets contract). The
    per-key status row is a plain Setting whose description says WHERE a key

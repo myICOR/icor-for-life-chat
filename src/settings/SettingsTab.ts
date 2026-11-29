@@ -118,7 +118,8 @@ export class ChatSettingsTab extends PluginSettingTab {
           name: '',
           render: (setting: Setting) => {
             setting.setName('');
-            setting.settingEl.addClass('aic-settings-engine-host');
+            // Its own rows stack inside this one item, so the item is a block, not Obsidian's flex row.
+            setting.settingEl.addClass('aic-settings-engine-host', 'aic-settings-voice-host');
             this.voiceSection.render(setting.settingEl);
           },
         },

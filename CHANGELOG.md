@@ -3,6 +3,11 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.22.1
+
+- **The settings tab no longer freezes Obsidian with voice calls on** (Tom, 2026-11-29: "if I click settings in the community plugins for AI Chat obsidian freezes"). The key row's description was set from a promise callback that returned the Setting row; every Obsidian Setting has a chaining `then` method, so the promise kept adopting the row in an endless microtask loop. The callback now returns nothing, and a test (`test/thenable.test.mjs`) keeps every `.then` callback in the UI code to a block body. Present since voice calls arrived in 0.19; it showed only once voice calls were switched on.
+- **Where to get an ElevenLabs key, one click away** (Tom, 2026-11-29). Under the key field in Voice calls: sign in or make a free account and open **API keys** (a link to ElevenLabs' page), create a key with access to agents, voices and text to speech, then paste it and save. ElevenLabs shows a key only once.
+
 ## 0.22.0
 
 Bots and conversations as objects (Tom, 2026-11-29: "the name of the bot … needs to be a link to the bot object", "saved conversations should store proper links", "Yes, merge them").
