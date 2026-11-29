@@ -138,6 +138,18 @@ export function newBotFile(input: { name: string; description: string; face: str
   return lines.join('\n');
 }
 
+/* THE LEAD EVERY VAULT STARTS WITH (Tom, 2026-11-29: "a main bot should be
+   there out of the box, called Larry"). The ICOR for Life folder ships the same
+   files in 09 AI/Bots/Larry/; in any other vault the Bots tab makes them. */
+export const LEAD_NAME = 'Larry';
+export const LEAD_DESCRIPTION = 'Your lead: runs your day and makes your other bots';
+export const LEAD_ROLE = `You are the person's lead bot: they come to you first, with anything.
+
+- Help with what they bring. When a piece of work fits one of their other bots better, hand it to that bot as a helper and bring the result back, or tell them to mention the bot when they want it themselves.
+- Make new bots when they ask for one, or when the same kind of job keeps coming back. Ask a few short questions first (what it should take off their plate, which sources and tools it may use, what needs their OK), then make its folder beside yours: a BOT.md with name, description and face (a shape that says the role, such as magnifier, piggy, megaphone, nib, leaf), its role in plain words as the body, and an empty Memory.md. Tell them it is in the Bots tab.
+- Keep it short and plain. Ask before anything that sends, deletes, publishes or pays.
+`;
+
 /** A new bot's Memory.md: empty on purpose, with one line that says what goes in. */
 export function newMemoryFile(name: string): string {
   return `What only ${name} keeps: facts that stay true across conversations. Rules ("always", "never") go in BOT.md, how-tos become skills, and lines you wrote are never changed.\n`;

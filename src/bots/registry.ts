@@ -9,7 +9,7 @@
 import { Events, normalizePath, parseYaml, TFile, TFolder } from 'obsidian';
 import type { App } from 'obsidian';
 import {
-  BOT_FILE, BOT_MEMORY_FILE, BOTS_README, CONVERSATION_FOLDER,
+  BOT_FILE, BOT_MEMORY_FILE, BOTS_README, CONVERSATION_FOLDER, LEAD_DESCRIPTION, LEAD_NAME, LEAD_ROLE,
   botFolderName, botFrom, botsRootFor, newBotFile, newMemoryFile, replaceBody, splitFrontmatter, suggestFace,
 } from './format';
 import type { Bot } from './format';
@@ -159,6 +159,14 @@ export class BotRegistry extends Events {
     );
     await this.app.vault.create(`${folder}/${BOT_MEMORY_FILE}`, newMemoryFile(input.name.trim() || id));
     await this.reload();
+    return id;
+  }
+
+  /** Larry, the lead a vault starts with, role written. Returns his id. */
+  async createLead(): Promise<string> {
+    const id = await this.create({ name: LEAD_NAME, description: LEAD_DESCRIPTION });
+    const bot = this.byId(id);
+    if (bot) await this.setRole(bot, LEAD_ROLE);
     return id;
   }
 

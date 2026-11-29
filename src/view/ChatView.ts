@@ -1483,7 +1483,9 @@ export class ChatView extends ItemView {
     // A bot has one conversation; the runtime's list of other sessions is not its.
     if (this.botId) return;
     const sessions = (await this.sessionStore?.list(this.plugin.vaultPath, 6)) ?? [];
-    if (!this.stream || !this.stream.isEmpty) return;
+    /* Asked again after the wait: a bot's tab learns it is one (setState) a
+       moment after it opens, and the list must not land in it. */
+    if (this.botId || !this.stream || !this.stream.isEmpty) return;
     this.stream.renderResumeRows(sessions, (sessionId) => void this.resume(sessionId));
   }
 
@@ -2211,6 +2213,14 @@ export class ChatView extends ItemView {
       if (!bot.role) head.createDiv({ cls: 'aic-bot-head__hint', text: 'Say hello: it starts by asking what it should take off your plate.' });
     });
     (this.leaf as unknown as { updateHeader?: () => void }).updateHeader?.();
+    // The view's own title row, which reads getDisplayText only when it is drawn.
+    (this as unknown as { titleEl?: HTMLElement }).titleEl?.setText(bot.name);
+  }
+
+  /** Words typed into the composer, ready to send or edit (a request handed over by the Bots tab). */
+  draft(text: string): void {
+    this.composer?.setText(text);
+    this.focusComposer();
   }
 
   private onBotsChanged(): void {

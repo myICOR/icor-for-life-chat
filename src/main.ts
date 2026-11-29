@@ -166,7 +166,8 @@ export default class IcorChatPlugin extends Plugin {
     this.registerView(VIEW_TYPE_BOT_DETAILS, (leaf) => new BotDetailsView(leaf, this));
 
     this.addCommand({ id: 'open-bots', name: 'Open bots', callback: () => void this.revealBots() });
-    this.addCommand({ id: 'new-bot', name: 'New bot', callback: () => new NewBotModal(this).open() });
+    this.addCommand({ id: 'new-bot', name: 'New bot', callback: () => void this.newBotViaLead() });
+    this.addCommand({ id: 'new-bot-form', name: 'New bot from a form', callback: () => new NewBotModal(this).open() });
     this.addCommand({
       id: 'talk-to-lead',
       name: 'Talk to the lead bot',
@@ -875,7 +876,7 @@ export default class IcorChatPlugin extends Plugin {
    * is shown; otherwise a new tab resumes the session the bot holds on this
    * computer, or starts fresh and carries on from its notes.
    */
-  async openBot(id: string): Promise<void> {
+  async openBot(id: string, draft?: string): Promise<void> {
     const bot = this.bots.byId(id);
     if (!bot) {
       new Notice('That bot is no longer in the bots folder.');
@@ -885,7 +886,8 @@ export default class IcorChatPlugin extends Plugin {
       if (leaf.view instanceof ChatView && leaf.view.heldBotId === id) {
         await this.app.workspace.revealLeaf(leaf);
         this.app.workspace.setActiveLeaf(leaf, { focus: true });
-        leaf.view.focusComposer();
+        if (draft) leaf.view.draft(draft);
+        else leaf.view.focusComposer();
         this.bots.markRead(id);
         return;
       }
@@ -911,9 +913,31 @@ export default class IcorChatPlugin extends Plugin {
     const view = leaf.view;
     if (view instanceof ChatView) {
       if (resumeSessionId) await view.resume(resumeSessionId);
-      view.focusComposer();
+      if (draft) view.draft(draft);
+      else view.focusComposer();
     }
     this.bots.markRead(id);
+  }
+
+  /**
+   * A NEW BOT GOES THROUGH THE LEAD (Tom, 2026-11-29): its chat opens with the
+   * request typed in, and the lead asks its questions and makes the files.
+   * A vault without a lead gets Larry first.
+   */
+  async newBotViaLead(section?: string | null): Promise<void> {
+    let lead = this.bots.lead;
+    if (!lead) {
+      await this.bots.createLead();
+      lead = this.bots.lead;
+    }
+    if (!lead) return;
+    await this.openBot(lead.id, section ? `I'd like a new bot in my ${section} section: ` : "I'd like a new bot: ");
+  }
+
+  /** Larry, made in a vault that has no lead yet, and his chat opened. */
+  async meetTheLead(): Promise<void> {
+    const id = this.bots.lead?.id ?? (await this.bots.createLead());
+    await this.openBot(id);
   }
 
   /** A bot's details, in the right sidebar. */

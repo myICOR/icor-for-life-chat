@@ -64,7 +64,8 @@ export class TextPrompt extends Modal {
       });
       window.setTimeout(() => text.inputEl.select(), 0);
     });
-    new Setting(this.contentEl).addButton((b) => b.setButtonText('Save').setCta().onClick(() => this.submit()));
+    const buttons = this.contentEl.createDiv({ cls: 'modal-button-container' });
+    buttons.createEl('button', { cls: 'mod-cta', text: 'Save' }).addEventListener('click', () => this.submit());
   }
 
   private submit(): void {
@@ -90,23 +91,28 @@ export class NewBotModal extends Modal {
     const first = !this.plugin.bots.lead;
     this.titleEl.setText(first ? 'Your lead bot' : 'New bot');
     this.modalEl.setAttr(INK_PLUGIN_ATTR, INK_PLUGIN_NAME);
+    this.modalEl.addClass('aic-modal');
     if (first) {
       this.contentEl.createEl('p', {
         cls: 'setting-item-description',
         text: 'The lead is the bot you talk to first. It knows your other bots and is the one that makes new ones.',
       });
     }
-    new Setting(this.contentEl).setName('Name').addText((t) => {
-      t.setPlaceholder(first ? 'For example: Ada' : 'For example: Researcher').onChange((v) => (this.name = v));
+    const name = new Setting(this.contentEl).setName('Name').addText((t) => {
+      t.setPlaceholder(first ? 'For example: Larry' : 'For example: Researcher').onChange((v) => (this.name = v));
       window.setTimeout(() => t.inputEl.focus(), 0);
     });
-    new Setting(this.contentEl)
+    name.settingEl.addClass('aic-setting-stack');
+    const what = new Setting(this.contentEl)
       .setName('What it does')
-      .setDesc('One line. Its full role comes from a short interview in its chat.')
-      .addText((t) => t.setPlaceholder(first ? 'Runs my day and hands work to the others' : 'Researches with public sources').onChange((v) => (this.description = v)));
-    new Setting(this.contentEl).addButton((b) =>
-      b.setButtonText('Create').setCta().onClick(() => void this.create()),
-    );
+      .setDesc('A sentence or two. Its full role comes from a short interview in its chat.')
+      .addTextArea((t) => {
+        t.setPlaceholder(first ? 'Runs my day and hands work to the others' : 'Researches with public sources').onChange((v) => (this.description = v));
+        t.inputEl.rows = 3;
+      });
+    what.settingEl.addClass('aic-setting-stack');
+    const buttons = this.contentEl.createDiv({ cls: 'modal-button-container' });
+    buttons.createEl('button', { cls: 'mod-cta', text: 'Create' }).addEventListener('click', () => void this.create());
   }
 
   private async create(): Promise<void> {
@@ -173,17 +179,18 @@ export class BotsView extends ItemView {
     bar.createDiv({ cls: 'aic-bots__title', text: 'Bots' });
     const add = bar.createEl('button', { cls: 'clickable-icon aic-bots__add', attr: { 'aria-label': 'New bot' } });
     setIcon(add, 'plus');
-    setTooltip(add, 'New bot');
-    add.addEventListener('click', () => new NewBotModal(this.plugin).open());
+    // A new bot is made by the lead, in its chat: it asks, then writes the files.
+    setTooltip(add, registry.lead ? `New bot: ask ${registry.lead.name}` : 'New bot');
+    add.addEventListener('click', () => void this.plugin.newBotViaLead());
 
     if (!registry.isLoaded) return;
     const groups = groupBots(registry.bots, registry.sections);
     if (!groups.lead && registry.bots.length === 0) {
       const empty = root.createDiv({ cls: 'aic-bots__empty' });
       empty.createDiv({ cls: 'aic-bots__empty-line', text: 'No bots yet.' });
-      empty.createDiv({ cls: 'aic-bots__empty-hand', text: `They live in ${registry.root}, one folder each.` });
-      const start = empty.createEl('button', { cls: 'mod-cta', text: 'Create your lead bot' });
-      start.addEventListener('click', () => new NewBotModal(this.plugin).open());
+      empty.createDiv({ cls: 'aic-bots__empty-hand', text: `They live in ${registry.root}, one folder each. Larry, your lead, makes the others with you.` });
+      const start = empty.createEl('button', { cls: 'mod-cta', text: 'Meet Larry, your lead' });
+      start.addEventListener('click', () => void this.plugin.meetTheLead());
       return;
     }
 
@@ -288,7 +295,7 @@ export class BotsView extends ItemView {
         menu.addItem((i) => i.setTitle('Rename section').setIcon('pencil').onClick(() => {
           new TextPrompt(this.plugin, 'Rename section', key.name, (v) => void this.plugin.bots.renameSection(key.name, v)).open();
         }));
-        menu.addItem((i) => i.setTitle('New bot in this section').setIcon('plus').onClick(() => new NewBotModal(this.plugin, key.name).open()));
+        menu.addItem((i) => i.setTitle('New bot in this section').setIcon('plus').onClick(() => void this.plugin.newBotViaLead(key.name)));
         menu.showAtMouseEvent(e);
       });
     }
