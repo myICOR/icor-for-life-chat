@@ -216,6 +216,19 @@ export class ChatSession implements ProviderSession {
    * old to answer. Empty is reported as empty and never backfilled with a
    * guess: a picker offering models this build cannot actually select is
    * worse than a picker that says it has nothing to offer yet. */
+  /* The command list without waiting for the first message: the CLI answers
+     on the control channel once the process is up (a resumed tab starts it
+     at open). Empty when it cannot say. */
+  async supportedCommands(): Promise<string[]> {
+    try {
+      const rows = await this.handle?.supportedCommands();
+      if (!Array.isArray(rows)) return [];
+      return rows.map((row) => String(row.name ?? '')).filter(Boolean);
+    } catch {
+      return [];
+    }
+  }
+
   async supportedModels(): Promise<ModelChoice[]> {
     try {
       const rows = await this.handle?.supportedModels();

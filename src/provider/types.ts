@@ -225,6 +225,8 @@ export interface ProviderSession {
   setModel(model: string): Promise<void>;
   /** The provider's own catalogue, or an empty list. Never assembled locally. */
   supportedModels(): Promise<ModelChoice[]>;
+  /** The runtime's own command list (built-in commands and skills), as soon as the process is up. */
+  supportedCommands?(): Promise<string[]>;
   dispose(): void;
   /** Resolves when the message pump has finished. Tests and unload. */
   drain(): Promise<void>;
