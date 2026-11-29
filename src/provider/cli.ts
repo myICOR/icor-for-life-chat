@@ -22,7 +22,7 @@
  * call that on mobile is written but never executed. See registry.ts's
  * header for the whole shape. */
 
-import { existsSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readSync, statSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
 
 /** Join for the TARGET platform, not the host, so the Windows rules are
@@ -130,7 +130,7 @@ export function resolveExecutable(
   base: string,
   configured: string,
   env: PathEnvironment,
-  probe: FileProbe = isExecutableFile,
+  probe: FileProbe = isRunnableFile,
   installHint = '',
 ): string {
   const explicit = configured.trim();
@@ -175,14 +175,42 @@ export function candidatePaths(env: PathEnvironment): string[] {
 
 export type FileProbe = (path: string) => boolean;
 
-function isExecutableFile(path: string): boolean {
+/** What a file that can be run starts with: a Mach-O or ELF program, a Windows program, or a `#!` script. */
+export function looksRunnable(head: Uint8Array, path = ''): boolean {
+  const lower = path.toLowerCase();
+  if (['.cmd', '.bat', '.exe', '.js', '.mjs', '.cjs'].some((e) => lower.endsWith(e))) return true;
+  if (head.length < 2) return false;
+  const [a, b, c, d] = [head[0], head[1], head[2], head[3]];
+  if (a === 0x23 && b === 0x21) return true; // #!
+  if (a === 0x4d && b === 0x5a) return true; // MZ
+  if (a === 0x7f && b === 0x45 && c === 0x4c && d === 0x46) return true; // ELF
+  const magic = ((a ?? 0) << 24 | (b ?? 0) << 16 | (c ?? 0) << 8 | (d ?? 0)) >>> 0;
+  return [0xfeedface, 0xfeedfacf, 0xcefaedfe, 0xcffaedfe, 0xcafebabe, 0xbebafeca].includes(magic);
+}
+
+/**
+ * A file the system can actually start. A plain text file named `claude` is
+ * not one: a broken npm install of Claude Code leaves exactly that (a
+ * placeholder saying "claude native binary not installed"), spawning it fails
+ * with ENOEXEC, and every message failed with it (0.23.0). Auto-detection
+ * passes over such a file and finds the working install further on PATH.
+ */
+export function isRunnableFile(path: string): boolean {
   try {
-    if (!existsSync(path)) return false;
-    return statSync(path).isFile();
+    if (!existsSync(path) || !statSync(path).isFile()) return false;
+    const fd = openSync(path, 'r');
+    try {
+      const head = new Uint8Array(4);
+      const n = readSync(fd, head, 0, 4, 0);
+      return looksRunnable(head.subarray(0, n), path);
+    } finally {
+      closeSync(fd);
+    }
   } catch {
     return false;
   }
 }
+
 
 export type CliKind = 'native' | 'node-script' | 'windows-shim';
 
@@ -226,13 +254,13 @@ export class CliNotFoundError extends Error {
 export function resolveCliPath(
   configured: string,
   env: PathEnvironment,
-  probe: FileProbe = isExecutableFile,
+  probe: FileProbe = isRunnableFile,
 ): string {
   const explicit = configured.trim();
   if (explicit) {
     if (!probe(explicit)) {
       throw new Error(
-        `The Claude Code path in settings does not point at a file: ${explicit}`,
+        `The Claude Code path in settings does not point at a program that can run: ${explicit}. Leave it empty to find Claude Code automatically.`,
       );
     }
     return explicit;

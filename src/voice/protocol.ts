@@ -313,6 +313,39 @@ export function spokenPart(answer: string, max = 600): string {
   return `${end > 200 ? head.slice(0, end + 1) : head}… The rest is in the chat.`;
 }
 
+/**
+ * What the voice is told when the bot's turn ends. Its answer when it gave one;
+ * when the turn failed, that it failed and why; when it ended without a word,
+ * that nothing came back. Never a bare "Done.": the voice turns that into
+ * "It's open" for work that never happened.
+ */
+export function voiceReply(spoken: string, error?: string): string {
+  if (error && error.trim()) {
+    const why = error.trim().replace(/\s+/g, ' ').slice(0, 200);
+    return `That did not work, nothing was done: ${why}${spoken ? `. What I had so far: ${spoken}` : ''}. Say so plainly, and that the details are in the chat.`;
+  }
+  return spoken || 'The bot finished without an answer, so nothing may have happened. Say that, and that the chat shows what it did.';
+}
+
+/**
+ * The voice a person gets before they choose one: one made for conversation,
+ * never just the first in the list (that gave a movie-trailer voice, 0.23.0).
+ * Narration and calm voices come next; anything made for trailers, ads,
+ * radio, hypnosis or meditation only if nothing else is there.
+ */
+export function pickDefaultVoice<T extends { id: string; name: string; traits: string }>(voices: readonly T[]): T | null {
+  const score = (v: T): number => {
+    const t = `${v.name} ${v.traits}`.toLowerCase();
+    if (/trailer|advert|commercial|radio|promo|hypno|meditat|singer|sensual|asmr|villain|whisper/.test(t)) return 0;
+    if (/conversational/.test(t)) return 3;
+    if (/natural|casual|friendly|warm/.test(t)) return 2;
+    return 1;
+  };
+  let best: T | null = null;
+  for (const v of voices) if (!best || score(v) > score(best)) best = v;
+  return best;
+}
+
 /** What the bot's chat shows for a request spoken in a call: a microphone, then the words. */
 export function spokenRequest(request: string): string {
   return `🎙 ${request.trim()}`;

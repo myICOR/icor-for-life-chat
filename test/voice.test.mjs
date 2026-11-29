@@ -126,3 +126,23 @@ test('a finished call is written as a quote under its time, for the conversation
   const text = renderCall('Quill', [{ who: 'you', text: 'Plan my day', at: t0 }, { who: 'voice', text: 'Three meetings today.', at: t0 }], t0, t1);
   assert.equal(text, '**Voice call** · 14:32–14:41\n\n> **You:** Plan my day\n>\n> **Quill:** Three meetings today.\n');
 });
+
+test('the voice never hears "Done." for a turn that did nothing (it said "It\'s open" for a request that failed)', async () => {
+  const { voiceReply } = await import('./build/pure.mjs');
+  assert.equal(voiceReply('It is open.'), 'It is open.');
+  assert.match(voiceReply('', 'spawn ENOEXEC'), /^That did not work, nothing was done: spawn ENOEXEC/);
+  assert.match(voiceReply(''), /finished without an answer, so nothing may have happened/);
+  assert.doesNotMatch(voiceReply(''), /^Done\.?$/);
+});
+
+test('the default voice is one made for conversation, never a trailer voice first in the list', async () => {
+  const { pickDefaultVoice } = await import('./build/pure.mjs');
+  const voices = [
+    { id: 'a', name: 'Orson - Movie Trailers, Advertisements', traits: 'american, entertainment_tv, male' },
+    { id: 'b', name: 'Mara - Warm Narrator', traits: 'narrative_story, female' },
+    { id: 'c', name: 'Rilo - Natural', traits: 'conversational, american, female' },
+  ];
+  assert.equal(pickDefaultVoice(voices).id, 'c');
+  assert.equal(pickDefaultVoice(voices.slice(0, 2)).id, 'b');
+  assert.equal(pickDefaultVoice([]), null);
+});

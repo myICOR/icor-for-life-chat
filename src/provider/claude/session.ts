@@ -52,6 +52,7 @@
 
 import { query, AbortError } from '@anthropic-ai/claude-agent-sdk';
 import type { Options, Query, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import { OBSIDIAN_SERVER, OBSIDIAN_TOOLS, obsidianServer } from './obsidianTools';
 import { Normalizer } from './normalize';
 import { toolPurpose, toolTarget } from '../tooling';
 import { launchPermissions } from './launch';
@@ -453,6 +454,11 @@ export class ChatSession implements ProviderSession {
        sends none. The lead also gets every other bot as a helper. */
     if (config.instructions) options.systemPrompt = { type: 'preset', preset: 'claude_code', append: config.instructions };
     if (config.agents && Object.keys(config.agents).length) options.agents = config.agents;
+    /* Obsidian itself: what is open, and opening a note. Allowed without asking, because they only look and open. */
+    if (config.obsidian) {
+      options.mcpServers = { ...(options.mcpServers ?? {}), [OBSIDIAN_SERVER]: obsidianServer(config.obsidian) };
+      options.allowedTools = [...(options.allowedTools ?? []), ...OBSIDIAN_TOOLS];
+    }
     if (config.model) options.model = config.model;
     if (config.effort) options.effort = config.effort;
     if (config.resumeSessionId) options.resume = config.resumeSessionId;

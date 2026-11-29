@@ -101,9 +101,18 @@ export class BotDetailsView extends ItemView {
   override async onOpen(): Promise<void> {
     this.contentEl.addClass('aic-bot-details');
     this.contentEl.setAttr(INK_PLUGIN_ATTR, INK_PLUGIN_NAME);
+    this.registerEvent(this.plugin.bots.on('renamed', (from: unknown, to: unknown) => {
+      if (typeof from === 'string' && typeof to === 'string' && from === this.botId) {
+        this.botId = to;
+        this.app.workspace.requestSaveLayout();
+      }
+    }));
     this.registerEvent(this.plugin.bots.on('changed', () => {
-      // Never redraw under the cursor: a field being typed in keeps its text.
-      if (this.contentEl.contains(document.activeElement) && document.activeElement !== this.contentEl) return;
+      // Never redraw under the cursor: a field being typed in keeps its text. A dropdown or a
+      // toggle keeps focus after a pick, and the page must still show what was picked.
+      const active = document.activeElement;
+      if (active instanceof HTMLTextAreaElement && this.contentEl.contains(active)) return;
+      if (active instanceof HTMLInputElement && this.contentEl.contains(active) && !['checkbox', 'range', 'radio'].includes(active.type)) return;
       this.render();
     }));
     this.registerEvent(this.plugin.bots.on('activity', (id: unknown) => {
@@ -168,7 +177,13 @@ export class BotDetailsView extends ItemView {
       t.setValue(bot.name);
       t.inputEl.addEventListener('change', () => {
         const v = t.getValue().trim();
-        if (v && v !== bot.name) void registry.update(bot, { name: v });
+        // A real rename: the note, its memory, its conversation notes and every [[link]] to it follow.
+        if (v && v !== bot.name) {
+          void registry.rename(bot, v).catch((error: unknown) => {
+            new Notice(error instanceof Error ? error.message : String(error));
+            t.setValue(bot.name);
+          });
+        }
       });
     });
     new Setting(root).setName('What it does').setDesc('One line, shown under its name and to the lead.').addText((t) => {
@@ -294,17 +309,23 @@ export class BotDetailsView extends ItemView {
       new Setting(root).setName('Voices').setDesc('Set up voice calls in the settings first: it loads your ElevenLabs voices.');
       return;
     }
-    new Setting(root)
-      .setName('Voice')
-      .setDesc(current.id ? '' : `The default voice: ${state.defaultVoiceName || 'none chosen yet'}.`)
+    // What is picked now, not what was picked when the page was drawn: the play button previews it (0.23.0).
+    let chosen = current.id;
+    const describe = (id: string) => (id ? '' : `The default voice: ${state.defaultVoiceName || 'none chosen yet'}.`);
+    const row = new Setting(root).setName('Voice').setDesc(describe(chosen));
+    row
       .addDropdown((d) => {
         d.addOption('', `Default (${state.defaultVoiceName || 'none'})`);
         for (const v of state.voices) d.addOption(v.id, v.traits ? `${v.name} · ${v.traits}` : v.name);
-        d.setValue(current.id).onChange((id) => write({ ...current, id, name: id ? voice.voiceName(id) : '' }));
+        d.setValue(current.id).onChange((id) => {
+          chosen = id;
+          row.setDesc(describe(id));
+          write({ ...current, id, name: id ? voice.voiceName(id) : '' });
+        });
       })
       .addExtraButton((b) =>
         b.setIcon('play').setTooltip('Play this voice').onClick(() => {
-          const id = current.id || state.defaultVoiceId;
+          const id = chosen || state.defaultVoiceId;
           const url = state.voices.find((v) => v.id === id)?.previewUrl;
           if (url) void new Audio(url).play();
           else new Notice('This voice has no preview.');

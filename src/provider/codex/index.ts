@@ -12,7 +12,7 @@
  * "signed in" or "not signed in, run `codex login`"), sets no credential or
  * identity variable for the child, and ships no binary. */
 
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { CodexSession, modelChoicesOf } from './session';
@@ -21,7 +21,7 @@ import { codexModeLabel } from './modes';
 import { configureLaunch, setHandshakeVersion, stopService, withService } from './service';
 import { CODEX_INSTALL_HINT } from './host';
 import { CODEX_DISPLAY_NAME, CODEX_ID, CODEX_INSTALLATION } from './meta';
-import { buildChildEnv, candidatePathsFor, resolveExecutable } from '../cli';
+import { buildChildEnv, candidatePathsFor, resolveExecutable, isRunnableFile } from '../cli';
 import type { PathEnvironment } from '../cli';
 import type { DetectEnvironment, Detection, Provider, SessionConfig, SessionHooks } from '../types';
 import type { PermissionModeName } from '../../model/types';
@@ -34,13 +34,6 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null;
 }
 
-function isExecutableFile(path: string): boolean {
-  try {
-    return existsSync(path) && statSync(path).isFile();
-  } catch {
-    return false;
-  }
-}
 
 /** `codex --version` prints `codex-cli X.Y.Z`; the number alone is the fact. */
 function versionOf(cliPath: string, env: Record<string, string>): string | null {
@@ -103,7 +96,7 @@ export const codexProvider: Provider = {
     const pathEnv = pathEnvironment(env);
     let cliPath: string;
     try {
-      cliPath = resolveExecutable('codex', env.configured, pathEnv, isExecutableFile, CODEX_INSTALL_HINT);
+      cliPath = resolveExecutable('codex', env.configured, pathEnv, isRunnableFile, CODEX_INSTALL_HINT);
     } catch (error) {
       const searched = candidatePathsFor(pathEnv, 'codex').length;
       return {
@@ -160,7 +153,7 @@ export const codexProvider: Provider = {
 
   open(config: SessionConfig, hooks: SessionHooks): CodexSession {
     const pathEnv = pathEnvironment(config.detect);
-    const cliPath = resolveExecutable('codex', config.cliPath, pathEnv, isExecutableFile, CODEX_INSTALL_HINT);
+    const cliPath = resolveExecutable('codex', config.cliPath, pathEnv, isRunnableFile, CODEX_INSTALL_HINT);
     if (config.pluginVersion) setHandshakeVersion(config.pluginVersion);
     return new CodexSession(config, { cliPath, cwd: config.cwd, env: buildChildEnv(process.env, pathEnv) }, hooks);
   },

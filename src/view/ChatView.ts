@@ -79,7 +79,8 @@ import { BotFace } from '../bots/faceView';
 import type { FaceState } from '../bots/faceView';
 import { VoiceCall } from '../voice/call';
 import type { CallPhase } from '../voice/call';
-import { ASK_BOT_WAIT_MS, renderCall, spokenPart, spokenRequest } from '../voice/protocol';
+import { obsidianBridge } from '../obsidian/bridge';
+import { ASK_BOT_WAIT_MS, renderCall, spokenPart, spokenRequest, voiceReply } from '../voice/protocol';
 import { answerNote, botMentionsIn, botRef, handOverText } from '../bots/mentions';
 import { shapeOfTool } from '../bots/work';
 import type { CallLine } from '../voice/protocol';
@@ -502,6 +503,12 @@ export class ChatView extends ItemView {
        state names what the vault holds when the adapter answers. */
     void this.refreshVaultContext();
     void this.fillResumeRows();
+    this.registerEvent(this.plugin.bots.on('renamed', (from: unknown, to: unknown) => {
+      if (typeof from === 'string' && typeof to === 'string' && from === this.botId) {
+        this.botId = to;
+        this.app.workspace.requestSaveLayout();
+      }
+    }));
     this.registerEvent(this.plugin.bots.on('changed', () => this.onBotsChanged()));
     this.paintMentionBots();
     /* THE IN-PANE ROW FIRST, so it is the first child of `.aic-root` and the
@@ -1811,6 +1818,7 @@ export class ChatView extends ItemView {
       allowEnvApiKey: settings.allowEnvApiKey,
       ...(this.botContext ? { instructions: this.botContext.instructions } : {}),
       ...(this.botContext?.agents ? { agents: this.botContext.agents } : {}),
+      obsidian: obsidianBridge(this.app),
     };
     const hooks: SessionHooks = {
         onEvent: (event) => this.store.apply(event),
@@ -2262,7 +2270,7 @@ export class ChatView extends ItemView {
       case 'error':
         registry.setActivity(id, { state: 'sad', reason: 'Something went wrong' });
         void this.logBotTurns();
-        this.voiceAnswered();
+        this.voiceAnswered(event.message);
         this.relayAnswered();
         break;
       default:
@@ -2449,13 +2457,14 @@ export class ChatView extends ItemView {
   }
 
   /** The bot finished: its answer to the voice, or, when the voice moved on, said as soon as it is ready. */
-  private voiceAnswered(): void {
+  private voiceAnswered(error?: string): void {
     const wait = this.voiceWait;
     if (!wait) return;
     this.voiceWait = null;
     window.clearTimeout(wait.timer);
     const answer = this.transcript.slice(wait.before).filter((t) => t.role === 'assistant').map((t) => t.text).join('\n\n');
-    const spoken = spokenPart(answer) || 'Done.';
+    // Never "Done." for a turn that did nothing: the voice said "It's open" for a request that failed (0.23.0).
+    const spoken = voiceReply(spokenPart(answer), error);
     if (!wait.late) wait.resolve(spoken);
     else this.call?.announce(spoken);
   }

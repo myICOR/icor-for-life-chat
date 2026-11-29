@@ -49,6 +49,10 @@ export function botInstructions(ctx: BotContext): string {
   const memory = ctx.memory.trim();
   if (memory) out.push(`What you keep, from ${bot.memoryFile}:\n\n${cap(memory, MEMORY_CAP)}`);
   out.push(
+    'You can see and act in Obsidian itself: the obsidian tool on_screen tells you which note the person has in front of them, their open tabs and what they selected; open_note puts a note or file in front of them. ' +
+      'Use them whenever they mean what they see ("this note", "here") or ask you to open or show something. Never say a note is open unless open_note said so.',
+  );
+  out.push(
     'A message that starts with 🎙 was spoken in a voice call, and your answer will be read aloud. Answer it with one to three short spoken sentences first (no lists, no markdown, no links), then a line with only ---, then any details for the screen.',
   );
   out.push(
