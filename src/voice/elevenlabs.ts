@@ -197,6 +197,11 @@ export class VoiceService {
     if (!toolId) {
       const made = await this.call('/v1/convai/tools', 'POST', askBotToolConfig());
       toolId = typeof made.id === 'string' ? made.id : '';
+      // Kept at once, so a failed agent step never leaves another ask_bot tool behind in the account.
+      if (toolId) {
+        s.toolId = toolId;
+        await this.save();
+      }
     }
     if (!toolId) throw new VoiceSetupError('ElevenLabs did not make the ask_bot tool.');
     const config = voiceAgentConfig(toolId, s.defaultVoiceId);

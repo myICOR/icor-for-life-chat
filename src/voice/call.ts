@@ -67,8 +67,8 @@ export class VoiceCall {
       this.fail('Obsidian may not use the microphone. Allow it in your system settings, then call again.');
       return;
     }
-    const url = `${this.signedUrl}${this.signedUrl.includes('?') ? '&' : '?'}source=icor-for-life-chat`;
-    const socket = new WebSocket(url, ['convai']);
+    // The signed URL as it is: ElevenLabs refuses the handshake when another `source` is added (0.22.3).
+    const socket = new WebSocket(this.signedUrl, ['convai']);
     this.socket = socket;
     socket.addEventListener('open', () => socket.send(JSON.stringify(initiationMessage(this.setup))));
     socket.addEventListener('message', (ev: MessageEvent) => {
