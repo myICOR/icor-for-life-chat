@@ -3,6 +3,10 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.18.3
+
+- **The lead stays the lead** (Tom, 2026-11-29). The bot a vault starts with (Larry) is the lead for good: rename him, change his face, rewrite his role, but no switch makes another bot the lead, and he can't be hidden. More bots are optional; Larry alone is enough. The details page's Lead switch and the menu's **Make lead** are gone.
+
 ## 0.18.2
 
 Larry first (Tom, 2026-11-29).

@@ -1,6 +1,6 @@
 /* A BOT'S DETAILS, in the right sidebar: select a bot in the Bots tab, click
  * Details, and its page opens here. Who it is (face or picture, name, line,
- * lead, section), how it runs (the model per engine) and its role, the body
+ * section), how it runs (the model per engine) and its role, the body
  * of its BOT.md. Every field writes the bot's own files at once; this view
  * keeps nothing. */
 
@@ -147,11 +147,6 @@ export class BotDetailsView extends ItemView {
       t.setValue(bot.description);
       t.inputEl.addEventListener('change', () => void registry.update(bot, { description: t.getValue().trim() }));
     });
-    new Setting(root).setName('Lead').setDesc('The bot you talk to first. There is one; making this one the lead takes it off the other.').addToggle((t) =>
-      t.setValue(bot.lead).setDisabled(bot.lead).onChange((v) => {
-        if (v) void registry.update(bot, { lead: true, pinned: null });
-      }),
-    );
     if (!bot.lead) {
       new Setting(root).setName('Pinned').addToggle((t) => t.setValue(bot.pinned).onChange((v) => void registry.update(bot, { pinned: v })));
       const sections = [...new Set([...registry.sections, ...registry.bots.map((b) => b.section).filter((s): s is string => !!s)])];
