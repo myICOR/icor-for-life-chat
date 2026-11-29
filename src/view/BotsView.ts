@@ -7,7 +7,7 @@
  * is open. Right-click (or the dots on hover) pins, moves, renames, hides and
  * opens the details; rows and section headings drag to reorder.
  *
- * Nothing is stored here: every change is written to the bot's BOT.md (or the
+ * Nothing is stored here: every change is written to the bot's note (or the
  * Bots folder's README.md for the order of the sections) by the registry, and
  * the tab draws what the files say. */
 

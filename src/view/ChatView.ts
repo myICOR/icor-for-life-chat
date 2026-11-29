@@ -25,6 +25,8 @@ import type { Statusline } from './composer/Statusline';
 import { buildPane } from './pane';
 import { renderChipTray } from './SubagentView';
 import { ArchiveWriter } from '../archive/writer';
+import type { ArchiveVault } from '../archive/writer';
+import { sessionIdsFromFrontmatter } from '../archive/resume';
 import { FACT_VISIBILITY } from '../model/settings';
 import { SDK_VERSION } from '../constants';
 import {
@@ -72,6 +74,7 @@ import type { Bot } from '../bots/format';
 import { RECENT_CAP, botInstructions, firstMessagePreamble, leadAgents } from '../bots/instructions';
 import type { LeadAgent } from '../bots/instructions';
 import type { LoggedTurn } from '../bots/conversation';
+import { touchedPaths } from '../bots/conversation';
 import { BotFace } from '../bots/faceView';
 import type { FaceState } from '../bots/faceView';
 import { VoiceCall } from '../voice/call';
@@ -252,6 +255,8 @@ export class ChatView extends ItemView {
   private botPreambleOwed = false;
   /** How many transcript entries are already in the bot's conversation notes. */
   private botLogged = 0;
+  /** How many events the bot's notes have looked at for what it worked on. */
+  private botEventsLogged = 0;
   private botFace: BotFace | null = null;
   /* A VOICE CALL WITH THIS TAB'S BOT (src/voice/). The voice relays: each
      request it passes on is sent here like a typed message (marked 🎙), and
@@ -778,6 +783,7 @@ export class ChatView extends ItemView {
     this.blockIndex.clear();
     this.turnCounter = 0;
     this.events.length = 0;
+    this.botEventsLogged = 0;
     this.sessionIds.length = 0;
     this.sentGroups.clear();
     this.taskPrompts.clear();
@@ -1596,6 +1602,7 @@ export class ChatView extends ItemView {
     await this.replay(sessionId);
     // What the replay painted is already in the bot's notes.
     this.botLogged = this.transcript.length;
+    this.botEventsLogged = this.events.length;
     if (this.botId) await this.prepareBot(false);
     const session = this.ensureSession();
     if (session) {
@@ -2204,7 +2211,7 @@ export class ChatView extends ItemView {
     const registry = this.plugin.bots;
     const memory = await registry.readMemory(bot);
     const recent = fresh ? await registry.readRecent(bot, RECENT_CAP) : '';
-    const instructions = botInstructions({ bot, memory, recent, others: registry.bots.filter((b) => b.id !== bot.id) });
+    const instructions = botInstructions({ bot, memory, recent, others: registry.bots.filter((b) => b.id !== bot.id), conversations: this.plugin.archiveFolder() });
     const agents = bot.lead && this.engine !== 'own-key' && this.provider === 'claude' ? leadAgents(bot, registry.bots) : null;
     this.botContext = { instructions, agents };
     this.botPreambleOwed = fresh && this.engine !== 'own-key' && this.provider === 'codex';
@@ -2273,6 +2280,14 @@ export class ChatView extends ItemView {
     if (fresh.length === 0) return;
     this.botLogged = this.transcript.length;
     const turns: LoggedTurn[] = fresh.map((t) => ({ role: t.role, text: t.text, at: t.at }));
+    // What it read or changed on the way, as links under its answer.
+    const worked = touchedPaths(this.events.slice(this.botEventsLogged), this.plugin.vaultPath, [bot.file, bot.memoryFile])
+      .filter((p) => !p.startsWith(`${this.plugin.archiveFolder()}/`))
+      .map((p) => this.plugin.bots.linkTo(p))
+      .filter((l): l is string => !!l);
+    this.botEventsLogged = this.events.length;
+    const last = [...turns].reverse().find((t) => t.role === 'assistant');
+    if (last && worked.length) last.touched = worked;
     try {
       await this.plugin.bots.appendConversation(bot, turns, this.engine === 'own-key' ? 'own-key' : this.provider);
     } catch (error) {
@@ -2631,33 +2646,83 @@ export class ChatView extends ItemView {
    * this tab saw if the file cannot be read. Built with its own Normalizer so
    * it never disturbs the live one.
    */
-  private async sessionRecord(): Promise<{
-    turns: Array<{ role: 'user' | 'assistant'; text: string; at: number }>;
-    events: ChatEvent[];
-  }> {
+  private async sessionRecord(): Promise<{ turns: LoggedTurn[]; events: ChatEvent[] }> {
     const sessionId = this.sessionIds[this.sessionIds.length - 1];
     const store = this.sessionStore;
     if (!sessionId || !store) return { turns: [], events: [] };
     const { entries } = await store.read(sessionId, this.plugin.vaultPath, ARCHIVE_READ_CAP);
     if (entries.length === 0) {
-      return {
-        turns: this.transcript.map((t) => ({ role: t.role, text: t.text, at: t.at })),
-        events: this.events,
-      };
+      const turns: LoggedTurn[] = this.transcript.map((t) => ({ role: t.role, text: t.text, at: t.at }));
+      const last = [...turns].reverse().find((t) => t.role === 'assistant');
+      const worked = this.workedOn(this.events);
+      if (last && worked.length) last.touched = worked;
+      return { turns, events: this.events };
     }
-    const turns: Array<{ role: 'user' | 'assistant'; text: string; at: number }> = [];
+    // The session file keeps no times; the turns this tab saw carry theirs.
+    const seen = new Map(this.transcript.map((t) => [`${t.role}\u0000${t.text}`, t.at] as const));
+    const at = (role: 'user' | 'assistant', text: string) => seen.get(`${role}\u0000${text}`) ?? 0;
+    const turns: LoggedTurn[] = [];
     const events: ChatEvent[] = [];
-    const at = Date.now();
     for (const entry of entries) {
-      if (entry.spoken !== null) turns.push({ role: 'user', text: entry.spoken, at });
+      if (entry.spoken !== null) turns.push({ role: 'user', text: entry.spoken, at: at('user', entry.spoken) });
+      let answer: LoggedTurn | null = null;
       for (const event of entry.events) {
         events.push(event);
         if (event.kind === 'text-final' && event.stream === null && event.text.trim()) {
-          turns.push({ role: 'assistant', text: event.text, at });
+          answer = { role: 'assistant', text: event.text, at: at('assistant', event.text) };
+          turns.push(answer);
         }
       }
+      const worked = this.workedOn(entry.events);
+      const target = answer ?? [...turns].reverse().find((t) => t.role === 'assistant');
+      if (target && worked.length) target.touched = [...new Set([...(target.touched ?? []), ...worked])];
     }
     return { turns, events };
+  }
+
+  /** The vault notes a run of events read or changed, as link texts. */
+  private workedOn(events: readonly ChatEvent[]): string[] {
+    const root = `${this.plugin.archiveFolder()}/`;
+    return touchedPaths(events, this.plugin.vaultPath)
+      .filter((p) => !p.startsWith(root))
+      .map((p) => this.plugin.bots.linkTo(p))
+      .filter((l): l is string => !!l);
+  }
+
+  /** Where the archive writes notes: through Obsidian, so a saved chat is a note at once. */
+  private archiveVault(root: string): ArchiveVault {
+    const vault = this.app.vault;
+    return {
+      noteForSession: (id) => {
+        for (const f of vault.getMarkdownFiles()) {
+          if (!f.path.startsWith(`${root}/`)) continue;
+          const fm = this.app.metadataCache.getFileCache(f)?.frontmatter;
+          if (fm?.source === 'icor-chat' && sessionIdsFromFrontmatter(fm.session_ids).includes(id)) return f.path;
+        }
+        return null;
+      },
+      writeNote: async (path, text) => {
+        const existing = vault.getAbstractFileByPath(path);
+        if (existing instanceof TFile) {
+          await vault.modify(existing, text);
+          return;
+        }
+        const parts = path.split('/').slice(0, -1);
+        let at = '';
+        for (const part of parts) {
+          at = at ? `${at}/${part}` : part;
+          if (!vault.getAbstractFileByPath(at)) {
+            try {
+              await vault.createFolder(at);
+            } catch {
+              // Made on disk a moment ago; the index catches up.
+            }
+          }
+        }
+        await vault.create(path, text);
+      },
+      linkify: (text, from) => this.plugin.bots.linkify(text, from),
+    };
   }
 
   /** Rewritten in full after every completed turn: idempotent and cheap. */
@@ -2669,7 +2734,7 @@ export class ChatView extends ItemView {
     this.archiving = true;
     try {
       const root = this.plugin.archiveFolder();
-      const writer = new ArchiveWriter(this.app, root);
+      const writer = new ArchiveWriter(this.app, root, this.archiveVault(root));
       // Read the session back rather than archiving this tab's own slice: a
       // second tab on the same conversation sees only its own half, and an
       // archive that records half a conversation is worse than none.

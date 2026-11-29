@@ -1,19 +1,26 @@
 /* The bots of this vault, read from their folders and kept current.
  *
  * The files are the truth: every change the Bots tab or the details page makes
- * is written to a bot's BOT.md (or the Bots folder's README.md for the order
- * of the sections), and the registry reads the folder again when a file under
- * it changes, whoever changed it. What a bot is DOING (working, needs you) and
- * which session it holds on this computer are the only things kept here. */
+ * is written to a bot's note, `<Name>/<Name>.md` (or the Bots folder's
+ * README.md for the order of the sections), and the registry reads the folder
+ * again when a file under it changes, whoever changed it. What a bot is DOING
+ * (working, needs you) and which session it holds on this computer are the
+ * only things kept here.
+ *
+ * Its conversation is a `conversation` note a day in the conversations folder,
+ * with every other conversation, found by the `bot` link in its frontmatter.
+ * A folder from before 0.22 (BOT.md, Memory.md, Conversation/) is moved once,
+ * through Obsidian's own rename, so every link to those files follows. */
 
 import { Events, normalizePath, parseYaml, TFile, TFolder } from 'obsidian';
 import type { App } from 'obsidian';
 import {
-  BOT_FILE, BOT_MEMORY_FILE, BOTS_README, CONVERSATION_FOLDER, LEAD_DESCRIPTION, LEAD_NAME, LEAD_ROLE,
-  botFolderName, botFrom, botsRootFor, newBotFile, newMemoryFile, replaceBody, splitFrontmatter, suggestFace,
+  BOTS_README, LEAD_DESCRIPTION, LEAD_NAME, LEAD_ROLE, LEGACY_BOT_FILE, LEGACY_CONVERSATION_FOLDER, LEGACY_MEMORY_FILE,
+  botFileName, botFolderName, botFrom, botsRootFor, legacyBotFields, legacyMemoryLine, memoryFileName, newBotFile, newMemoryFile, replaceBody,
+  splitFrontmatter, suggestFace,
 } from './format';
 import type { Bot } from './format';
-import { byDay, conversationNoteHead, conversationNotePath, dayOf, lastLine, renderTurns } from './conversation';
+import { byDay, conversationNoteHead, conversationNotePath, dayOf, lastLine, linkMentions, renderTurns } from './conversation';
 import type { LoggedTurn } from './conversation';
 import { maskSecrets } from '../safety/secrets';
 import type { FaceState } from './faceView';
@@ -33,10 +40,12 @@ export interface BotSession {
   sessionId: string;
 }
 
-const README_TEXT = `Your bots, one folder each. A bot is its BOT.md (name, description, face; the body is its role in plain words), its Memory.md (what only it keeps) and its Conversation folder (its one ongoing conversation, one note a day). One bot is the lead (lead: true): it opens first and is the only one that makes new bots.
+const README_TEXT = `Your bots, one folder each. A bot is its note, \`<Name>/<Name>.md\` (\`type: bot\`: name, description, face, voice and model as properties; the body is its role in plain words), and \`<Name> memory.md\` (what only it keeps). Its one ongoing conversation is in the conversations folder, one note a day, linked to it by \`bot: "[[Name]]"\`. One bot is the lead (lead: true): it opens first and is the only one that makes new bots.
 
-Any AI can be a bot: read its BOT.md, its Memory.md and the end of its last conversation note, then answer as that bot.
+Any AI can be a bot: read its note, its memory and the end of its last conversation note, then answer as that bot.
 `;
+
+const today = (): string => dayOf(Date.now());
 
 export class BotRegistry extends Events {
   bots: Bot[] = [];
@@ -49,10 +58,23 @@ export class BotRegistry extends Events {
   readonly onCall = new Set<string>();
   sessions: Record<string, BotSession> = {};
   private loaded = false;
+  private readonly migrating = new Set<string>();
   private reloadTimer: number | null = null;
 
-  constructor(private readonly app: App, private readonly sessionsPath: string) {
+  constructor(private readonly app: App, private readonly sessionsPath: string, private readonly conversationsRoot: () => string) {
     super();
+  }
+
+  /** How a note links to a bot: its shortest unique link text. */
+  linkText(bot: Bot, from = ''): string {
+    const file = this.app.vault.getAbstractFileByPath(bot.file);
+    return file instanceof TFile ? this.app.metadataCache.fileToLinktext(file, from, true) : bot.id;
+  }
+
+  /** How a note links to any file in the vault, or null when there is none at that path. */
+  linkTo(path: string, from = ''): string | null {
+    const file = this.app.vault.getAbstractFileByPath(normalizePath(path));
+    return file instanceof TFile ? this.app.metadataCache.fileToLinktext(file, from, true) : null;
   }
 
   /** The Bots folder of this vault, vault-relative. */
@@ -96,9 +118,10 @@ export class BotRegistry extends Events {
     const bots: Bot[] = [];
     let sections: string[] = [];
     if (root instanceof TFolder) {
-      for (const child of root.children) {
+      for (const child of [...root.children]) {
         if (!(child instanceof TFolder)) continue;
-        const file = this.app.vault.getAbstractFileByPath(`${child.path}/${BOT_FILE}`);
+        if (!(this.app.vault.getAbstractFileByPath(`${child.path}/${botFileName(child.name)}`) instanceof TFile)) await this.migrate(child);
+        const file = this.app.vault.getAbstractFileByPath(`${child.path}/${botFileName(child.name)}`);
         if (!(file instanceof TFile)) continue;
         const text = await this.app.vault.cachedRead(file);
         const { yaml, body } = splitFrontmatter(text);
@@ -124,6 +147,97 @@ export class BotRegistry extends Events {
     this.trigger('changed');
   }
 
+  /**
+   * A bot folder from before 0.22, moved to the objects shape: BOT.md becomes
+   * `<Name>.md` with `type: bot` and flat properties, Memory.md becomes
+   * `<Name> memory.md`, and each note in Conversation/ moves to the
+   * conversations folder as a `conversation` linked to the bot. Renamed
+   * through Obsidian, so links to the old files follow. A folder without a
+   * BOT.md is not a bot and is left alone.
+   */
+  private async migrate(folder: TFolder): Promise<void> {
+    const id = folder.name;
+    const legacy = this.app.vault.getAbstractFileByPath(`${folder.path}/${LEGACY_BOT_FILE}`);
+    if (!(legacy instanceof TFile) || this.migrating.has(id)) return;
+    this.migrating.add(id);
+    const named: unknown = this.app.metadataCache.getFileCache(legacy)?.frontmatter?.name;
+    const name = typeof named === 'string' && named.trim() ? named.trim() : id;
+    const target = `${folder.path}/${botFileName(id)}`;
+    try {
+      await this.app.fileManager.renameFile(legacy, target);
+      const file = this.app.vault.getAbstractFileByPath(target);
+      if (file instanceof TFile) {
+        await this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+          const next: Record<string, unknown> = { type: 'bot', ...fm };
+          for (const [k, v] of Object.entries(legacyBotFields(fm, dayOf(legacy.stat.ctime || Date.now())))) {
+            if (v === null) delete next[k];
+            else next[k] = v;
+          }
+          for (const k of Object.keys(fm)) delete fm[k];
+          Object.assign(fm, next);
+        });
+      }
+      const memory = this.app.vault.getAbstractFileByPath(`${folder.path}/${LEGACY_MEMORY_FILE}`);
+      const memoryTarget = `${folder.path}/${memoryFileName(id)}`;
+      if (memory instanceof TFile && !this.app.vault.getAbstractFileByPath(memoryTarget)) {
+        await this.app.fileManager.renameFile(memory, memoryTarget);
+        const moved = this.app.vault.getAbstractFileByPath(memoryTarget);
+        if (moved instanceof TFile) {
+          // The plugin's own first line names BOT.md; it becomes the new one, which links the bot. A line anyone else wrote stays.
+          const before = legacyMemoryLine(name);
+          let swapped = false;
+          await this.app.vault.process(moved, (text) => {
+            if (!text.startsWith(before)) return text;
+            swapped = true;
+            return newMemoryFile(id, name) + text.slice(before.length);
+          });
+          if (!swapped) await this.app.fileManager.processFrontMatter(moved, (fm: Record<string, unknown>) => (fm.bot = `[[${id}]]`));
+        }
+      } else if (!memory) {
+        await this.app.vault.create(memoryTarget, newMemoryFile(id, name));
+      }
+      await this.moveConversations(folder, id, name);
+    } catch (error) {
+      console.warn(`[icor-for-life-chat] Could not move the bot "${id}" to its new files`, error);
+    } finally {
+      this.migrating.delete(id);
+    }
+  }
+
+  private async moveConversations(folder: TFolder, id: string, name: string): Promise<void> {
+    const prefix = `${folder.path}/${LEGACY_CONVERSATION_FOLDER}/`;
+    const notes = this.app.vault.getFiles().filter((f) => f.path.startsWith(prefix) && f.extension === 'md');
+    const root = this.conversationsRoot();
+    const link = id === name ? id : `${id}|${name}`;
+    for (const note of notes) {
+      const day = /^(\d{4}-\d{2}-\d{2})/.exec(note.basename)?.[1] ?? dayOf(note.stat.ctime);
+      let path = normalizePath(conversationNotePath(root, name, day));
+      if (this.app.vault.getAbstractFileByPath(path)) path = path.replace(/\.md$/, ' (moved).md');
+      await this.ensureFolder(path.slice(0, path.lastIndexOf('/')));
+      await this.app.fileManager.renameFile(note, path);
+      const moved = this.app.vault.getAbstractFileByPath(path);
+      if (!(moved instanceof TFile)) continue;
+      await this.app.vault.process(moved, (text) => text.replace(new RegExp(`^\\*\\*${escapeRe(name)}\\*\\* · `, 'gm'), `**[[${link}]]** · `));
+      await this.app.fileManager.processFrontMatter(moved, (fm: Record<string, unknown>) => {
+        const date = typeof fm.date === 'string' ? fm.date : day;
+        const provider = fm.provider;
+        for (const k of Object.keys(fm)) delete fm[k];
+        fm.type = 'conversation';
+        fm.date = date;
+        fm.bot = `[[${id}]]`;
+        if (provider) fm.provider = provider;
+        fm.created = date;
+      });
+    }
+    const left = this.app.vault.getAbstractFileByPath(`${folder.path}/${LEGACY_CONVERSATION_FOLDER}`);
+    if (left instanceof TFolder && !this.app.vault.getFiles().some((f) => f.path.startsWith(prefix))) {
+      try {
+        await this.app.fileManager.trashFile(left);
+      } catch {
+        // An empty folder left behind is harmless.
+      }
+    }
+  }
   get isLoaded(): boolean {
     return this.loaded;
   }
@@ -151,17 +265,19 @@ export class BotRegistry extends Events {
     const folder = `${root}/${id}`;
     await this.ensureFolder(folder);
     const lead = !this.lead;
+    const name = input.name.trim() || id;
     await this.app.vault.create(
-      `${folder}/${BOT_FILE}`,
+      `${folder}/${botFileName(id)}`,
       newBotFile({
-        name: input.name.trim() || id,
+        name,
         description: input.description.trim(),
         face: suggestFace(`${input.name} ${input.description}`) ?? (lead ? 'crown' : null),
         lead,
         section: input.section ?? null,
+        created: today(),
       }),
     );
-    await this.app.vault.create(`${folder}/${BOT_MEMORY_FILE}`, newMemoryFile(input.name.trim() || id));
+    await this.app.vault.create(`${folder}/${memoryFileName(id)}`, newMemoryFile(id, name));
     await this.reload();
     return id;
   }
@@ -174,7 +290,7 @@ export class BotRegistry extends Events {
     return id;
   }
 
-  /** Change fields in a bot's BOT.md frontmatter; null removes a field. Making a bot the lead takes it off the other. */
+  /** Change properties on a bot's note; null removes a field. Making a bot the lead takes it off the other. */
   async update(bot: Bot, patch: Record<string, unknown>): Promise<void> {
     if (patch.lead === true) {
       for (const other of this.bots) if (other.id !== bot.id && other.lead) await this.writeFields(other, { lead: null });
@@ -184,7 +300,7 @@ export class BotRegistry extends Events {
   }
 
   private async writeFields(bot: Bot, patch: Record<string, unknown>): Promise<void> {
-    const file = this.app.vault.getAbstractFileByPath(`${bot.folder}/${BOT_FILE}`);
+    const file = this.app.vault.getAbstractFileByPath(bot.file);
     if (!(file instanceof TFile)) return;
     await this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
       for (const [k, v] of Object.entries(patch)) {
@@ -232,9 +348,9 @@ export class BotRegistry extends Events {
     await this.reload();
   }
 
-  /** The role: the body of BOT.md, its frontmatter untouched. */
+  /** The role: the body of its note, its properties untouched. */
   async setRole(bot: Bot, role: string): Promise<void> {
-    const file = this.app.vault.getAbstractFileByPath(`${bot.folder}/${BOT_FILE}`);
+    const file = this.app.vault.getAbstractFileByPath(bot.file);
     if (!(file instanceof TFile)) return;
     await this.app.vault.process(file, (text) => replaceBody(text, role));
     await this.reload();
@@ -243,14 +359,23 @@ export class BotRegistry extends Events {
   /* ----------------------------------------------------------------- read */
 
   async readMemory(bot: Bot): Promise<string> {
-    const file = this.app.vault.getAbstractFileByPath(`${bot.folder}/${BOT_MEMORY_FILE}`);
+    const file = this.app.vault.getAbstractFileByPath(bot.memoryFile);
     return file instanceof TFile ? this.app.vault.cachedRead(file) : '';
   }
 
-  /** The bot's conversation notes, newest first. */
+  /** The bot's conversation notes, newest first: every note in the conversations folder whose `bot` links to it. */
   conversationNotes(bot: Bot): TFile[] {
-    const prefix = `${bot.folder}/${CONVERSATION_FOLDER}/`;
-    return this.app.vault.getFiles().filter((f) => f.path.startsWith(prefix) && f.extension === 'md').sort((a, b) => b.path.localeCompare(a.path));
+    const root = normalizePath(this.conversationsRoot());
+    const out: TFile[] = [];
+    for (const f of this.app.vault.getMarkdownFiles()) {
+      if (!f.path.startsWith(`${root}/`)) continue;
+      const raw: unknown = this.app.metadataCache.getFileCache(f)?.frontmatter?.bot;
+      if (typeof raw !== 'string') continue;
+      const link = /^\[\[([^\]|#]+)/.exec(raw.trim())?.[1] ?? raw.trim();
+      const dest = this.app.metadataCache.getFirstLinkpathDest(link, f.path);
+      if (dest ? dest.path === bot.file : link === bot.id) out.push(f);
+    }
+    return out.sort((a, b) => b.basename.localeCompare(a.basename));
   }
 
   /** The end of the conversation so far, for a session that starts fresh. */
@@ -270,22 +395,39 @@ export class BotRegistry extends Events {
     return { text: lastLine(await this.app.vault.cachedRead(newest)) || bot.description, at: newest.stat.mtime };
   }
 
-  /** Append turns to the bot's conversation, one note per day. */
+  /** Append turns to the bot's conversation, one note per day, its name and the notes it names as links. */
   async appendConversation(bot: Bot, turns: readonly LoggedTurn[], provider: string): Promise<void> {
     for (const { day, turns: dayTurns } of byDay(turns)) {
-      const path = normalizePath(conversationNotePath(bot, day));
-      const text = maskSecrets(renderTurns(dayTurns, bot.name));
+      const path = this.notePath(bot, day);
+      const link = this.linkText(bot, path);
+      const text = maskSecrets(renderTurns(dayTurns, { botLink: link, linkify: (t) => this.linkify(t, path) }));
       if (!text.trim()) continue;
       const existing = this.app.vault.getAbstractFileByPath(path);
       if (existing instanceof TFile) {
         await this.app.vault.append(existing, `\n${text}`);
       } else {
         await this.ensureFolder(path.slice(0, path.lastIndexOf('/')));
-        await this.app.vault.create(path, `${conversationNoteHead(bot, day, provider)}${text}`);
+        await this.app.vault.create(path, `${conversationNoteHead({ day, provider, botLink: `[[${link}]]` })}${text}`);
       }
     }
     this.lastLines.set(bot.id, await this.readLastLine(bot));
     this.trigger('changed');
+  }
+
+  /** Where a bot's note for a day is: the one it already has that day, else a new one named after it. */
+  private notePath(bot: Bot, day: string): string {
+    const have = this.conversationNotes(bot).find((f) => f.basename.startsWith(`${day} `));
+    return have ? have.path : normalizePath(conversationNotePath(this.conversationsRoot(), bot.name, day));
+  }
+
+  /** `@path` and `@Bot` in a message as links to what they name, when it exists. */
+  linkify(text: string, from: string): string {
+    return linkMentions(text, (raw) => {
+      const bot = this.bots.find((b) => b.name.toLowerCase() === raw.toLowerCase() || b.id.toLowerCase() === raw.toLowerCase());
+      if (bot) return this.linkText(bot, from);
+      const dest = this.app.vault.getAbstractFileByPath(normalizePath(raw)) ?? this.app.metadataCache.getFirstLinkpathDest(raw, from);
+      return dest instanceof TFile ? this.app.metadataCache.fileToLinktext(dest, from, dest.extension === 'md') : null;
+    });
   }
 
   /* ------------------------------------------------------------- activity */
@@ -308,14 +450,14 @@ export class BotRegistry extends Events {
   /** A block of text (a finished call) into the bot's conversation note for the day it happened. */
   async appendBlock(bot: Bot, text: string, at: number, provider: string): Promise<void> {
     const day = dayOf(at);
-    const path = normalizePath(conversationNotePath(bot, day));
+    const path = this.notePath(bot, day);
     const body = maskSecrets(text);
     const existing = this.app.vault.getAbstractFileByPath(path);
     if (existing instanceof TFile) {
       await this.app.vault.append(existing, `\n${body}`);
     } else {
       await this.ensureFolder(path.slice(0, path.lastIndexOf('/')));
-      await this.app.vault.create(path, `${conversationNoteHead(bot, day, provider)}${body}`);
+      await this.app.vault.create(path, `${conversationNoteHead({ day, provider, botLink: `[[${this.linkText(bot, path)}]]` })}${body}`);
     }
     this.lastLines.set(bot.id, await this.readLastLine(bot));
     this.trigger('changed');
@@ -355,4 +497,8 @@ export class BotRegistry extends Events {
       // The session is still known for this run; the next open starts fresh and carries on from the notes.
     }
   }
+}
+
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
