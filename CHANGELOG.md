@@ -3,6 +3,14 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.21.0
+
+Morphing faces (Tom, 2026-11-29), from AYNIC 2.0's line that becomes its subject.
+
+- **A working bot's face becomes what it works on:** a book while it reads, a magnifier while it searches, a nib while it edits, a page while it writes, the people while a helper runs, a clipboard for tests and tasks, a signpost for git, a gear for a build, a compass for the web, a tray for mail, a calendar for meetings. An outside tool says its subject in its name; an unknown one is a puzzle piece.
+- **The line eases there point by point and never breaks:** every shape has the same 192 points, and the goal is started where it moves the line least, so it doesn't twist. The eyes go while it is another shape, the marker keeps lapping it, and the face comes home with its eyes when the bot speaks again.
+- In every face of that bot at once: the Bots tab, its chat, its details and the call bar. Small faces and reduced motion change at once instead of easing.
+
 ## 0.20.1
 
 - **The arrow keys move through the / and @ list again** (Tom, 2026-11-29: "I cannot select using arrow keys"). Each press redrew the list, and a mouse pointer resting over it took the highlight back at once. Now only a real mouse move changes the highlight, the arrows mark the next row without redrawing the list, and the marked row is scrolled into view.

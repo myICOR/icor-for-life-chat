@@ -107,7 +107,10 @@ export class BotDetailsView extends ItemView {
       this.render();
     }));
     this.registerEvent(this.plugin.bots.on('activity', (id: unknown) => {
-      if (typeof id === "string" && id === this.botId) this.faces[0]?.setState(this.plugin.bots.activity.get(id)?.state ?? "idle");
+      if (typeof id !== 'string' || id !== this.botId) return;
+      const now = this.plugin.bots.activity.get(id);
+      this.faces[0]?.setState(now?.state ?? 'idle');
+      this.faces[0]?.setSubject(now?.state === 'work' ? (now.subject ?? null) : null);
     }));
     this.render();
   }

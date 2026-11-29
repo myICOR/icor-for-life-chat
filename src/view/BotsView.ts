@@ -396,6 +396,7 @@ export class BotsView extends ItemView {
     const activity = registry.activity.get(id);
     const state = activity?.state ?? 'idle';
     row.face?.setState(state);
+    row.face?.setSubject(state === 'work' ? (activity?.subject ?? null) : null);
     row.el.toggleClass('is-need', state === 'need');
     row.el.toggleClass('is-working', state === 'work' || state === 'think');
     const line = registry.lastLines.get(id)?.text ?? row.bot.description;

@@ -102,3 +102,6 @@ export * from '../src/voice/protocol';
 /* Mentions (0.20): naming a bot with @, and the words handed over and back. */
 export * from '../src/bots/mentions';
 export { applyBotMention } from '../src/view/composer/mention';
+/* Morphing faces (0.21): what a bot works on, as a face shape, and the alignment that keeps a morph from twisting. */
+export { shapeOfTool } from '../src/bots/work';
+export { alignShape } from '../src/bots/faceView';

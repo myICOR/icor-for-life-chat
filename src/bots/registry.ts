@@ -23,6 +23,8 @@ export interface BotActivity {
   state: FaceState;
   /** Why it needs you, when it does. */
   reason?: string;
+  /** The face shape of what it works on right now (src/bots/work.ts), or none. */
+  subject?: string | null;
 }
 
 /** The session a bot holds on this computer, per runtime. */
@@ -290,7 +292,7 @@ export class BotRegistry extends Events {
 
   setActivity(id: string, activity: BotActivity, unread = false): void {
     const before = this.activity.get(id);
-    if (before?.state === activity.state && before.reason === activity.reason && (!unread || this.unread.has(id))) return;
+    if (before?.state === activity.state && before.reason === activity.reason && (before.subject ?? null) === (activity.subject ?? null) && (!unread || this.unread.has(id))) return;
     this.activity.set(id, activity);
     if (unread) this.unread.add(id);
     this.trigger('activity', id);
