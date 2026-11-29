@@ -77,6 +77,7 @@ import type { FaceState } from '../bots/faceView';
 import { VoiceCall } from '../voice/call';
 import type { CallPhase } from '../voice/call';
 import { ASK_BOT_WAIT_MS, renderCall, spokenPart, spokenRequest } from '../voice/protocol';
+import { answerNote, botMentionsIn, botRef, handOverText } from '../bots/mentions';
 import type { CallLine } from '../voice/protocol';
 import type { ReplyAction, ReplyActionContext } from './actions';
 
@@ -96,6 +97,12 @@ interface TranscriptEntry {
 
 const REMOTE_CONTROL_BANNER_TEXT =
   'This chat is open in a terminal with Remote Control. Continue it in the Claude app on your phone, or bring it back here.';
+
+/** 14:05, for a line in a bot's conversation note. */
+function hhmm(ms: number): string {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
 
 export class ChatView extends ItemView {
   private readonly store = new ChatStore();
@@ -255,6 +262,11 @@ export class ChatView extends ItemView {
   private callFace: BotFace | null = null;
   private callTimer: number | null = null;
   private voiceWait: { before: number; resolve: (spoken: string) => void; timer: number; late: boolean } | null = null;
+  /* MENTIONS (0.20). `relayWaiters`: messages handed to this tab's bot from
+     another chat, answered in turn. `mentionNotes`: what mentioned bots
+     answered, told to this tab's bot with the next message. */
+  private readonly relayWaiters: Array<{ before: number; resolve: (answer: string) => void }> = [];
+  private mentionNotes: string[] = [];
 
   constructor(leaf: WorkspaceLeaf, private readonly plugin: IcorChatPlugin) {
     super(leaf);
@@ -485,6 +497,7 @@ export class ChatView extends ItemView {
     void this.refreshVaultContext();
     void this.fillResumeRows();
     this.registerEvent(this.plugin.bots.on('changed', () => this.onBotsChanged()));
+    this.paintMentionBots();
     /* THE IN-PANE ROW FIRST, so it is the first child of `.aic-root` and the
        host actions' click handlers exist by the time either surface can
        reach them. `pane.root` (== `this.contentEl`) is emptied and rebuilt
@@ -1819,7 +1832,18 @@ export class ChatView extends ItemView {
     return this.session;
   }
 
-  private async submit(text: string, attachments: Attachment[] = []): Promise<void> {
+  private async submit(text: string, attachments: Attachment[] = [], opts: { relayed?: boolean } = {}): Promise<void> {
+    /* A MESSAGE THAT NAMES A BOT goes to that bot's own chat, not to this
+       one's session. A message handed over from another chat never routes
+       again: a mention is one hop, asked by the person. */
+    if (!opts.relayed && this.plugin.bots) {
+      const named = botMentionsIn(text, this.plugin.bots.bots).filter((b) => b.id !== this.botId);
+      if (named.length) {
+        this.composer?.setStreaming(false);
+        await this.sendMentions(text, named);
+        return;
+      }
+    }
     if (this.remoteControlHandedOff) {
       // Two live writers on one session file fork it silently; the terminal's
       // CLI is the only writer while this pane is handed off.
@@ -1887,7 +1911,7 @@ export class ChatView extends ItemView {
     this.pins = pinFirstPrompt(this.pins, { key: String(index), text, index });
     this.renderPins();
     this.refreshContext();
-    const outgoing = withContext(text, ctx, refs);
+    const outgoing = this.takeMentionNotes(withContext(text, ctx, refs));
     if (this.botPreambleOwed && this.botContext) {
       this.botPreambleOwed = false;
       session.send(firstMessagePreamble(this.botContext.instructions, outgoing), images);
@@ -1952,7 +1976,7 @@ export class ChatView extends ItemView {
     this.refreshContext();
     this.scrollToBottom();
 
-    const prompt = withContext(text, ctx, refs);
+    const prompt = this.takeMentionNotes(withContext(text, ctx, refs));
     this.ownKeyChain = this.ownKeyChain.then(() => this.runOwnKeyTurnNow(prompt));
     await this.ownKeyChain;
   }
@@ -2217,11 +2241,13 @@ export class ChatView extends ItemView {
         registry.setActivity(id, { state: 'idle' }, event.kind === 'turn-end' && !this.isBeingLookedAt());
         void this.logBotTurns();
         this.voiceAnswered();
+        this.relayAnswered();
         break;
       case 'error':
         registry.setActivity(id, { state: 'sad', reason: 'Something went wrong' });
         void this.logBotTurns();
         this.voiceAnswered();
+        this.relayAnswered();
         break;
       default:
         return;
@@ -2242,6 +2268,94 @@ export class ChatView extends ItemView {
     } catch (error) {
       new Notice(`Could not save ${bot.name}'s conversation: ${error instanceof Error ? error.message : String(error)}`);
     }
+  }
+
+  /* -------------------------------------------------------------- mentions */
+
+  /** The bots `@` can name in this tab: every bot but this tab's own. */
+  private paintMentionBots(): void {
+    const bots = this.plugin.bots?.bots ?? [];
+    this.composer?.setMentionBots(
+      bots.filter((b) => !b.hidden && b.id !== this.botId).map((b) => ({ name: b.name, description: b.description, ref: botRef(b.name) })),
+    );
+  }
+
+  /** What mentioned bots answered, ahead of the next message to this tab's bot. */
+  private takeMentionNotes(prompt: string): string {
+    if (!this.mentionNotes.length) return prompt;
+    const notes = this.mentionNotes.join('\n');
+    this.mentionNotes = [];
+    return `${notes}\n\n${prompt}`;
+  }
+
+  /**
+   * The person named bots: each gets the message in its own chat (opened in
+   * the background when closed), with the last turns of this one. A card here
+   * shows who was asked and, when it comes, the answer.
+   */
+  private async sendMentions(text: string, bots: Bot[]): Promise<void> {
+    const origin = this.bot;
+    const from = origin ? `${origin.name}'s chat` : 'a chat';
+    const recent = this.transcript.slice(-8).map((t) => ({ role: t.role, text: t.text }));
+    const provider = this.engine === 'own-key' ? 'own-key' : this.provider;
+    if (origin) void this.plugin.bots.appendBlock(origin, `**You** · ${hhmm(Date.now())}\n\n${text.trim()}\n`, Date.now(), provider);
+    for (const bot of bots) {
+      const card = this.renderMentionCard(bot, text);
+      const message = handOverText({ from, text, recent, fromBotName: origin?.name ?? null });
+      try {
+        const answer = (await this.plugin.relayToBot(bot.id, message)).trim() || 'Done.';
+        this.paintMentionAnswer(card, bot, answer);
+        this.mentionNotes.push(answerNote(bot.name, answer));
+        if (origin) void this.plugin.bots.appendBlock(origin, `> **${bot.name}** answered in their own chat: ${answer.split('\n')[0] ?? ''}\n`, Date.now(), provider);
+      } catch (error) {
+        this.paintMentionAnswer(card, bot, null, error instanceof Error ? error.message : String(error));
+      }
+    }
+  }
+
+  private renderMentionCard(bot: Bot, text: string): HTMLElement {
+    const card = this.stream?.block('aic-mention') ?? this.contentEl.createDiv({ cls: 'aic-mention' });
+    const head = card.createDiv({ cls: 'aic-mention__head' });
+    const faceEl = head.createDiv({ cls: 'aic-mention__face' });
+    new BotFace(faceEl, { name: bot.name, shape: bot.face, eyes: bot.eyes }, 28, 'work');
+    head.createDiv({ cls: 'aic-mention__to', text: `To ${bot.name}` });
+    const open = head.createEl('button', { cls: 'clickable-icon aic-mention__open', attr: { 'aria-label': `Open ${bot.name}'s chat` } });
+    setIcon(open, 'arrow-up-right');
+    open.addEventListener('click', () => void this.plugin.openBot(bot.id));
+    card.createDiv({ cls: 'aic-mention__asked', text: text.trim() });
+    card.createDiv({ cls: 'aic-mention__answer is-pending', text: `${bot.name} is on it…` });
+    this.scrollToBottom();
+    return card;
+  }
+
+  private paintMentionAnswer(card: HTMLElement, bot: Bot, answer: string | null, error?: string): void {
+    const el = card.querySelector('.aic-mention__answer');
+    if (!(el instanceof HTMLElement)) return;
+    el.removeClass('is-pending');
+    el.empty();
+    if (answer === null) {
+      el.addClass('is-error');
+      el.setText(`${bot.name} could not be asked: ${error ?? 'unknown reason'}`);
+      return;
+    }
+    el.createSpan({ cls: 'aic-mention__who', text: `${bot.name}: ` });
+    const first = answer.split(/\n\s*-{3,}\s*\n/)[0] ?? answer;
+    el.createSpan({ text: first.length > 600 ? `${first.slice(0, 599)}…` : first });
+    this.scrollToBottom();
+  }
+
+  /** A message handed over from another chat: sent here, answered back. */
+  relay(text: string): Promise<string> {
+    return new Promise((resolve) => {
+      this.relayWaiters.push({ before: this.transcript.length, resolve });
+      void this.submit(text, [], { relayed: true });
+    });
+  }
+
+  private relayAnswered(): void {
+    const w = this.relayWaiters.shift();
+    if (!w) return;
+    w.resolve(this.transcript.slice(w.before).filter((t) => t.role === 'assistant').map((t) => t.text).join('\n\n'));
   }
 
   /* ---------------------------------------------------------- voice calls */
@@ -2435,6 +2549,7 @@ export class ChatView extends ItemView {
   }
 
   private onBotsChanged(): void {
+    this.paintMentionBots();
     if (!this.botId) return;
     this.renderBotIntro();
     this.paintCallButton();

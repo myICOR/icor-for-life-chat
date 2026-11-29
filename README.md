@@ -72,6 +72,12 @@ tab that already has it comes forward.
   face or picture, the model per engine, and the role.
 - **A new bot** starts with a name and one line; in its first chat it asks a
   few questions and writes its own role.
+- **Mention a bot** with `@` in any chat (the list shows your bots above your
+  notes). The message goes to that bot's own conversation, with the last turns
+  of the chat you asked from; its tab opens in the background if it was
+  closed. A card in your chat shows who you asked and, when it comes, the
+  answer, and the bot of your chat hears it with your next message. Bots never
+  start talking to each other on their own: a mention is you asking.
 
 **Everything is a file in your vault.** In an ICOR for Life vault the bots live
 in `09 AI/Bots/` (in any other vault in `AI/Bots/`), one folder each:

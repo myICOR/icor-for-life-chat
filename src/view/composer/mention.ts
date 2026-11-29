@@ -104,6 +104,16 @@ export function mentionRef(path: string): string {
   return /\s/.test(path) ? `@"${path}"` : `@${path}`;
 }
 
+/** The composer's value and caret after accepting a bot: its ref (`@Pax`) in place of what was typed. */
+export function applyBotMention(value: string, caret: number, ref: string): { value: string; caret: number } {
+  const head = value.slice(0, Math.max(0, caret));
+  const at = head.lastIndexOf('@');
+  if (at === -1) return { value, caret };
+  const tail = value.slice(Math.max(0, caret));
+  const out = tail.startsWith(' ') ? ref : `${ref} `;
+  return { value: `${value.slice(0, at)}${out}${tail}`, caret: at + out.length };
+}
+
 /** The composer's value and caret after accepting a note. */
 export function applyMention(
   value: string,

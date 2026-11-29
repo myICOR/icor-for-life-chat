@@ -99,3 +99,6 @@ export { aiFolder } from '../src/vault/databases';
 /* Voice calls (0.19): the relay prompt, the agent, the socket messages, the
  * PCM conversions and what the voice says of an answer - all pure. */
 export * from '../src/voice/protocol';
+/* Mentions (0.20): naming a bot with @, and the words handed over and back. */
+export * from '../src/bots/mentions';
+export { applyBotMention } from '../src/view/composer/mention';
