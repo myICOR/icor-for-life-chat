@@ -306,7 +306,14 @@ export function resample(input: Float32Array, from: number, to: number): Float32
 export function spokenPart(answer: string, max = 600): string {
   const text = answer.replace(/\r/g, '').trim();
   const cut = text.split(/\n\s*-{3,}\s*\n/)[0] ?? text;
-  const plain = cut.replace(/```[\s\S]*?```/g, ' ').replace(/[*_`#>]/g, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\s+/g, ' ').trim();
+  const plain = cut
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/\[\[([^\]|]+\|)?([^\]]+)\]\]/g, '$2') // [[Note]] and [[Note|shown]] are read as their words
+    .replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, '') // list markers are not spoken
+    .replace(/[*_`#>]/g, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
   if (plain.length <= max) return plain;
   const head = plain.slice(0, max);
   const end = Math.max(head.lastIndexOf('. '), head.lastIndexOf('! '), head.lastIndexOf('? '));

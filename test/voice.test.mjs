@@ -146,3 +146,8 @@ test('the default voice is one made for conversation, never a trailer voice firs
   assert.equal(pickDefaultVoice(voices.slice(0, 2)).id, 'b');
   assert.equal(pickDefaultVoice([]), null);
 });
+
+test('what the voice reads has no link brackets and no list dashes', () => {
+  const said = spokenPart("You're looking at Brake sensor bill. It's from [[Example Garage]] for a repair.\n- The PDF is at the top.\n- It links to [[Bank Notes|the bank]].");
+  assert.equal(said, "You're looking at Brake sensor bill. It's from Example Garage for a repair. The PDF is at the top. It links to the bank.");
+});

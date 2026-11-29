@@ -22,12 +22,15 @@ export function obsidianServer(bridge: ObsidianBridge): ReturnType<typeof create
         'What the person has open in Obsidian right now: the note in front, the other open tabs, and any text they selected. Call it whenever they say "this", "here", "the note", or ask about what they see.',
         {},
         async () => text(bridge.onScreen()),
+        // Loaded with the session, not found through a tool search first: the first open in a call took 20 s that way.
+        { alwaysLoad: true },
       ),
       tool(
         'open_note',
         'Open a note or file of the vault in Obsidian, in front of the person (a tab it is already in, else a new tab). Give its path in the vault, for example "04 Notes/Eye exam invoice.md", or its name. Use it whenever they ask to open, show or go to something.',
         { path: z.string(), new_tab: z.optional(z.boolean()) },
         async (args) => text(await bridge.openNote(args.path, args.new_tab === true)),
+        { alwaysLoad: true },
       ),
     ],
   });

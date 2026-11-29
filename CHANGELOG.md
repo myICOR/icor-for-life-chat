@@ -3,6 +3,14 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.23.1
+
+Found in the first calls with the renamed lead (Tom, 2026-11-29).
+
+- **The voice reads words, not markup:** `[[links]]` are read as their names and list dashes are left out. A bot's answer used to reach the voice as "from [[Autohaus …]] - The PDF …".
+- **Opening a note in a call is quick:** the Obsidian tools load with the session. The first `open_note` used to wait about 20 seconds while Claude Code searched for the tool.
+- **A rename reaches every conversation of the bot:** a note whose `bot` names it but resolved to another note of the same name (a vault with an older `Larry.md`) is renamed and relinked too, and the bot's speaker lines follow.
+
 ## 0.23.0
 
 Bots that see Obsidian, bots you can rename, and calls that tell the truth (Tom, 2026-11-29, after a call: "the bot doesn't see what actually is going on inside Obsidian in real time and it seems it doesn't have the right tools"; "rename Larry to Holista and give it a woman's voice").
