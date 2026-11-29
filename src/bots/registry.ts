@@ -60,6 +60,8 @@ export class BotRegistry extends Events {
   private loaded = false;
   private readonly migrating = new Set<string>();
   private reloadTimer: number | null = null;
+  /** True while a rename moves the bot's files: the half-moved state is never read. */
+  private renaming = false;
 
   constructor(private readonly app: App, private readonly sessionsPath: string, private readonly conversationsRoot: () => string) {
     super();
@@ -106,6 +108,7 @@ export class BotRegistry extends Events {
   }
 
   private scheduleReload(): void {
+    if (this.renaming) return;
     if (this.reloadTimer !== null) window.clearTimeout(this.reloadTimer);
     this.reloadTimer = window.setTimeout(() => {
       this.reloadTimer = null;
@@ -280,6 +283,66 @@ export class BotRegistry extends Events {
     await this.app.vault.create(`${folder}/${memoryFileName(id)}`, newMemoryFile(id, name));
     await this.reload();
     return id;
+  }
+
+  /**
+   * A bot renamed for real: its note, its memory and its folder take the new
+   * name, and so do its conversation notes named after it (`2026-11-29 Larry
+   * conversation.md`). Everything moves through Obsidian, so every `[[Larry]]`
+   * becomes `[[Holista]]` (when the vault updates links, the default), and its
+   * session, its face's state and the tabs open on it follow. Returns the new id.
+   */
+  async rename(bot: Bot, to: string): Promise<string> {
+    const name = to.replace(/[\\/:*?"<>|#^[\]]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!name) throw new Error('A bot needs a name.');
+    if (name === bot.id && name === bot.name) return bot.id;
+    const clash = this.bots.find((b) => b.id !== bot.id && (b.id.toLowerCase() === name.toLowerCase() || b.name.toLowerCase() === name.toLowerCase()));
+    if (clash) throw new Error(`There is already a bot called ${clash.name}.`);
+    const from = bot.id;
+    const oldFolder = bot.file.slice(0, bot.file.lastIndexOf('/'));
+    const newFolder = `${oldFolder.slice(0, oldFolder.lastIndexOf('/'))}/${name}`;
+    if (name.toLowerCase() !== from.toLowerCase() && this.app.vault.getAbstractFileByPath(newFolder)) throw new Error(`${newFolder} already exists.`);
+    const fm = this.app.fileManager;
+    const move = async (path: string, target: string): Promise<void> => {
+      const f = this.app.vault.getAbstractFileByPath(path);
+      if (f && path !== target && !this.app.vault.getAbstractFileByPath(target)) await fm.renameFile(f, target);
+    };
+    const notes = this.conversationNotes(bot);
+    this.renaming = true;
+    try {
+      // The note first: its links follow, then the memory and the notes named after the bot.
+      await move(bot.file, `${oldFolder}/${botFileName(name)}`);
+      await move(bot.memoryFile, `${oldFolder}/${memoryFileName(name)}`);
+      const named = new RegExp(`^(\\d{4}-\\d{2}-\\d{2}) ${from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} conversation$`);
+      for (const note of notes) {
+        const m = named.exec(note.basename);
+        if (m) await move(note.path, `${note.parent?.path ?? ''}/${m[1]} ${name} conversation.md`);
+      }
+      if (newFolder !== oldFolder) await move(oldFolder, newFolder);
+      const file = this.app.vault.getAbstractFileByPath(`${newFolder}/${botFileName(name)}`);
+      if (file instanceof TFile) await fm.processFrontMatter(file, (front: Record<string, unknown>) => { front.name = name; });
+    } finally {
+      this.renaming = false;
+    }
+    if (from !== name) {
+      for (const map of [this.lastLines, this.activity] as Array<Map<string, unknown>>) {
+        if (map.has(from)) {
+          map.set(name, map.get(from));
+          map.delete(from);
+        }
+      }
+      for (const set of [this.unread, this.onCall]) {
+        if (set.delete(from)) set.add(name);
+      }
+      const session = this.sessions[from];
+      if (session) {
+        await this.rememberSession(from, null);
+        await this.rememberSession(name, session);
+      }
+    }
+    await this.reload();
+    this.trigger('renamed', from, name);
+    return name;
   }
 
   /** Larry, the lead a vault starts with, role written. Returns his id. */

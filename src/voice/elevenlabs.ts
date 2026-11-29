@@ -13,7 +13,7 @@
 import { requestUrl, normalizePath } from 'obsidian';
 import type { App } from 'obsidian';
 import { effectiveBackend, loadOwnKeySettings, readEnvKey, secretStorageOf, writeEnvKey } from '../engine';
-import { VOICE_AGENT_NAME, VOICE_AGENT_VERSION, askBotToolConfig, voiceAgentConfig } from './protocol';
+import { VOICE_AGENT_NAME, VOICE_AGENT_VERSION, askBotToolConfig, pickDefaultVoice, voiceAgentConfig } from './protocol';
 
 const API = 'https://api.elevenlabs.io';
 /** Where a person makes an API key in their ElevenLabs account. */
@@ -157,9 +157,10 @@ export class VoiceService {
     }
     this.state.voices = out.filter((v) => v.id && v.name);
     this.state.voicesAt = Date.now();
-    if (!this.state.defaultVoiceId && this.state.voices[0]) {
-      this.state.defaultVoiceId = this.state.voices[0].id;
-      this.state.defaultVoiceName = this.state.voices[0].name;
+    const pick = this.state.defaultVoiceId ? null : pickDefaultVoice(this.state.voices);
+    if (pick) {
+      this.state.defaultVoiceId = pick.id;
+      this.state.defaultVoiceName = pick.name;
     }
     await this.save();
     return this.state.voices;

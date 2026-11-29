@@ -197,6 +197,16 @@ export interface SessionConfig {
   instructions?: string;
   /** Helpers the session may hand work to: the lead bot gets every other bot here. */
   agents?: Record<string, { description: string; prompt: string; model?: string }>;
+  /** What the session may see and do in Obsidian itself: its open notes, and opening one (src/obsidian/bridge.ts). */
+  obsidian?: ObsidianBridge;
+}
+
+/** Obsidian as it is right now, for a runtime that runs beside it. */
+export interface ObsidianBridge {
+  /** The note in front, the open tabs and the selection, as lines of text. */
+  onScreen(): string;
+  /** Opens a note or file of the vault; says what it did, or why it could not. */
+  openNote(path: string, newTab: boolean): Promise<string>;
 }
 
 export interface SessionHooks {

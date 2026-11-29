@@ -11,7 +11,7 @@
  * once when the person talks over it. */
 
 import {
-  ASK_BOT_TOOL, audioChunk, contextualUpdate, floatToPcm16Base64, initiationMessage, parseIncoming, pcm16Base64ToFloat, pong, resample,
+  ASK_BOT_TOOL, audioChunk, voiceReply, contextualUpdate, floatToPcm16Base64, initiationMessage, parseIncoming, pcm16Base64ToFloat, pong, resample,
   sampleRateOf, toolResult, userMessage,
 } from './protocol';
 import type { CallLine, CallSetup } from './protocol';
@@ -152,7 +152,7 @@ export class VoiceCall {
     this.on.phase('thinking');
     try {
       const answer = await this.on.askBot(request);
-      this.send(toolResult(callId, answer || 'Done.'));
+      this.send(toolResult(callId, answer || voiceReply('')));
     } catch (error) {
       this.send(toolResult(callId, `That did not work: ${error instanceof Error ? error.message : String(error)}`, true));
     } finally {

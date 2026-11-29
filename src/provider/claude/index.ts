@@ -9,13 +9,12 @@
  * pre-seam code is only the door: where the executable is found, and how a
  * neutral `SessionConfig` becomes a Claude launch. */
 
-import { existsSync, statSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { installRendererCompat } from './renderer-compat';
 import { ChatSession } from './session';
 import { claudeStore, resolvedDefaultModel } from './store';
 import { CLAUDE_DISPLAY_NAME, CLAUDE_ID, CLAUDE_INSTALLATION } from './meta';
-import { CliNotFoundError, buildChildEnv, candidatePaths, resolveCliPath } from '../cli';
+import { CliNotFoundError, buildChildEnv, candidatePaths, resolveCliPath, isRunnableFile } from '../cli';
 import type { PathEnvironment } from '../cli';
 import type { DetectEnvironment, Detection, Provider, SessionConfig, SessionHooks } from '../types';
 
@@ -35,13 +34,6 @@ function versionOf(cliPath: string, env: Record<string, string>): string | null 
   }
 }
 
-function isExecutableFile(path: string): boolean {
-  try {
-    return existsSync(path) && statSync(path).isFile();
-  } catch {
-    return false;
-  }
-}
 
 export const claudeProvider: Provider = {
   id: CLAUDE_ID,
@@ -99,7 +91,7 @@ export const claudeProvider: Provider = {
      the view still shows the words. */
   open(config: SessionConfig, hooks: SessionHooks): ChatSession {
     const pathEnv = pathEnvironment(config.detect);
-    const cliPath = resolveCliPath(config.cliPath, pathEnv, isExecutableFile);
+    const cliPath = resolveCliPath(config.cliPath, pathEnv, isRunnableFile);
     const env = buildChildEnv(process.env, pathEnv, { allowEnvApiKey: config.allowEnvApiKey === true });
     return new ChatSession(config, { cliPath, env }, hooks);
   },

@@ -109,7 +109,7 @@ test('the happy path: an install the probe reports is found and returned', () =>
 test('a configured path that is not a file is rejected by name', () => {
   assert.throws(
     () => resolveCliPath('/definitely/not/here', mac, NOTHING_INSTALLED),
-    /does not point at a file/,
+    /does not point at a program that can run/,
   );
   // A configured path the probe confirms is returned verbatim, no search.
   assert.equal(
@@ -124,14 +124,14 @@ test('the production default probe is the real filesystem, stated once', () => {
      hermetic suite cannot assert on the real filesystem without becoming the
      defect it just fixed. */
   const src = readFileSync(resolve(repoRoot, 'src/provider/cli.ts'), 'utf8');
-  assert.match(src, /probe: FileProbe = isExecutableFile/,
+  assert.match(src, /probe: FileProbe = isRunnableFile/,
     'resolveCliPath no longer defaults to the real filesystem probe');
   /* The production call site moved from the view into the Claude provider
      with the seam (0.7.0): resolving the executable is a fact about THIS
      provider. It passes its own real-filesystem probe by name, which is the
      same default under a name the provider owns. */
   const provider = readFileSync(resolve(repoRoot, 'src/provider/claude/index.ts'), 'utf8');
-  assert.match(provider, /resolveCliPath\(config\.cliPath, pathEnv, isExecutableFile\)/,
+  assert.match(provider, /resolveCliPath\(config\.cliPath, pathEnv, isRunnableFile\)/,
     'the production call site no longer resolves with the real filesystem probe');
   const view = readFileSync(resolve(repoRoot, 'src/view/ChatView.ts'), 'utf8');
   assert.doesNotMatch(view, /resolveCliPath\(/, 'the view resolves the executable itself again; that is the provider\'s job');
@@ -139,4 +139,16 @@ test('the production default probe is the real filesystem, stated once', () => {
 
 test('extra PATH parsing tolerates blank lines and CRLF', () => {
   assert.deepEqual(splitExtraPath('/a\r\n\n  /b  \n'), ['/a', '/b']);
+});
+
+test('a broken install is passed over: a text file named claude is not a program (spawn ENOEXEC, 0.23.0)', async () => {
+  const { looksRunnable } = await import('./build/pure.mjs');
+  const bytes = (s) => new Uint8Array([...s].map((c) => c.charCodeAt(0)));
+  // npm's placeholder when the native binary was never fetched: plain text, no #!.
+  assert.equal(looksRunnable(bytes('echo'), '/opt/homebrew/bin/claude'), false);
+  assert.equal(looksRunnable(new Uint8Array([0xcf, 0xfa, 0xed, 0xfe]), '/Users/x/.local/bin/claude'), true, 'Mach-O 64-bit');
+  assert.equal(looksRunnable(new Uint8Array([0x7f, 0x45, 0x4c, 0x46]), '/usr/bin/claude'), true, 'ELF');
+  assert.equal(looksRunnable(bytes('#!/u'), '/usr/local/bin/claude'), true, 'a script with #!');
+  assert.equal(looksRunnable(bytes('MZ'), 'C:/claude'), true, 'Windows');
+  assert.equal(looksRunnable(new Uint8Array([]), 'C:/x/claude.cmd'), true, 'a Windows shim by its name');
 });

@@ -3,6 +3,18 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.23.0
+
+Bots that see Obsidian, bots you can rename, and calls that tell the truth (Tom, 2026-11-29, after a call: "the bot doesn't see what actually is going on inside Obsidian in real time and it seems it doesn't have the right tools"; "rename Larry to Holista and give it a woman's voice").
+
+- **Every message failed with `spawn ENOEXEC`** when a broken npm install of Claude Code came first on PATH: a text file named `claude` that only says "claude native binary not installed". Detection now passes over a file that cannot run (it reads the first bytes: a Mach-O or ELF program, a Windows program, or a `#!` script) and finds the working install, for Claude Code and Codex alike. A path set in settings that cannot run says so.
+- **A bot sees and acts in Obsidian.** Two tools the plugin runs inside Obsidian, allowed without asking so they work in a call: `on_screen` (the note in front, the open tabs, the selected text) and `open_note` (puts a note or file in front of the person, in its tab or a new one, never over the chat). Every chat gets them; a bot is told to use them and never to say a note is open unless `open_note` said so.
+- **The voice tells the truth.** A turn that failed or ended without an answer used to reach the voice as "Done.", and the voice said "It's open". Now it hears that nothing was done, and why.
+- **Rename a bot for real.** Changing the name on its details page renames its note, its memory, its folder and its conversation notes through Obsidian, so every `[[Larry]]` becomes `[[Holista]]`; its session, its face and the tabs open on it follow.
+- **A conversational default voice.** Set up no longer makes the first voice in the account the default (that was a movie-trailer voice); it picks one labelled conversational, then natural or warm ones.
+- **The voice you pick is the voice you preview.** On a bot's page the play button kept playing the default voice after a pick, and the line under it still named the default: the dropdown kept focus, so the page never redrew. It follows the pick now.
+- `main.js` grows by about 100 KB for the tools (zod/mini, not full zod).
+
 ## 0.22.3
 
 - **Voice calls start** (Tom, 2026-11-29: "I've added the elevenlabs key, but a call is not working"). Three things stopped them, each checked against ElevenLabs with a real call:
