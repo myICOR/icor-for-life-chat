@@ -9,7 +9,7 @@ import {
   botInstructions, leadAgents, agentKey, firstMessagePreamble,
   conversationNotePath, conversationNoteHead, renderTurns, byDay, lastLine, dayOf, chatNotePath, linkMentions, touchedPaths,
   legacyBotFields, legacyMemoryLine, voiceFields, modelFields, newMemoryFile, renderChatNote, handoverText,
-  figureGeometry, FIGURE_SHAPES, archiveRoot, DEFAULT_SETTINGS, aiFolder,
+  figureGeometry, FIGURE_SHAPES, blinkOpen, archiveRoot, DEFAULT_SETTINGS, aiFolder,
 } from './build/pure.mjs';
 
 const bot = (id, fm = {}, body = '') => botFrom(id, `09 AI/Bots/${id}`, fm, body);
@@ -194,6 +194,30 @@ test('a face is the same every time for a name, and every shape draws an even li
     assert.ok(g.pts.every(([x, y]) => Number.isFinite(x) && Number.isFinite(y)), shape);
   }
   assert.equal(figureGeometry('Pebble', 'not-a-shape', 40).shape, 'rosette');
+});
+
+test('eyes are upright capsules for every bot unless it chose others, with room between them', () => {
+  for (const shape of FIGURE_SHAPES) {
+    const g = figureGeometry('Pebble', shape, 80);
+    const [l, r] = g.eyes;
+    if (shape === 'pixel') { assert.ok(l.square, shape); continue; }
+    assert.ok(l.ry >= l.rx * 2.3, `${shape} eyes are tall`);
+    assert.ok(r.x - l.x - (l.rx + r.rx) >= l.rx * 1.2, `${shape} eyes keep a space`);
+  }
+  // Holista too (Tom, 2026-11-30: "vertical elipses").
+  const h = figureGeometry('Holista', 'holista', 80).eyes[0];
+  assert.ok(h.ry > h.rx * 2);
+  // A chosen style still wins.
+  const w = figureGeometry('Pebble', 'octagon', 80, 'wide').eyes[0];
+  assert.ok(w.rx > w.ry);
+});
+
+test('a blink shuts fast, opens past full and settles open', () => {
+  assert.equal(blinkOpen(-5), 1);
+  assert.ok(blinkOpen(90) < 0.1);
+  assert.ok(blinkOpen(220) > 1);
+  assert.equal(blinkOpen(400), 1);
+  for (let ms = 0; ms < 400; ms += 10) assert.ok(blinkOpen(ms) > 0 && blinkOpen(ms) <= 1.08, String(ms));
 });
 
 test('in an ICOR for Life vault, conversations go to the AI folder unless the Databases place is in use', () => {

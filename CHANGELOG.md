@@ -3,6 +3,15 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.26.0
+
+Eyes (Tom, 2026-11-30: "vertical elipses. checkout Grok bots animations … optimize our bots to have better look too"), after xAI's design notes on Grok Bot's faces (x.ai/news/designing-grok-bot): simple shapes, expressive eyes, motion that says what the bot is doing.
+
+- **Upright capsule eyes for every bot**, Holista included: about two and a half times as tall as wide, with round ends and no pupils, and more space between them. A bot that chose `dot`, `wide`, `small` or `square` eyes keeps them.
+- **Glances instead of drifting.** In the Bots sidebar an idle face looks somewhere, holds it for a moment and looks again, often back to the middle. Each glance lands on a spring with a small overshoot, so it reads as a look rather than a slide.
+- **A head that turns.** Both eyes slide across the face together and lean into the look. The eye on the side the face turns to narrows and moves less, as if it went round the head. Working, a face follows the marker the same way. Thinking, it looks up toward its thought cloud.
+- **Blinks** come at uneven moments: shut fast, a beat closed, a small rebound past open, and now and then twice. Still faces (details page, chat, call bar, mentions) show the same capsules without moving.
+
 ## 0.25.1
 
 - **Eyes without pupils** (Tom, 2026-11-29: "dont add pupils (black dots) into the eyes"). The glint added in 0.25.0 is gone: drawn in the page colour, it read as a black pupil on a dark theme. The eyes keep their depth by narrowing as they turn.
