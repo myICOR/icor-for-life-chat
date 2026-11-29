@@ -16,6 +16,8 @@ import { effectiveBackend, loadOwnKeySettings, readEnvKey, secretStorageOf, writ
 import { VOICE_AGENT_NAME, VOICE_AGENT_VERSION, askBotToolConfig, voiceAgentConfig } from './protocol';
 
 const API = 'https://api.elevenlabs.io';
+/** Where a person makes an API key in their ElevenLabs account. */
+export const GET_KEY_URL = 'https://elevenlabs.io/app/api/api-keys';
 /** The keychain id (Obsidian's rule: lowercase letters, digits, dashes) and the env-file name. */
 export const ELEVENLABS_SECRET_ID = 'icor-for-life-chat-elevenlabs-api-key';
 export const ELEVENLABS_ENV_KEY = 'ELEVENLABS_API_KEY';

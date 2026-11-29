@@ -334,7 +334,9 @@ export class BotDetailsView extends ItemView {
     area.rows = 10;
     const save = root.createEl('button', { cls: 'aic-bot-details__save', text: 'Save role' });
     save.addEventListener('click', () => {
-      void this.plugin.bots.setRole(bot, area.value).then(() => new Notice(`${bot.name}'s role is saved.`));
+      void this.plugin.bots.setRole(bot, area.value).then(() => {
+        new Notice(`${bot.name}'s role is saved.`);
+      });
     });
   }
 

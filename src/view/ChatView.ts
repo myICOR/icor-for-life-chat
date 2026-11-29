@@ -1985,7 +1985,9 @@ export class ChatView extends ItemView {
     this.scrollToBottom();
 
     const prompt = this.takeMentionNotes(withContext(text, ctx, refs));
-    this.ownKeyChain = this.ownKeyChain.then(() => this.runOwnKeyTurnNow(prompt));
+    this.ownKeyChain = this.ownKeyChain.then(() => {
+      return this.runOwnKeyTurnNow(prompt);
+    });
     await this.ownKeyChain;
   }
 
