@@ -903,7 +903,11 @@ export default class IcorChatPlugin extends Plugin {
         provider = runtime.id;
       }
     }
-    const leaf = this.app.workspace.getLeaf('tab');
+    /* Where it opens is the member's choice (Settings, Conversations): a tab
+       in the main window, or the right sidebar like a plain chat. */
+    const leaf = this.settings.botsOpenIn === 'sidebar'
+      ? (this.app.workspace.getRightLeaf(false) ?? this.app.workspace.getLeaf('tab'))
+      : this.app.workspace.getLeaf('tab');
     await leaf.setViewState({
       type: VIEW_TYPE_CHAT,
       active: true,

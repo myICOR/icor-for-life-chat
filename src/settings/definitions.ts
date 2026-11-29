@@ -243,6 +243,11 @@ export function settingDefinitions(input: DefinitionInput): GroupDefinition[] {
         },
         { name: 'Mark the tab when a turn finishes', desc: 'A dot on the chat tab when a turn ends while you are looking elsewhere. It clears when you come back.', control: { type: 'toggle', key: 'finishBadge' } },
         { name: 'Chime when a turn finishes', desc: 'Two quiet notes when a turn ends while you are looking elsewhere. Off by default.', control: { type: 'toggle', key: 'finishChime' } },
+        {
+          name: 'Open bots in',
+          desc: 'Where a bot\'s chat opens when you click it in the Bots tab.',
+          control: { type: 'dropdown', key: 'botsOpenIn', options: { main: 'A tab in the main window', sidebar: 'The right sidebar' } },
+        },
       ],
     },
     {
