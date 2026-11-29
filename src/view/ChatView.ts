@@ -2364,7 +2364,7 @@ export class ChatView extends ItemView {
     const card = this.stream?.block('aic-mention') ?? this.contentEl.createDiv({ cls: 'aic-mention' });
     const head = card.createDiv({ cls: 'aic-mention__head' });
     const faceEl = head.createDiv({ cls: 'aic-mention__face' });
-    new BotFace(faceEl, { name: bot.name, shape: bot.face, eyes: bot.eyes }, 28, 'work');
+    new BotFace(faceEl, { name: bot.name, shape: bot.face, eyes: bot.eyes }, 28, 'work', undefined, { still: true });
     head.createDiv({ cls: 'aic-mention__to', text: `To ${bot.name}` });
     const open = head.createEl('button', { cls: 'clickable-icon aic-mention__open', attr: { 'aria-label': `Open ${bot.name}'s chat` } });
     setIcon(open, 'arrow-up-right');
@@ -2499,7 +2499,7 @@ export class ChatView extends ItemView {
     this.contentEl.prepend(bar);
     this.callBar = bar;
     const faceEl = bar.createDiv({ cls: 'aic-call-bar__face' });
-    this.callFace = new BotFace(faceEl, { name: bot.name, shape: bot.face, eyes: bot.eyes }, 40, 'rest');
+    this.callFace = new BotFace(faceEl, { name: bot.name, shape: bot.face, eyes: bot.eyes }, 40, 'rest', undefined, { still: true });
     const text = bar.createDiv({ cls: 'aic-call-bar__text' });
     text.createDiv({ cls: 'aic-call-bar__name', text: bot.name });
     text.createDiv({ cls: 'aic-call-bar__status', text: 'Connecting…' });
@@ -2573,7 +2573,7 @@ export class ChatView extends ItemView {
         const file = this.app.vault.getAbstractFileByPath(bot.avatar);
         if (file instanceof TFile) faceEl.createEl('img', { attr: { src: this.app.vault.getResourcePath(file), alt: '' } });
       } else {
-        this.botFace = new BotFace(faceEl, { name: bot.name, shape: bot.face, eyes: bot.eyes }, 72, this.plugin.bots.activity.get(bot.id)?.state ?? 'idle');
+        this.botFace = new BotFace(faceEl, { name: bot.name, shape: bot.face, eyes: bot.eyes }, 72, this.plugin.bots.activity.get(bot.id)?.state ?? 'idle', undefined, { still: true });
       }
       head.createDiv({ cls: 'aic-bot-head__name', text: bot.name });
       if (bot.description) head.createDiv({ cls: 'aic-bot-head__desc', text: bot.description });

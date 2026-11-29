@@ -3,6 +3,16 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.25.0
+
+Faces (Tom, 2026-11-29: "the animated image of the bot should only show in the left sidebar … in other places just a static icon styled version … increase eye size and make them elliptic rather than dots with a 3D movement animation").
+
+- **Alive in the sidebar, an icon everywhere else.** Only the Bots sidebar moves a face. The details page, the chat header, the call bar, a mention card and the voice cards show the bot as a still icon: its line and eyes, nothing moving or morphing.
+- **Larger oval eyes** for every bot that has not chosen its own: about 1.6 times the old size, oval instead of round dots, with room between them on every shape.
+- **Depth without WebGL.** In the sidebar the eyes wander slowly even at rest, each face on its own beat; an eye turned aside narrows as a sphere would, a glint lags behind it, and now and then they blink. SVG transforms in the one animation loop the faces already share, so no three.js (about 600 KB and a WebGL context per face).
+- **Holista's face** is the four-lobed ICOR Venn (the `holista` shape, as in the lessons and films); pick it for any bot on its page.
+- With a canvas in front, each message also says how many cards the board has, so a bot never guesses "the only card".
+
 ## 0.24.0
 
 A bot that sees the board and works on it with you (Holista's own request after a brainstorm call, 08 Workbench/2026-11-29 AI Chat Bots/request-canvas-awareness.md: "Tom asked me which card he had selected on a canvas, and I could not tell him").

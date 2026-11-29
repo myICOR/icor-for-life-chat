@@ -12,8 +12,9 @@ export interface NoteContext {
   toLine: number | null;
   /** A canvas in front instead of a note (0.24.0). */
   kind?: 'note' | 'canvas';
-  /** On a canvas: the selected cards, one line each (src/obsidian/canvasData.ts). */
+  /** On a canvas: the selected cards, one line each (src/obsidian/canvasData.ts), and how many cards it has. */
   cards?: string[];
+  cardCount?: number;
   /** In a note with nothing selected: the cursor's line, 1-based, and the headings it is under. */
   cursorLine?: number | null;
   heading?: string | null;
@@ -37,7 +38,7 @@ export function contextPreamble(ctx: NoteContext | null, refs: readonly ContextR
   const extra = contextRefsBlock(refs, ctx?.path ?? null);
   if (!ctx) return extra;
   if (ctx.kind === 'canvas') {
-    const lines = [`Open canvas: ${ctx.path}`];
+    const lines = [`Open canvas: ${ctx.path}${typeof ctx.cardCount === 'number' ? ` (${ctx.cardCount} card${ctx.cardCount === 1 ? '' : 's'})` : ''}`];
     const cards = ctx.cards ?? [];
     if (cards.length) {
       lines.push(`Selected cards (${cards.length}):`);

@@ -147,7 +147,7 @@ export class VoiceSettingsSection {
       const faces = top.createDiv({ cls: 'aic-voice-card__bots' });
       for (const b of users.slice(0, 4)) {
         const f = faces.createDiv({ cls: 'aic-voice-card__face', attr: { 'aria-label': b.name, title: b.name } });
-        this.faces.push(new BotFace(f, { name: b.name, shape: b.face, eyes: b.eyes }, 22));
+        this.faces.push(new BotFace(f, { name: b.name, shape: b.face, eyes: b.eyes }, 22, 'idle', undefined, { still: true }));
       }
       if (v.previewUrl) {
         const play = top.createEl('button', { cls: 'clickable-icon aic-voice-card__play', attr: { 'aria-label': `Play ${v.name}` } });

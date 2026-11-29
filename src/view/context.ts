@@ -38,13 +38,16 @@ export function readContext(app: App, remembered?: MarkdownView | null, front?: 
   if (frontView && frontView.getViewType() === 'canvas' && frontView instanceof FileView && frontView.file) {
     const file = frontView.file;
     let cards: string[] = [];
+    let cardCount: number | undefined;
     try {
-      const canvas = (frontView as unknown as { canvas?: { selection?: Set<{ getData?: () => CanvasNodeData }> } }).canvas;
+      const canvas = (frontView as unknown as { canvas?: { selection?: Set<{ getData?: () => CanvasNodeData }>; nodes?: Map<string, unknown> } }).canvas;
       cards = [...(canvas?.selection ?? [])].map((n) => n.getData?.()).filter((d): d is CanvasNodeData => !!d).map((d) => cardSummary(d, 1500));
+      // How big the board is, so "the only card" is never guessed (0.25.0).
+      if (canvas?.nodes instanceof Map) cardCount = canvas.nodes.size;
     } catch {
       cards = [];
     }
-    return { path: file.path, basename: file.basename, selection: null, fromLine: null, toLine: null, kind: 'canvas', cards };
+    return { path: file.path, basename: file.basename, selection: null, fromLine: null, toLine: null, kind: 'canvas', cards, ...(cardCount !== undefined ? { cardCount } : {}) };
   }
   const active =
     app.workspace.getActiveViewOfType(MarkdownView) ?? (frontView instanceof MarkdownView ? frontView : null) ?? remembered ?? firstMarkdownView(app);
