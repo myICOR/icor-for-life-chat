@@ -6,10 +6,10 @@ import assert from 'node:assert/strict';
 import {
   voiceAgentConfig, askBotToolConfig, relayPrompt, initiationMessage, parseIncoming, toolResult, pong, audioChunk,
   floatToPcm16Base64, pcm16Base64ToFloat, resample, sampleRateOf, spokenPart, spokenRequest, renderCall,
-  clampSpeed, botVoiceFrom, ASK_BOT_TOOL, VOICE_TTS_MODEL, SPEED_MIN, SPEED_MAX, botFrom,
+  clampSpeed, botVoiceFrom, ASK_BOT_TOOL, VOICE_TTS_MODEL, SPEED_MIN, SPEED_MAX, botFrom, VOICE_LANGUAGES,
 } from './build/pure.mjs';
 
-test('the agent: one client tool, Flash v2.5 for speed, overrides allowed for prompt, first message, language, voice and speed', () => {
+test('the agent: one client tool, Flash v2 for English, overrides allowed for prompt, first message, language, voice and speed', () => {
   const cfg = voiceAgentConfig('tool_1', 'voice_1');
   assert.deepEqual(cfg.conversation_config.agent.prompt.tool_ids, ['tool_1']);
   assert.equal(cfg.conversation_config.tts.model_id, VOICE_TTS_MODEL);
@@ -24,6 +24,32 @@ test('the agent: one client tool, Flash v2.5 for speed, overrides allowed for pr
   assert.equal(tool.name, ASK_BOT_TOOL);
   assert.equal(tool.expects_response, true);
   assert.deepEqual(tool.parameters.required, ['request']);
+});
+
+test('ElevenLabs accepts the agent: English on Flash v2, every other language a preset (run on v2.5), language detection on', () => {
+  // The rule ElevenLabs enforces: "English Agents must use turbo or flash v2", and a v2.5 model for any other language.
+  const cfg = voiceAgentConfig('tool_1', 'voice_1');
+  const cc = cfg.conversation_config;
+  assert.equal(cc.agent.language, 'en');
+  assert.match(cc.tts.model_id, /^eleven_(flash|turbo)_v2$/);
+  assert.equal(VOICE_TTS_MODEL, 'eleven_flash_v2');
+  const others = VOICE_LANGUAGES.map((l) => l.id).filter((id) => id !== 'auto' && id !== 'en');
+  assert.deepEqual(Object.keys(cc.language_presets).sort(), [...others].sort(), 'every language a bot may pick is a preset, so a call may set it');
+  assert.ok(!('en' in cc.language_presets) && !('auto' in cc.language_presets));
+  assert.equal(cc.agent.prompt.built_in_tools.language_detection.params.system_tool_type, 'language_detection');
+  // A bot's own language at call time is always one the agent has.
+  for (const id of others) {
+    const m = initiationMessage({ botName: 'Quill', botLine: '', voice: { id: 'v1', name: 'Orion', speed: 1, language: id }, firstMessage: 'Hi.' });
+    assert.ok(id in cc.language_presets, id);
+    assert.equal(m.conversation_config_override.agent.language, id);
+  }
+});
+
+test('the first message carries only what ElevenLabs accepts: no source_info (it closed the call with 1008)', () => {
+  for (const language of ['auto', 'en', 'de']) {
+    const m = initiationMessage({ botName: 'Quill', botLine: '', voice: { id: 'v1', name: 'Orion', speed: 1, language }, firstMessage: 'Hi.' });
+    assert.deepEqual(Object.keys(m).sort(), ['conversation_config_override', 'type']);
+  }
 });
 
 test('the relay prompt: speak as the bot, pass everything on word for word, short, never refuse first', () => {
