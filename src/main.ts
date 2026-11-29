@@ -20,6 +20,7 @@ import type { WorkspaceLeaf } from 'obsidian';
  * it off the desktop, where `Platform.isDesktopApp` guards it. */
 import { BOT_SESSIONS_FILE, INK_PLUGIN_ATTR, INK_PLUGIN_NAME, VIEW_TYPE_BOTS, VIEW_TYPE_BOT_DETAILS, VIEW_TYPE_CHAT, VIEW_TYPE_SUBAGENT } from './constants';
 import { BotRegistry } from './bots/registry';
+import { VoiceService } from './voice/elevenlabs';
 import { BotsView, NewBotModal } from './view/BotsView';
 import { BotDetailsView } from './view/BotDetailsView';
 import { SubagentView } from './view/SubagentView';
@@ -175,6 +176,10 @@ export default class IcorChatPlugin extends Plugin {
      Bots folder, read from their files and kept current. Set in onload. */
   bots!: BotRegistry;
 
+  /* VOICE CALLS (src/voice/): the ElevenLabs key, agent and voices. Off
+     until switched on in the settings. Set in onload. */
+  voice!: VoiceService;
+
   override async onload(): Promise<void> {
     // BEFORE loadSettings: `settingsFrom` copies every stored field into
     // memory, and a plaintext key it copied would be written straight back
@@ -201,12 +206,24 @@ export default class IcorChatPlugin extends Plugin {
     void this.refreshDetections();
 
     this.bots = new BotRegistry(this.app, normalizePath(`${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/${BOT_SESSIONS_FILE}`));
+    this.voice = new VoiceService(this.app, normalizePath(`${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/voice.json`));
+    await this.voice.load();
     this.registerView(VIEW_TYPE_CHAT, (leaf) => new ChatView(leaf, this));
     this.registerView(VIEW_TYPE_SUBAGENT, (leaf) => new SubagentView(leaf, this));
     this.registerView(VIEW_TYPE_BOTS, (leaf) => new BotsView(leaf, this));
     this.registerView(VIEW_TYPE_BOT_DETAILS, (leaf) => new BotDetailsView(leaf, this));
 
     this.addCommand({ id: 'open-bots', name: 'Open bots', callback: () => void this.revealBots() });
+    this.addCommand({
+      id: 'call-bot',
+      name: 'Call this bot',
+      checkCallback: (checking) => {
+        const view = this.activeChatView();
+        if (!this.voice.state.enabled || !view?.heldBotId) return false;
+        if (!checking) void view.toggleCall();
+        return true;
+      },
+    });
     this.addCommand({ id: 'new-bot', name: 'New bot', callback: () => void this.newBotViaLead() });
     this.addCommand({ id: 'new-bot-form', name: 'New bot from a form', callback: () => new NewBotModal(this).open() });
     this.addCommand({
@@ -899,6 +916,16 @@ export default class IcorChatPlugin extends Plugin {
     const hasFolder = this.app.vault.getAbstractFileByPath(this.bots.root) !== null;
     if ((this.bots.bots.length || hasFolder) && this.app.workspace.getLeavesOfType(VIEW_TYPE_BOTS).length === 0) {
       await this.app.workspace.getLeftLeaf(false)?.setViewState({ type: VIEW_TYPE_BOTS, active: false });
+    }
+  }
+
+  /** Voice was switched on or off: every bot chat shows or hides its call button. */
+  refreshVoiceUi(): void {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_CHAT)) {
+      if (leaf.view instanceof ChatView) leaf.view.paintCallButton();
+    }
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_BOT_DETAILS)) {
+      if (leaf.view instanceof BotDetailsView) leaf.view.refresh();
     }
   }
 

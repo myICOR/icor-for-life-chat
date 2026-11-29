@@ -43,6 +43,9 @@ export function botInstructions(ctx: BotContext): string {
   const memory = ctx.memory.trim();
   if (memory) out.push(`What you keep, from ${bot.folder}/${BOT_MEMORY_FILE}:\n\n${cap(memory, MEMORY_CAP)}`);
   out.push(
+    'A message that starts with 🎙 was spoken in a voice call, and your answer will be read aloud. Answer it with one to three short spoken sentences first (no lists, no markdown, no links), then a line with only ---, then any details for the screen.',
+  );
+  out.push(
     `Keep ${BOT_MEMORY_FILE} clean: add facts that stay true across conversations; "always" and "never" rules go into ${BOT_FILE}; ` +
       `never put task logs in it; a how-to you repeat becomes a proposed skill; never change a line the person wrote.`,
   );

@@ -96,3 +96,6 @@ export * from '../src/bots/instructions';
 export * from '../src/bots/conversation';
 export { figureGeometry, FIGURE_SHAPES, EYE_STYLES } from '../src/bots/face';
 export { aiFolder } from '../src/vault/databases';
+/* Voice calls (0.19): the relay prompt, the agent, the socket messages, the
+ * PCM conversions and what the voice says of an answer - all pure. */
+export * from '../src/voice/protocol';

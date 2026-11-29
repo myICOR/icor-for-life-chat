@@ -399,7 +399,11 @@ export class BotsView extends ItemView {
     row.el.toggleClass('is-need', state === 'need');
     row.el.toggleClass('is-working', state === 'work' || state === 'think');
     const line = registry.lastLines.get(id)?.text ?? row.bot.description;
-    row.sub.setText(state === 'need' ? `Needs you: ${activity?.reason ?? 'an answer'}` : state === 'work' || state === 'think' ? 'Working…' : line);
+    const onCall = registry.onCall.has(id);
+    row.el.toggleClass('is-on-call', onCall);
+    row.sub.setText(
+      state === 'need' ? `Needs you: ${activity?.reason ?? 'an answer'}` : onCall ? 'On a call' : state === 'work' || state === 'think' ? 'Working…' : line,
+    );
     row.dot.toggleClass('is-on', registry.unread.has(id));
   }
 

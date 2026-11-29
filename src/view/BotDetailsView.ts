@@ -13,6 +13,8 @@ import type { Bot } from '../bots/format';
 import { BOT_FILE, BOT_MEMORY_FILE, CONVERSATION_FOLDER } from '../bots/format';
 import { BotFace } from '../bots/faceView';
 import { EYE_STYLES, FIGURE_SHAPES } from '../bots/face';
+import { SPEED_MAX, SPEED_MIN, VOICE_LANGUAGES, clampSpeed } from '../voice/protocol';
+import type { BotVoice } from '../voice/protocol';
 
 const IMAGE = /\.(png|jpe?g|gif|webp|svg|avif)$/i;
 /* Shapes kept out of the picker: Holista's knot and Jev's squiggle belong to
@@ -84,6 +86,11 @@ export class BotDetailsView extends ItemView {
     this.render();
   }
 
+  /** Voice was switched on or off in the settings. */
+  refresh(): void {
+    this.render();
+  }
+
   showBot(id: string): void {
     this.botId = id;
     this.render();
@@ -142,6 +149,7 @@ export class BotDetailsView extends ItemView {
     this.whoSection(root, bot);
     this.faceSection(root, bot);
     this.runSection(root, bot);
+    if (this.plugin.voice.state.enabled) this.voiceSection(root, bot);
     this.roleSection(root, bot);
     this.filesSection(root, bot);
   }
@@ -266,6 +274,50 @@ export class BotDetailsView extends ItemView {
       });
     model('claude', 'Model with Claude Code', 'For example sonnet, opus or a full model id.');
     model('codex', 'Model with Codex', 'A model id Codex knows.');
+  }
+
+  /** Its voice in calls: which voice, how fast, which language. Stored as `voice:` in its BOT.md. */
+  private voiceSection(root: HTMLElement, bot: Bot): void {
+    const registry = this.plugin.bots;
+    const voice = this.plugin.voice;
+    const state = voice.state;
+    this.heading(root, 'Voice');
+    const current: BotVoice = bot.voice ?? { id: '', name: '', speed: 1, language: 'auto' };
+    const write = (next: BotVoice) =>
+      void registry.update(bot, {
+        voice: next.id ? { id: next.id, name: next.name, speed: clampSpeed(next.speed), language: next.language } : null,
+      });
+    if (!state.voices.length) {
+      new Setting(root).setName('Voices').setDesc('Set up voice calls in the settings first: it loads your ElevenLabs voices.');
+      return;
+    }
+    new Setting(root)
+      .setName('Voice')
+      .setDesc(current.id ? '' : `The default voice: ${state.defaultVoiceName || 'none chosen yet'}.`)
+      .addDropdown((d) => {
+        d.addOption('', `Default (${state.defaultVoiceName || 'none'})`);
+        for (const v of state.voices) d.addOption(v.id, v.traits ? `${v.name} · ${v.traits}` : v.name);
+        d.setValue(current.id).onChange((id) => write({ ...current, id, name: id ? voice.voiceName(id) : '' }));
+      })
+      .addExtraButton((b) =>
+        b.setIcon('play').setTooltip('Play this voice').onClick(() => {
+          const id = current.id || state.defaultVoiceId;
+          const url = state.voices.find((v) => v.id === id)?.previewUrl;
+          if (url) void new Audio(url).play();
+          else new Notice('This voice has no preview.');
+        }),
+      );
+    if (!current.id) return;
+    new Setting(root)
+      .setName('Speed')
+      .setDesc(`${current.speed.toFixed(2)}×. ElevenLabs allows ${SPEED_MIN} to ${SPEED_MAX}.`)
+      .addSlider((s) =>
+        s.setLimits(SPEED_MIN, SPEED_MAX, 0.05).setValue(current.speed).setDynamicTooltip().onChange((v) => write({ ...current, speed: v })),
+      );
+    new Setting(root).setName('Language').addDropdown((d) => {
+      for (const l of VOICE_LANGUAGES) d.addOption(l.id, l.label);
+      d.setValue(current.language).onChange((language) => write({ ...current, language }));
+    });
   }
 
   private roleSection(root: HTMLElement, bot: Bot): void {

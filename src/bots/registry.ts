@@ -13,7 +13,7 @@ import {
   botFolderName, botFrom, botsRootFor, newBotFile, newMemoryFile, replaceBody, splitFrontmatter, suggestFace,
 } from './format';
 import type { Bot } from './format';
-import { byDay, conversationNoteHead, conversationNotePath, lastLine, renderTurns } from './conversation';
+import { byDay, conversationNoteHead, conversationNotePath, dayOf, lastLine, renderTurns } from './conversation';
 import type { LoggedTurn } from './conversation';
 import { maskSecrets } from '../safety/secrets';
 import type { FaceState } from './faceView';
@@ -43,6 +43,8 @@ export class BotRegistry extends Events {
   readonly lastLines = new Map<string, { text: string; at: number }>();
   readonly activity = new Map<string, BotActivity>();
   readonly unread = new Set<string>();
+  /** Bots on a voice call right now. */
+  readonly onCall = new Set<string>();
   sessions: Record<string, BotSession> = {};
   private loaded = false;
   private reloadTimer: number | null = null;
@@ -292,6 +294,29 @@ export class BotRegistry extends Events {
     this.activity.set(id, activity);
     if (unread) this.unread.add(id);
     this.trigger('activity', id);
+  }
+
+  setOnCall(id: string, on: boolean): void {
+    if (on === this.onCall.has(id)) return;
+    if (on) this.onCall.add(id);
+    else this.onCall.delete(id);
+    this.trigger('activity', id);
+  }
+
+  /** A block of text (a finished call) into the bot's conversation note for the day it happened. */
+  async appendBlock(bot: Bot, text: string, at: number, provider: string): Promise<void> {
+    const day = dayOf(at);
+    const path = normalizePath(conversationNotePath(bot, day));
+    const body = maskSecrets(text);
+    const existing = this.app.vault.getAbstractFileByPath(path);
+    if (existing instanceof TFile) {
+      await this.app.vault.append(existing, `\n${body}`);
+    } else {
+      await this.ensureFolder(path.slice(0, path.lastIndexOf('/')));
+      await this.app.vault.create(path, `${conversationNoteHead(bot, day, provider)}${body}`);
+    }
+    this.lastLines.set(bot.id, await this.readLastLine(bot));
+    this.trigger('changed');
   }
 
   markRead(id: string): void {

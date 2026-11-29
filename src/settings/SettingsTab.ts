@@ -20,6 +20,7 @@ import { controlKeys, isAction, isNote, settingDefinitions, validateRetention } 
 import type { ActionDefinition, ControlSpec, DefinitionInput, GroupDefinition, ItemDefinition } from './definitions';
 import { offerInstall } from '../provider/install';
 import { EngineSettingsSection } from './EngineSection';
+import { VoiceSettingsSection } from './VoiceSection';
 import { addFolderPicker } from './folderPicker';
 
 /* The 1.13 shapes, derived from the class rather than imported by name.
@@ -45,10 +46,13 @@ export class ChatSettingsTab extends PluginSettingTab {
    * paths below, so the key field's reveal/testing state survives a
    * search-driven re-render on 1.13 the way any other row's state would. */
   private readonly engineSection: EngineSettingsSection;
+  /** Voice calls (0.19): the switch, the ElevenLabs key, the agent, the voices. Kept in voice.json and the keychain, not in a ChatSettings row. */
+  private readonly voiceSection: VoiceSettingsSection;
 
   constructor(app: App, private readonly plugin: IcorChatPlugin) {
     super(app, plugin);
     this.engineSection = new EngineSettingsSection(app);
+    this.voiceSection = new VoiceSettingsSection(plugin);
   }
 
   private input(): DefinitionInput {
@@ -67,13 +71,14 @@ export class ChatSettingsTab extends PluginSettingTab {
      so it is cleared by hand (Vex A-2, 0.13.0). */
   override hide(): void {
     this.engineSection.discardDraft();
+    this.voiceSection.discard();
     super.hide();
   }
 
   /* ------------------------------------------------ 1.13: declarative */
 
   override getSettingDefinitions(): Definitions {
-    return [this.engineGroup(), ...settingDefinitions(this.input()).map((group) => this.toGroup(group))];
+    return [this.engineGroup(), ...settingDefinitions(this.input()).map((group) => this.toGroup(group)), this.voiceGroup()];
   }
 
   /**
@@ -96,6 +101,25 @@ export class ChatSettingsTab extends PluginSettingTab {
             setting.setName('');
             setting.settingEl.addClass('aic-settings-engine-host');
             this.engineSection.render(setting.settingEl);
+          },
+        },
+      ],
+    };
+  }
+
+  /** Voice calls, last: optional, and its own class like the engine group. */
+  private voiceGroup(): Group {
+    return {
+      type: 'group',
+      heading: '04 · Voice calls',
+      cls: 'aic-settings-group',
+      items: [
+        {
+          name: '',
+          render: (setting: Setting) => {
+            setting.setName('');
+            setting.settingEl.addClass('aic-settings-engine-host');
+            this.voiceSection.render(setting.settingEl);
           },
         },
       ],
@@ -197,6 +221,10 @@ export class ChatSettingsTab extends PluginSettingTab {
       head.createSpan({ cls: 'aic-settings-name', text: group.heading.toUpperCase() });
       for (const item of group.items) this.renderItem(containerEl, item);
     }
+    const voiceHead = containerEl.createDiv({ cls: 'aic-settings-section' });
+    voiceHead.createSpan({ cls: 'aic-settings-index', text: '04' });
+    voiceHead.createSpan({ cls: 'aic-settings-name', text: 'VOICE CALLS' });
+    this.voiceSection.render(containerEl.createDiv({ cls: 'aic-settings-engine-host' }));
   }
 
   private renderItem(parent: HTMLElement, item: ItemDefinition): void {
