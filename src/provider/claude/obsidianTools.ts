@@ -1,37 +1,175 @@
 /* The bridge (src/obsidian/bridge.ts) as tools Claude Code can call: an MCP
  * server that lives in the plugin, so they run inside Obsidian with no
- * process of their own. They only look and open, so they run without asking:
- * a voice call cannot click Allow. */
+ * process of their own.
+ *
+ * Two kinds. The ones that only look, open, show or tell run without asking,
+ * so a voice call (which cannot click Allow) can use them: OBSIDIAN_TOOLS.
+ * The ones that change something follow the chat's permission mode like
+ * Claude Code's own edits: canvas_edit changes a board, run_command can do
+ * anything a command does. */
 
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
 import * as z from 'zod/mini';
 import type { ObsidianBridge } from '../types';
+import type { CanvasAction } from '../../obsidian/canvasData';
 
 export const OBSIDIAN_SERVER = 'obsidian';
-export const OBSIDIAN_TOOLS: readonly string[] = [`mcp__${OBSIDIAN_SERVER}__on_screen`, `mcp__${OBSIDIAN_SERVER}__open_note`];
+const name = (t: string) => `mcp__${OBSIDIAN_SERVER}__${t}`;
+/** Allowed without asking: they look, open, show or tell, and change nothing. */
+export const OBSIDIAN_TOOLS: readonly string[] = ['on_screen', 'open_note', 'read_open', 'show', 'links', 'plugins', 'notify', 'commands', 'close_tab'].map(name);
 
 const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
+// Loaded with the session, not found through a tool search first: the first open in a call took 20 s that way (0.23.1).
+const now = { alwaysLoad: true };
+
+const action = z.object({
+  op: z.enum(['add_text', 'add_note', 'add_link', 'update_text', 'color', 'move', 'connect', 'group', 'remove', 'select', 'zoom']),
+  text: z.optional(z.string()),
+  path: z.optional(z.string()),
+  url: z.optional(z.string()),
+  id: z.optional(z.string()),
+  ids: z.optional(z.array(z.string())),
+  from: z.optional(z.string()),
+  to: z.optional(z.string()),
+  label: z.optional(z.string()),
+  near: z.optional(z.string()),
+  color: z.optional(z.string()),
+  x: z.optional(z.number()),
+  y: z.optional(z.number()),
+  width: z.optional(z.number()),
+  height: z.optional(z.number()),
+});
+
+type RawAction = z.infer<typeof action>;
+
+/** The loose tool input as the typed actions, or a sentence saying which one is missing what. */
+export function toCanvasActions(raw: readonly RawAction[]): CanvasAction[] | string {
+  const out: CanvasAction[] = [];
+  for (const [i, a] of raw.entries()) {
+    const need = (what: string) => `Action ${i + 1} (${a.op}) needs ${what}.`;
+    switch (a.op) {
+      case 'add_text':
+        if (!a.text) return need('text');
+        out.push({ op: 'add_text', text: a.text, near: a.near, color: a.color });
+        break;
+      case 'add_note':
+        if (!a.path) return need('path');
+        out.push({ op: 'add_note', path: a.path, near: a.near, color: a.color });
+        break;
+      case 'add_link':
+        if (!a.url) return need('url');
+        out.push({ op: 'add_link', url: a.url, near: a.near, color: a.color });
+        break;
+      case 'update_text':
+        if (!a.id || a.text === undefined) return need('id and text');
+        out.push({ op: 'update_text', id: a.id, text: a.text });
+        break;
+      case 'color':
+        if (!a.ids?.length || !a.color) return need('ids and color');
+        out.push({ op: 'color', ids: a.ids, color: a.color });
+        break;
+      case 'move':
+        if (!a.id || a.x === undefined || a.y === undefined) return need('id, x and y');
+        out.push({ op: 'move', id: a.id, x: a.x, y: a.y, width: a.width, height: a.height });
+        break;
+      case 'connect':
+        if (!a.from || !a.to) return need('from and to');
+        out.push({ op: 'connect', from: a.from, to: a.to, label: a.label });
+        break;
+      case 'group':
+        if (!a.ids?.length) return need('ids');
+        out.push({ op: 'group', ids: a.ids, label: a.label });
+        break;
+      case 'remove':
+        if (!a.ids?.length) return need('ids');
+        out.push({ op: 'remove', ids: a.ids });
+        break;
+      case 'select':
+        out.push({ op: 'select', ids: a.ids ?? [] });
+        break;
+      case 'zoom':
+        out.push({ op: 'zoom', ids: a.ids });
+        break;
+    }
+  }
+  return out;
+}
 
 export function obsidianServer(bridge: ObsidianBridge): ReturnType<typeof createSdkMcpServer> {
   return createSdkMcpServer({
     name: OBSIDIAN_SERVER,
-    version: '1.0.0',
+    version: '2.0.0',
     tools: [
       tool(
         'on_screen',
-        'What the person has open in Obsidian right now: the note in front, the other open tabs, and any text they selected. Call it whenever they say "this", "here", "the note", or ask about what they see.',
+        'What the person sees in Obsidian right now. For a note: the cursor line, the heading it is under, the selected text, and whether it has edits not saved yet. For a canvas: every selected card (id, what it says or points to, where), what is in view, how many cards. For a PDF: the page and selected text. For other views (Planner, Journal, Bases, dashboards): what they say they show. Plus the other open tabs. Call it whenever they say "this", "here", "the card", or ask about what they see.',
         {},
-        async () => text(bridge.onScreen()),
-        // Loaded with the session, not found through a tool search first: the first open in a call took 20 s that way.
-        { alwaysLoad: true },
+        async () => text(await bridge.onScreen()),
+        now,
       ),
       tool(
         'open_note',
-        'Open a note or file of the vault in Obsidian, in front of the person (a tab it is already in, else a new tab). Give its path in the vault, for example "04 Notes/Eye exam invoice.md", or its name. Use it whenever they ask to open, show or go to something.',
+        'Open a note or file of the vault in Obsidian, in front of the person (the tab it is already in, else a new tab). Give its path in the vault, for example "04 Notes/Eye exam invoice.md", or its name. Never say something is open unless this said so.',
         { path: z.string(), new_tab: z.optional(z.boolean()) },
         async (args) => text(await bridge.openNote(args.path, args.new_tab === true)),
-        { alwaysLoad: true },
+        now,
       ),
+      tool(
+        'read_open',
+        'An open note as it is in the editor right now, edits not saved yet included; a canvas as all its cards and lines (ids, text, positions). Without a path, what is in front. Use it instead of reading the file when the note is open.',
+        { path: z.optional(z.string()) },
+        async (args) => text(await bridge.readOpen(args.path)),
+        now,
+      ),
+      tool(
+        'show',
+        'Show the person a place: open the note (or beside the current one with beside: true) and scroll to a heading or line; select: true highlights it (a heading selects its whole section). For a canvas, give card ids in cards to select them and bring them into view. Use it for "show me", "where is", "go to".',
+        {
+          path: z.string(),
+          heading: z.optional(z.string()),
+          line: z.optional(z.number()),
+          to_line: z.optional(z.number()),
+          select: z.optional(z.boolean()),
+          beside: z.optional(z.boolean()),
+          cards: z.optional(z.array(z.string())),
+        },
+        async (a) => text(await bridge.show({ path: a.path, heading: a.heading, line: a.line, toLine: a.to_line, select: a.select, beside: a.beside, cards: a.cards })),
+        now,
+      ),
+      tool(
+        'canvas_edit',
+        'Work on a canvas board through its open view, so the person sees each change appear and nothing they have not saved is lost (one step on the board\'s undo). Without path, the canvas in front. Actions, in order: add_text {text, near?, color?}, add_note {path, near?}, add_link {url, near?}, update_text {id, text} (a group\'s label too), color {ids, color: "1"-"6" or "#hex"}, move {id, x, y, width?, height?}, connect {from, to, label?}, group {ids, label?}, remove {ids}, select {ids}, zoom {ids?}. near is a card id or "selection" or "view"; new cards go beside it, stacked. New cards are selected afterwards. Read the board first with on_screen or read_open for ids.',
+        { path: z.optional(z.string()), actions: z.array(action) },
+        async (args) => {
+          const actions = toCanvasActions(args.actions);
+          return text(typeof actions === 'string' ? actions : await bridge.canvasEdit(args.path, actions));
+        },
+        now,
+      ),
+      tool(
+        'links',
+        'Obsidian\'s own link index for a note: what links to it, what it links to, links to notes that do not exist yet, its aliases, tags and headings. Use it for "what links here" and "what is connected to"; it knows aliases and unresolved links that a text search misses.',
+        { path: z.string() },
+        async (args) => text(bridge.links(args.path)),
+        now,
+      ),
+      tool('plugins', 'The community plugins and core plugins that are on in this vault, with versions. Check before relying on an optional plugin.', {}, async () => text(bridge.plugins()), now),
+      tool(
+        'notify',
+        'Show the person a short notice in Obsidian (a toast) for a few seconds: a long job done, a reminder. Not for answers; those go in the chat.',
+        { text: z.string(), seconds: z.optional(z.number()) },
+        async (args) => text(bridge.notify(args.text, args.seconds)),
+        now,
+      ),
+      tool('commands', 'Find Obsidian commands (the command palette) whose name or id contains the words, with their ids, for run_command.', { query: z.string() }, async (args) => text(bridge.commands(args.query)), now),
+      tool(
+        'run_command',
+        'Run an Obsidian command by its id (from commands), as if the person picked it in the command palette: a new daily note, a template, a view, a plugin\'s own command. It acts in the note or view in front.',
+        { id: z.string() },
+        async (args) => text(await bridge.runCommand(args.id)),
+        now,
+      ),
+      tool('close_tab', 'Close the tabs that show a note or file. The file itself is not touched.', { path: z.string() }, async (args) => text(bridge.closeTab(args.path)), now),
     ],
   });
 }

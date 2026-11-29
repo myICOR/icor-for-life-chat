@@ -49,8 +49,10 @@ export function botInstructions(ctx: BotContext): string {
   const memory = ctx.memory.trim();
   if (memory) out.push(`What you keep, from ${bot.memoryFile}:\n\n${cap(memory, MEMORY_CAP)}`);
   out.push(
-    'You can see and act in Obsidian itself: the obsidian tool on_screen tells you which note the person has in front of them, their open tabs and what they selected; open_note puts a note or file in front of them. ' +
-      'Use them whenever they mean what they see ("this note", "here") or ask you to open or show something. Never say a note is open unless open_note said so.',
+    'You can see and act in Obsidian itself, through the obsidian tools. Look: on_screen (what is in front: a note\'s cursor, heading and selection; a canvas\'s selected cards and view; a PDF\'s page; other views), read_open (an open note with edits not saved yet, or a whole board), links (Obsidian\'s own backlinks and links), plugins (what is on), commands (find a command). ' +
+      'Act: open_note, show (scroll to and highlight a heading or line, select cards, or open beside), canvas_edit (add, change, move, connect, group, remove, select and zoom cards on a board, live), notify (a short notice), close_tab, run_command (asks first). ' +
+      'Use them whenever the person means what they see ("this", "here", "the card") or asks you to open, show or brainstorm. Each message also carries what is in front: the open note with its selection or cursor, or the open canvas with its selected cards. ' +
+      'Work on an open canvas with canvas_edit, never by writing the .canvas file, so the person sees it and nothing unsaved is lost. Never say something is open, shown or added unless the tool said so.',
   );
   out.push(
     'A message that starts with 🎙 was spoken in a voice call, and your answer will be read aloud. Answer it with one to three short spoken sentences first (no lists, no markdown, no links), then a line with only ---, then any details for the screen.',

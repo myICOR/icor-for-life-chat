@@ -19,6 +19,7 @@
  *     something in `ChatEvent` degrades to fewer events, never to a new kind
  *     the renderer has to learn per provider. */
 
+import type { CanvasAction } from '../obsidian/canvasData';
 import type { ChatEvent, EffortName, ModelChoice, PermissionModeName, ToolQuestion } from '../model/types';
 
 /* One id per RUNTIME, never per protocol. Two runtimes are in the build:
@@ -201,12 +202,40 @@ export interface SessionConfig {
   obsidian?: ObsidianBridge;
 }
 
-/** Obsidian as it is right now, for a runtime that runs beside it. */
+/** Obsidian as it is right now, for a runtime that runs beside it (src/obsidian/bridge.ts). */
 export interface ObsidianBridge {
-  /** The note in front, the open tabs and the selection, as lines of text. */
-  onScreen(): string;
+  /** What is in front (a note's cursor, heading and selection; a canvas's selected cards and view; a PDF's page; another view's state) and the open tabs. */
+  onScreen(): Promise<string>;
   /** Opens a note or file of the vault; says what it did, or why it could not. */
   openNote(path: string, newTab: boolean): Promise<string>;
+  /** An open note as it is in the editor, unsaved edits included; a canvas as its cards and lines; else the file. */
+  readOpen(path?: string): Promise<string>;
+  /** Puts a place in front: a heading or line of a note (scrolled to, optionally selected), or cards of a canvas; optionally beside the current one. */
+  show(input: ShowInput): Promise<string>;
+  /** Edits a canvas through its open view, so each change appears and nothing unsaved is lost. */
+  canvasEdit(path: string | undefined, actions: readonly CanvasAction[]): Promise<string>;
+  /** Obsidian's own link index for a note: backlinks, outgoing and unresolved links, aliases, tags, headings. */
+  links(path: string): string;
+  /** The community and core plugins that are on, with versions. */
+  plugins(): string;
+  /** A notice in Obsidian, for a few seconds. */
+  notify(text: string, seconds?: number): string;
+  /** Obsidian commands whose name or id contains the words. */
+  commands(query: string): string;
+  /** Runs one command by its id. */
+  runCommand(id: string): Promise<string>;
+  /** Closes the tabs showing a file; the file stays. */
+  closeTab(path: string): string;
+}
+
+export interface ShowInput {
+  path: string;
+  heading?: string;
+  line?: number;
+  toLine?: number;
+  select?: boolean;
+  beside?: boolean;
+  cards?: readonly string[];
 }
 
 export interface SessionHooks {

@@ -6,8 +6,10 @@
  * The text assembly lives in model/contextText.ts, which has no Obsidian
  * import, so what the model receives can be asserted headless. */
 
-import { MarkdownView, TFile, TFolder, getAllTags } from 'obsidian';
-import type { App, CachedMetadata } from 'obsidian';
+import { FileView, MarkdownView, TFile, TFolder, getAllTags } from 'obsidian';
+import type { App, CachedMetadata, WorkspaceLeaf } from 'obsidian';
+import { cardSummary } from '../obsidian/canvasData';
+import type { CanvasNodeData } from '../obsidian/canvasData';
 import type { NoteContext } from '../model/contextText';
 
 export { selectionRangeLabel, contextPreamble, withContext } from '../model/contextText';
@@ -28,9 +30,24 @@ function firstMarkdownView(app: App): MarkdownView | null {
   return null;
 }
 
-export function readContext(app: App, remembered?: MarkdownView | null): NoteContext | null {
+export function readContext(app: App, remembered?: MarkdownView | null, front?: WorkspaceLeaf | null): NoteContext | null {
+  /* A CANVAS IN FRONT (0.24.0): its selected cards, not the last note's
+     selection. Holista was told "PVS Niedersachsen" from an invoice while a
+     board was in front, and could not say which card was selected. */
+  const frontView = front?.view;
+  if (frontView && frontView.getViewType() === 'canvas' && frontView instanceof FileView && frontView.file) {
+    const file = frontView.file;
+    let cards: string[] = [];
+    try {
+      const canvas = (frontView as unknown as { canvas?: { selection?: Set<{ getData?: () => CanvasNodeData }> } }).canvas;
+      cards = [...(canvas?.selection ?? [])].map((n) => n.getData?.()).filter((d): d is CanvasNodeData => !!d).map((d) => cardSummary(d, 1500));
+    } catch {
+      cards = [];
+    }
+    return { path: file.path, basename: file.basename, selection: null, fromLine: null, toLine: null, kind: 'canvas', cards };
+  }
   const active =
-    app.workspace.getActiveViewOfType(MarkdownView) ?? remembered ?? firstMarkdownView(app);
+    app.workspace.getActiveViewOfType(MarkdownView) ?? (frontView instanceof MarkdownView ? frontView : null) ?? remembered ?? firstMarkdownView(app);
   const file = active?.file ?? app.workspace.getActiveFile();
   if (!file) return null;
   const base: NoteContext = {
@@ -43,7 +60,18 @@ export function readContext(app: App, remembered?: MarkdownView | null): NoteCon
   const editor = active?.editor;
   if (!editor) return base;
   const selected = editor.getSelection();
-  if (!selected) return base;
+  if (!selected) {
+    // Where the person is when nothing is selected: the cursor's line and the headings above it.
+    const line = editor.getCursor().line;
+    const headings = app.metadataCache.getFileCache(file)?.headings ?? [];
+    const stack: Array<{ level: number; text: string }> = [];
+    for (const h of headings) {
+      if (h.position.start.line > line) break;
+      while (stack.length && (stack[stack.length - 1]?.level ?? 0) >= h.level) stack.pop();
+      stack.push({ level: h.level, text: h.heading });
+    }
+    return { ...base, cursorLine: line + 1, heading: stack.length ? stack.map((h) => `${'#'.repeat(h.level)} ${h.text}`).join(' > ') : null };
+  }
   const from = editor.getCursor('from');
   const to = editor.getCursor('to');
   return { ...base, selection: selected, fromLine: from.line + 1, toLine: to.line + 1 };

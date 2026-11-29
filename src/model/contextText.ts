@@ -10,6 +10,13 @@ export interface NoteContext {
   selection: string | null;
   fromLine: number | null;
   toLine: number | null;
+  /** A canvas in front instead of a note (0.24.0). */
+  kind?: 'note' | 'canvas';
+  /** On a canvas: the selected cards, one line each (src/obsidian/canvasData.ts). */
+  cards?: string[];
+  /** In a note with nothing selected: the cursor's line, 1-based, and the headings it is under. */
+  cursorLine?: number | null;
+  heading?: string | null;
 }
 
 export const MAX_SELECTION_CHARS = 12_000;
@@ -29,7 +36,20 @@ export function contextPreamble(ctx: NoteContext | null, refs: readonly ContextR
      did - the existing assertions on this function are the proof. */
   const extra = contextRefsBlock(refs, ctx?.path ?? null);
   if (!ctx) return extra;
+  if (ctx.kind === 'canvas') {
+    const lines = [`Open canvas: ${ctx.path}`];
+    const cards = ctx.cards ?? [];
+    if (cards.length) {
+      lines.push(`Selected cards (${cards.length}):`);
+      for (const c of cards) lines.push(`- ${c}`);
+    } else {
+      lines.push('Selected cards: none.');
+    }
+    if (extra) lines.push('', extra);
+    return lines.join('\n');
+  }
   const lines = [`Open note: ${ctx.path}`];
+  if (!ctx.selection && ctx.cursorLine) lines.push(`Cursor: line ${ctx.cursorLine}${ctx.heading ? `, under ${ctx.heading}` : ''}`);
   if (ctx.selection) {
     const range = selectionRangeLabel(ctx);
     lines.push(`Selected text${range ? ` (${range})` : ''}:`);

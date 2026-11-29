@@ -105,3 +105,4 @@ export { applyBotMention } from '../src/view/composer/mention';
 /* Morphing faces (0.21): what a bot works on, as a face shape, and the alignment that keeps a morph from twisting. */
 export { shapeOfTool } from '../src/bots/work';
 export { alignShape } from '../src/bots/faceView';
+export * from '../src/obsidian/canvasData';
