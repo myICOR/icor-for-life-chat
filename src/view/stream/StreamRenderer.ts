@@ -187,6 +187,8 @@ export class StreamRenderer {
   renderBotEmpty(draw: (head: HTMLElement) => void): void {
     if (!this.emptyEl) return;
     this.emptyEl.addClass('aic-empty--bot');
+    // A bot has one conversation: other sessions are not offered in its tab.
+    this.emptyEl.querySelector('.aic-sessions')?.remove();
     this.emptyEl.querySelector('.aic-bot-head')?.remove();
     const head = this.emptyEl.createDiv({ cls: 'aic-bot-head' });
     this.emptyEl.prepend(head);

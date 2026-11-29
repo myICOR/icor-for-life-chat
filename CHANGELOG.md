@@ -3,6 +3,15 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.18.2
+
+Larry first (Tom, 2026-11-29).
+
+- **Larry, your lead, is there from the start.** An ICOR for Life vault ships him in `09 AI/Bots/Larry/`; in any other vault the Bots tab's **Meet Larry, your lead** makes him, role written.
+- **New bots are made by the lead.** The Bots tab's **+** (and **New bot** in the command palette, and **New bot in this section** on a heading) opens Larry's chat with the request typed in: he asks a few questions, then writes the new bot's files. **New bot from a form** is still in the command palette.
+- **A bot's tab shows only its own conversation.** The list of other recent sessions no longer lands in a bot's empty chat, and the tab's title row says the bot's name from the start.
+- **The form's text box is a text box:** the name and "What it does" take the dialog's full width, and the buttons sit in the dialog's own button row under the fields.
+
 ## 0.18.1
 
 - **The Bots tab shows up before your first bot.** A vault with a Bots folder (ICOR for Life ships `09 AI/Bots/`) gets the tab beside Files, where **Create your lead bot** starts you off, and the ribbon menu always offers **Bots**.
