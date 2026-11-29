@@ -8,7 +8,14 @@
  * archive writer creates it on the first save. */
 
 import { AbstractInputSuggest, FuzzySuggestModal, Setting, TFolder } from 'obsidian';
-import type { App } from 'obsidian';
+import type { App, FuzzyMatch } from 'obsidian';
+import { renderPickRow } from '../view/pickRow';
+
+/** A folder as a picker row: its icon, its name, the folder it sits in. */
+function folderRow(folder: TFolder, el: HTMLElement): void {
+  const parent = folder.parent && !folder.parent.isRoot() ? folder.parent.path : '';
+  renderPickRow(el, { icon: 'folder', name: folder.name, path: parent || undefined });
+}
 
 function vaultFolders(app: App): TFolder[] {
   return app.vault
@@ -28,7 +35,7 @@ class FolderSuggest extends AbstractInputSuggest<TFolder> {
   }
 
   renderSuggestion(folder: TFolder, el: HTMLElement): void {
-    el.setText(folder.path);
+    folderRow(folder, el);
   }
 
   override selectSuggestion(folder: TFolder): void {
@@ -42,6 +49,7 @@ class FolderPickerModal extends FuzzySuggestModal<TFolder> {
   constructor(app: App, private readonly pick: (path: string) => void) {
     super(app);
     this.setPlaceholder('Choose a folder for saved conversations');
+    this.modalEl.addClass('ink-pick-modal');
   }
 
   getItems(): TFolder[] {
@@ -50,6 +58,10 @@ class FolderPickerModal extends FuzzySuggestModal<TFolder> {
 
   getItemText(folder: TFolder): string {
     return folder.path;
+  }
+
+  override renderSuggestion(match: FuzzyMatch<TFolder>, el: HTMLElement): void {
+    folderRow(match.item, el);
   }
 
   onChooseItem(folder: TFolder): void {

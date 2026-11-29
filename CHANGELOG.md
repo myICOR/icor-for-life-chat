@@ -3,6 +3,10 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.18.7
+
+- **Folder pickers show folders like the picture picker shows pictures:** a folder icon, the folder's name and the folder it sits in, in INKLINE's shared picker row (`.ink-pick`). Both ways of choosing the saved-conversations folder use it: the folder button's list and the suggestions while you type. The row is drawn by one helper (`src/view/pickRow.ts`) for the next pickers too.
+
 ## 0.18.6
 
 - The picture picker shows pictures (Tom): each row is the picture itself, its name without the extension, the folder it is in, and its type as a badge (PNG, JPG, SVG), newest first. It uses INKLINE's shared picker row (1.14.5).
