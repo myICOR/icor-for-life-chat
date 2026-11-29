@@ -3,6 +3,10 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.20.1
+
+- **The arrow keys move through the / and @ list again** (Tom, 2026-11-29: "I cannot select using arrow keys"). Each press redrew the list, and a mouse pointer resting over it took the highlight back at once. Now only a real mouse move changes the highlight, the arrows mark the next row without redrawing the list, and the marked row is scrolled into view.
+
 ## 0.20.0
 
 Mentions (Tom, 2026-11-29): bring a bot into any chat by naming it.
