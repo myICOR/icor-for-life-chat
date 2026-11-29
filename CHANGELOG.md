@@ -3,6 +3,17 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.22.0
+
+Bots and conversations as objects (Tom, 2026-11-29: "the name of the bot … needs to be a link to the bot object", "saved conversations should store proper links", "Yes, merge them").
+
+- **A bot is a note named after it:** `09 AI/Bots/Larry/Larry.md`, `type: bot`, with name, description, face, section, lead, model, voice, voice speed and voice language as flat properties, and the role as the body. `[[Larry]]` anywhere links to it. Its memory is `Larry memory.md` beside it, linked to it.
+- **One kind of conversation note, in one place:** `type: conversation` in the conversations folder (`09 AI/Conversations/YYYY/MM/`). A bot's day is `YYYY-MM-DD Larry conversation.md` with `bot: "[[Larry]]"`; a chat without a bot is `YYYY-MM-DD HHmm <title>.md`, still resumable from its `session_ids`. Its manifest and transcript live in a hidden `.sessions/` folder beside the notes.
+- **Links in every conversation:** the bot's name, what you named with `@` (notes and bots), and under each answer a "Worked on:" line with the notes it read or changed. They show in backlinks and the graph.
+- **The settings say what is kept:** a bot's conversation always; chats without a bot when "Save chats without a bot" is on (still off by default), and only those are deleted after the days you set.
+- **Moved once, on the first start:** a bot folder from 0.21 (`BOT.md`, `Memory.md`, `Conversation/`) becomes the new files through Obsidian's own rename, so links follow; nested `models` and `voice` become flat properties. Saved chats from before stay where they are, resumable and swept as before.
+- The bots are told to write bot names and the notes they mean as `[[links]]`, and the lead makes new bots in the new shape.
+
 ## 0.21.0
 
 Morphing faces (Tom, 2026-11-29), from AYNIC 2.0's line that becomes its subject.

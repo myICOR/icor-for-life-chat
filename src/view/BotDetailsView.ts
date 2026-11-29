@@ -1,7 +1,7 @@
 /* A BOT'S DETAILS, in the right sidebar: select a bot in the Bots tab, click
  * Details, and its page opens here. Who it is (face or picture, name, line,
  * section), how it runs (the model per engine) and its role, the body
- * of its BOT.md. Every field writes the bot's own files at once; this view
+ * of its note. Every field writes the bot's own files at once; this view
  * keeps nothing. */
 
 import { FuzzySuggestModal, ItemView, Notice, Setting, TFile, TFolder } from 'obsidian';
@@ -10,7 +10,7 @@ import type { WorkspaceLeaf } from 'obsidian';
 import { INK_PLUGIN_ATTR, INK_PLUGIN_NAME, VIEW_TYPE_BOT_DETAILS } from '../constants';
 import type IcorChatPlugin from '../main';
 import type { Bot } from '../bots/format';
-import { BOT_FILE, BOT_MEMORY_FILE, CONVERSATION_FOLDER } from '../bots/format';
+import { modelFields, voiceFields } from '../bots/format';
 import { BotFace } from '../bots/faceView';
 import { EYE_STYLES, FIGURE_SHAPES } from '../bots/face';
 import { SPEED_MAX, SPEED_MIN, VOICE_LANGUAGES, clampSpeed } from '../voice/protocol';
@@ -230,7 +230,7 @@ export class BotDetailsView extends ItemView {
           const ext = (file.name.split('.').pop() ?? 'png').toLowerCase();
           const folder = this.imagesFolder();
           const name = `bot-${bot.id.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.${ext}`;
-          const path = folder ? this.freePath(`${folder}/${name}`) : await this.app.fileManager.getAvailablePathForAttachment(name, `${bot.folder}/${BOT_FILE}`);
+          const path = folder ? this.freePath(`${folder}/${name}`) : await this.app.fileManager.getAvailablePathForAttachment(name, bot.file);
           const created = await this.app.vault.createBinary(path, await file.arrayBuffer());
           await this.plugin.bots.update(bot, { avatar: `[[${created.path}]]` });
         } catch (error) {
@@ -272,14 +272,14 @@ export class BotDetailsView extends ItemView {
           const v = t.getValue().trim();
           if (v) models[engine] = v;
           else delete models[engine];
-          void registry.update(bot, { models: Object.keys(models).length ? models : null, model: null });
+          void registry.update(bot, { ...modelFields(models), models: null });
         });
       });
     model('claude', 'Model with Claude Code', 'For example sonnet, opus or a full model id.');
     model('codex', 'Model with Codex', 'A model id Codex knows.');
   }
 
-  /** Its voice in calls: which voice, how fast, which language. Stored as `voice:` in its BOT.md. */
+  /** Its voice in calls: which voice, how fast, which language. Stored as `voice`, `voice_id`, `voice_speed` and `voice_language` on its note. */
   private voiceSection(root: HTMLElement, bot: Bot): void {
     const registry = this.plugin.bots;
     const voice = this.plugin.voice;
@@ -288,7 +288,7 @@ export class BotDetailsView extends ItemView {
     const current: BotVoice = bot.voice ?? { id: '', name: '', speed: 1, language: 'auto' };
     const write = (next: BotVoice) =>
       void registry.update(bot, {
-        voice: next.id ? { id: next.id, name: next.name, speed: clampSpeed(next.speed), language: next.language } : null,
+        ...voiceFields(next.id ? { id: next.id, name: next.name, speed: clampSpeed(next.speed), language: next.language } : null),
       });
     if (!state.voices.length) {
       new Setting(root).setName('Voices').setDesc('Set up voice calls in the settings first: it loads your ElevenLabs voices.');
@@ -327,7 +327,7 @@ export class BotDetailsView extends ItemView {
     this.heading(root, 'Role');
     root.createDiv({
       cls: 'setting-item-description aic-bot-details__hint',
-      text: bot.role ? `The body of ${BOT_FILE}, in plain words.` : 'Not written yet: the bot writes it after a short interview in its chat. You can also write it here.',
+      text: bot.role ? `The body of its note, ${bot.file}, in plain words.` : 'Not written yet: the bot writes it after a short interview in its chat. You can also write it here.',
     });
     const area = root.createEl('textarea', { cls: 'aic-bot-details__role' });
     area.value = bot.role;
@@ -344,11 +344,11 @@ export class BotDetailsView extends ItemView {
       const s = new Setting(root).setName(label).setDesc(path);
       s.addExtraButton((b) => b.setIcon(icon).setTooltip('Open').onClick(() => void this.openPath(path)));
     };
-    open('Its role', `${bot.folder}/${BOT_FILE}`, 'file-text');
-    open('What it keeps', `${bot.folder}/${BOT_MEMORY_FILE}`, 'brain');
+    open('Its note', bot.file, 'file-text');
+    open('What it keeps', bot.memoryFile, 'brain');
     const newest = this.plugin.bots.conversationNotes(bot)[0];
     if (newest) open('Its conversation', newest.path, 'messages-square');
-    else new Setting(root).setName('Its conversation').setDesc(`${bot.folder}/${CONVERSATION_FOLDER}/, one note a day, from the first message on.`);
+    else new Setting(root).setName('Its conversation').setDesc(`${this.plugin.archiveFolder()}/, one note a day, from the first message on.`);
   }
 
   private async openPath(path: string): Promise<void> {

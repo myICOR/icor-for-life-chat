@@ -1,8 +1,18 @@
 /* Writing a session back into the vault.
  *
- * The archive is the part of this plugin that outlives the plugin: a folder a
+ * The archive is the part of this plugin that outlives the plugin: a note a
  * human can read, and a manifest complete enough that the conversation can be
- * resumed from the folder alone. That is why the manifest carries EVERY session
+ * resumed from the folder alone.
+ *
+ * SINCE 0.22 A SAVED CHAT IS A CONVERSATION OBJECT, the same kind of note a
+ * bot's day is (src/bots/conversation.ts): `<root>/YYYY/MM/YYYY-MM-DD HHmm
+ * <title>.md`, `type: conversation`, the notes it named and worked on as
+ * links. The machine parts (the manifest, transcript.json, the helpers'
+ * transcripts) live in `<root>/.sessions/<folder>/`, which Obsidian does not
+ * index, so the conversations folder holds only notes. Folders written before
+ * 0.22 stay where they are, still resumable and still swept.
+ *
+ * The manifest carries EVERY session
  * id the conversation ever had rather than only the current one - a fork or a
  * resume mints a new id, and a folder that records only the latest becomes
  * unresumable the moment the thread was forked once.
@@ -22,6 +32,12 @@ import {
 import type { ArchiveManifest } from './naming';
 import { withoutImageBytes } from './redact';
 import { maskSecrets, maskSecretsDeep } from '../safety/secrets';
+import { chatNotePath, renderChatNote } from '../bots/conversation';
+import type { LoggedTurn } from '../bots/conversation';
+import { sessionIdsFromFrontmatter } from './resume';
+
+/** Where the machine parts of the saved chats live, inside the conversations folder. */
+export const SESSIONS_SUBFOLDER = '.sessions';
 
 export interface ArchiveInput {
   title: string;
@@ -31,7 +47,7 @@ export interface ArchiveInput {
   provider: ProviderId;
   model: string | null;
   permissionMode: string;
-  turns: Array<{ role: 'user' | 'assistant'; text: string; at: number }>;
+  turns: LoggedTurn[];
   events: ChatEvent[];
   subagents: SubagentTranscript[];
   tokens: number;
@@ -48,39 +64,6 @@ function iso(ms: number): string {
 function subagentFileName(transcript: SubagentTranscript): string {
   const safe = transcript.agentType.replace(/[^a-z0-9-]+/gi, '-').toLowerCase() || 'agent';
   return `${safe}-${transcript.agentId.replace(/[^a-z0-9]/gi, '').slice(0, 8)}.md`;
-}
-
-function renderConversation(input: ArchiveInput, folder: string): string {
-  const lines: string[] = [
-    '---',
-    `title: ${JSON.stringify(input.title)}`,
-    `date: ${iso(input.startedAt).slice(0, 10)}`,
-    'source: icor-chat',
-    `provider: ${input.provider}`,
-    `session_ids: [${input.sessionIds.map((id) => `"${id}"`).join(', ')}]`,
-    '---',
-    '',
-    `# ${input.title}`,
-    '',
-  ];
-  for (const turn of input.turns) {
-    lines.push(turn.role === 'user' ? '## You' : '## Assistant');
-    lines.push('');
-    lines.push(turn.text.trim());
-    lines.push('');
-  }
-  if (input.subagents.length > 0) {
-    lines.push('## Subagents');
-    lines.push('');
-    for (const transcript of input.subagents) {
-      const file = subagentFileName(transcript).replace(/\.md$/, '');
-      lines.push(
-        `- [[${folder}/subagents/${file}|${transcript.agentType}]] - ${transcript.description || 'task'} (${transcript.status})`,
-      );
-    }
-    lines.push('');
-  }
-  return lines.join('\n');
 }
 
 function renderSubagent(transcript: SubagentTranscript): string {
@@ -108,11 +91,25 @@ function renderSubagent(transcript: SubagentTranscript): string {
   return lines.join('\n');
 }
 
+export interface ArchiveVault {
+  /** The note a saved chat already has, found by a session id in its frontmatter, wherever it was moved. */
+  noteForSession(sessionId: string): string | null;
+  /** Write a note (create or replace), through Obsidian so it is indexed at once. */
+  writeNote(path: string, text: string): Promise<void>;
+  /** `@path` mentions as links. */
+  linkify(text: string, from: string): string;
+}
+
 export class ArchiveWriter {
   constructor(
     private readonly app: App,
     private readonly root: string,
+    private readonly vault?: ArchiveVault,
   ) {}
+
+  private get sessionsRoot(): string {
+    return normalizePath(`${this.root}/${SESSIONS_SUBFOLDER}`);
+  }
 
   private async ensureFolder(path: string): Promise<void> {
     const adapter = this.app.vault.adapter;
@@ -125,7 +122,7 @@ export class ArchiveWriter {
   }
 
   /**
-   * The folder already holding this session, if there is one.
+   * The machine folder already holding this session, if there is one.
    *
    * A conversation's archive is identified by its SESSION, never by the tab
    * that happened to write it. Two tabs on one session used to mint two
@@ -134,30 +131,37 @@ export class ArchiveWriter {
    * folder keeps one conversation in one place, and keeps its name stable even
    * though a later tab would have titled it differently.
    */
-  private async folderForSession(sessionId: string): Promise<string | null> {
+  private async folderForSession(sessionId: string): Promise<{ name: string; manifest: ArchiveManifest } | null> {
     const adapter = this.app.vault.adapter;
-    if (!(await adapter.exists(this.root))) return null;
+    if (!(await adapter.exists(this.sessionsRoot))) return null;
     const suffix = `_${shortId(sessionId)}`;
-    const listing = await adapter.list(this.root);
+    const listing = await adapter.list(this.sessionsRoot);
     for (const path of listing.folders) {
       const name = path.split('/').pop() ?? '';
       if (!looksLikeOurArchive(name) || !name.endsWith(suffix)) continue;
       // Name shape alone is not proof. Only a folder carrying our own manifest
       // for this same session is ours to overwrite.
       const manifest = await this.readManifest(path);
-      if (manifest?.sessionIds.includes(sessionId)) return name;
+      if (manifest?.sessionIds.includes(sessionId)) return { name, manifest };
     }
     return null;
   }
 
-  /** Write (or rewrite) the whole session folder. Returns its vault path. */
+  /** Write (or rewrite) the whole session: its note and its machine folder. Returns the note's vault path. */
   async write(input: ArchiveInput): Promise<string> {
     const primary = input.sessionIds[input.sessionIds.length - 1] ?? '';
-    const name =
-      (await this.folderForSession(primary)) ?? folderName(input.startedAt, input.title, primary);
-    const folder = normalizePath(`${this.root}/${name}`);
+    const found = await this.folderForSession(primary);
+    const name = found?.name ?? folderName(input.startedAt, input.title, primary);
+    const folder = normalizePath(`${this.sessionsRoot}/${name}`);
     await this.ensureFolder(folder);
     const adapter = this.app.vault.adapter;
+
+    // The note keeps its place once it has one, even after the person moved or renamed it.
+    const earlier = input.sessionIds.map((id) => this.vault?.noteForSession(id) ?? null).find((p): p is string => !!p);
+    const recorded = found?.manifest.files.conversation;
+    const note = normalizePath(
+      earlier ?? (recorded && recorded.includes('/') && (await adapter.exists(recorded)) ? recorded : chatNotePath(this.root, input.startedAt, input.title)),
+    );
 
     const subagentFiles: string[] = [];
     if (input.subagents.length > 0) {
@@ -170,7 +174,13 @@ export class ArchiveWriter {
     }
 
     // Secrets never reach the archive: every file is masked on its way in.
-    await adapter.write(`${folder}/conversation.md`, maskSecrets(renderConversation(input, folder)));
+    const text = maskSecrets(renderChatNote(input, (t) => this.vault?.linkify(t, note) ?? t));
+    if (this.vault) {
+      await this.vault.writeNote(note, text);
+    } else {
+      await this.ensureFolder(note.slice(0, note.lastIndexOf('/')));
+      await adapter.write(note, text);
+    }
     await adapter.write(
       `${folder}/transcript.json`,
       JSON.stringify({ events: maskSecretsDeep(withoutImageBytes(input.events)) }, null, 2),
@@ -195,7 +205,8 @@ export class ArchiveWriter {
       },
       files: {
         transcript: 'transcript.json',
-        conversation: 'conversation.md',
+        // Since 0.22 the note's vault path; a folder written before says 'conversation.md', beside the manifest.
+        conversation: note,
         subagents: subagentFiles,
       },
       counts: {
@@ -206,7 +217,7 @@ export class ArchiveWriter {
       ...(input.continuedFrom ? { continued_from: input.continuedFrom } : {}),
     };
     await adapter.write(`${folder}/${MANIFEST_FILE}`, JSON.stringify(manifest, null, 2));
-    return folder;
+    return note;
   }
 
   async readManifest(folder: string): Promise<ArchiveManifest | null> {
@@ -227,25 +238,44 @@ export class ArchiveWriter {
 
   /**
    * Delete only folders that match our own name shape AND carry our own
-   * manifest. Anything a user parked in this folder is never touched.
+   * manifest, with the note a manifest names when that note is still a saved
+   * chat of the same session. Anything a person parked in this folder is
+   * never touched.
    */
   async sweep(retentionDays: number, now = Date.now()): Promise<string[]> {
     if (retentionDays <= 0) return [];
     const adapter = this.app.vault.adapter;
-    if (!(await adapter.exists(this.root))) return [];
-    const listing = await adapter.list(this.root);
-    const candidates: Array<{ name: string; endedAt: number }> = [];
-    for (const folderPath of listing.folders) {
-      const name = folderPath.split('/').pop() ?? '';
-      if (!looksLikeOurArchive(name)) continue;
-      const manifest = await this.readManifest(folderPath);
-      if (!manifest) continue;
-      candidates.push({ name, endedAt: Date.parse(manifest.endedAt) || 0 });
-    }
-    const doomed = expiredFolders(candidates, retentionDays, now);
-    for (const name of doomed) {
-      await adapter.rmdir(`${this.root}/${name}`, true);
+    const doomed: string[] = [];
+    for (const base of [this.root, this.sessionsRoot]) {
+      if (!(await adapter.exists(base))) continue;
+      const listing = await adapter.list(base);
+      const candidates: Array<{ name: string; endedAt: number; manifest: ArchiveManifest }> = [];
+      for (const folderPath of listing.folders) {
+        const name = folderPath.split('/').pop() ?? '';
+        if (!looksLikeOurArchive(name)) continue;
+        const manifest = await this.readManifest(folderPath);
+        if (!manifest) continue;
+        candidates.push({ name, endedAt: Date.parse(manifest.endedAt) || 0, manifest });
+      }
+      for (const name of expiredFolders(candidates, retentionDays, now)) {
+        const manifest = candidates.find((c) => c.name === name)?.manifest;
+        const note = manifest?.files.conversation;
+        if (manifest && note && note.includes('/') && (await this.isOwnNote(note, manifest.sessionIds))) await adapter.remove(note);
+        await adapter.rmdir(`${base}/${name}`, true);
+        doomed.push(name);
+      }
     }
     return doomed;
+  }
+
+  /** A note is the sweep's to delete only while it is still a saved chat of one of these sessions. */
+  private async isOwnNote(path: string, sessionIds: readonly string[]): Promise<boolean> {
+    const adapter = this.app.vault.adapter;
+    if (!(await adapter.exists(path))) return false;
+    const text = await adapter.read(path);
+    const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? '';
+    if (!/^source:\s*icor-chat\s*$/m.test(fm)) return false;
+    const ids = sessionIdsFromFrontmatter(/^session_ids:\s*(.*)$/m.exec(fm)?.[1] ?? '');
+    return ids.some((id) => sessionIds.includes(id));
   }
 }

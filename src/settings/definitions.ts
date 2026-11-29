@@ -254,16 +254,16 @@ export function settingDefinitions(input: DefinitionInput): GroupDefinition[] {
       index: '03', heading: 'Saved conversations',
       items: [
         {
-          name: 'Save conversations in the vault',
-          desc: 'Writes each conversation as a note after every reply, so you can read it later and resume it. Off by default: nothing is saved until you turn this on.',
-          control: { type: 'toggle', key: 'archiveEnabled' },
-        },
-        {
-          name: 'Folder for saved conversations',
-          desc: `Pick a folder or type its path. Empty uses ${input.defaultArchiveFolder}.`,
+          name: 'Folder for conversations',
+          desc: `Where every conversation is kept as a note, by year and month: a bot's, one note a day, and your saved chats. Pick a folder or type its path. Empty uses ${input.defaultArchiveFolder}.`,
           control: { type: 'folder', key: 'archiveFolder', placeholder: input.defaultArchiveFolder },
         },
-        { name: 'Keep saved conversations for', desc: 'Number of days. Zero keeps everything.', control: { type: 'number', key: 'archiveRetentionDays', min: 0, step: 1 } },
+        {
+          name: 'Save chats without a bot',
+          desc: 'A bot\'s conversation is always kept. This also keeps every other chat as a note after each reply, with links to the notes it named and worked on, so you can read it later and resume it. Off by default.',
+          control: { type: 'toggle', key: 'archiveEnabled' },
+        },
+        { name: 'Keep saved chats for', desc: 'Number of days, for chats without a bot. A bot\'s conversation is never deleted. Zero keeps everything.', control: { type: 'number', key: 'archiveRetentionDays', min: 0, step: 1 } },
       ],
     },
   ];

@@ -87,7 +87,7 @@ test('secret-shaped strings are masked, ordinary text is not', () => {
 
 test('every archive file is masked on its way in', () => {
   const src = readFileSync(new URL('../src/archive/writer.ts', import.meta.url), 'utf8');
-  assert.match(src, /maskSecrets\(renderConversation\(input, folder\)\)/);
+  assert.match(src, /maskSecrets\(renderChatNote\(input, /);
   assert.match(src, /maskSecrets\(renderSubagent\(transcript\)\)/);
   assert.match(src, /maskSecretsDeep\(withoutImageBytes\(input\.events\)\)/);
 });
