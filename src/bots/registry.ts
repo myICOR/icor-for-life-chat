@@ -40,7 +40,7 @@ export interface BotSession {
   sessionId: string;
 }
 
-const README_TEXT = `Your bots, one folder each. A bot is its note, \`<Name>/<Name>.md\` (\`type: bot\`: name, description, face, voice and model as properties; the body is its role in plain words), and \`<Name> memory.md\` (what only it keeps). Its one ongoing conversation is in the conversations folder, one note a day, linked to it by \`bot: "[[Name]]"\`. One bot is the lead (lead: true): it opens first and is the only one that makes new bots.
+const README_TEXT = `Your bots, one folder each. A bot is its note, \`<Name>/<Name>.md\` (\`type: bot\`: name, description, face, voice and model as properties; the body is its role in plain words), and \`<Name> memory.md\` (what only it keeps). Its one ongoing conversation is in the conversations folder, one note a day, linked to it by its \`bot\` property. One bot is the lead (lead: true): it opens first and is the only one that makes new bots.
 
 Any AI can be a bot: read its note, its memory and the end of its last conversation note, then answer as that bot.
 `;
