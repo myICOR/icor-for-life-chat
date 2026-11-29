@@ -259,8 +259,8 @@ test('a caret inside [[ is a link and never a mention, even with an @ in it', ()
 });
 
 test('a caret inside @ is a mention and never a link', () => {
-  assert.equal(mentionQuery('see @paco', 9), 'paco');
-  assert.equal(wikilinkQuery('see @paco', 9), null);
+  assert.equal(mentionQuery('see @sami', 9), 'sami');
+  assert.equal(wikilinkQuery('see @sami', 9), null);
 });
 
 test('a slash at column zero outranks both, because its rule is the strictest', () => {

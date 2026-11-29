@@ -17,26 +17,26 @@ import {
 
 test('[[ opens the picker anywhere in the line, and a space does not close it', () => {
   assert.equal(wikilinkQuery('[[', 2), '');
-  assert.equal(wikilinkQuery('see [[bernd', 11), 'bernd');
+  assert.equal(wikilinkQuery('see [[maren', 11), 'maren');
   // Most note names in a vault carry a space; the link query has to as well.
-  assert.equal(wikilinkQuery('see [[Bernd Martin', 18), 'Bernd Martin');
+  assert.equal(wikilinkQuery('see [[Maren Okafor', 18), 'Maren Okafor');
 });
 
 test('a closed link is finished, and a newline abandons one', () => {
-  assert.equal(wikilinkQuery('see [[bernd]] and', 17), null);
+  assert.equal(wikilinkQuery('see [[maren]] and', 17), null);
   assert.equal(wikilinkQuery('[[unfinished\nnext line', 22), null);
   assert.equal(wikilinkQuery('no link here', 12), null);
 });
 
 test('the caret decides: text behind it is not part of the query', () => {
-  assert.equal(wikilinkQuery('[[bernd martin', 7), 'bernd');
+  assert.equal(wikilinkQuery('[[maren okafor', 7), 'maren');
 });
 
 /* --------------------------------------------------------- what it types */
 
 test('accepting a note writes a wikilink and keeps the rest of the line', () => {
-  const out = applyWikilink('compare [[ber with the other', 13, 'bernd-martin');
-  assert.equal(out.value, 'compare [[bernd-martin]] with the other');
+  const out = applyWikilink('compare [[ber with the other', 13, 'maren-okafor');
+  assert.equal(out.value, 'compare [[maren-okafor]] with the other');
   assert.equal(out.value.slice(out.caret), ' with the other');
 });
 
@@ -50,8 +50,8 @@ test('accepting at the end leaves a trailing space to keep typing in', () => {
 
 test('every link target is found; aliases and headings are dropped', () => {
   assert.deepEqual(
-    wikilinksIn('see [[bernd-martin]] and [[paco|Paco]] and [[INDEX#Goals]] and ![[img.png]]'),
-    ['bernd-martin', 'paco', 'INDEX', 'img.png'],
+    wikilinksIn('see [[maren-okafor]] and [[sami|Sami]] and [[INDEX#Goals]] and ![[img.png]]'),
+    ['maren-okafor', 'sami', 'INDEX', 'img.png'],
   );
   assert.deepEqual(wikilinksIn('nothing [[]] here'), []);
   assert.deepEqual(wikilinksIn('plain text'), []);
@@ -127,8 +127,8 @@ test('a pick has one stable id, so a second pick of the same thing is a no-op', 
 });
 
 test('a path splits into the name a user thinks in and the folder it lives in', () => {
-  assert.equal(baseOf('04 Inner World/Contacts/People/bernd-martin.md'), 'bernd-martin');
-  assert.equal(folderOf('04 Inner World/Contacts/People/bernd-martin.md'), '04 Inner World/Contacts/People');
+  assert.equal(baseOf('04 Inner World/Contacts/People/maren-okafor.md'), 'maren-okafor');
+  assert.equal(folderOf('04 Inner World/Contacts/People/maren-okafor.md'), '04 Inner World/Contacts/People');
   assert.equal(baseOf('README.md'), 'README');
   assert.equal(folderOf('README.md'), '');
 });
@@ -136,8 +136,8 @@ test('a path splits into the name a user thinks in and the folder it lives in', 
 /* ---------------------------------------------------------- the preview */
 
 test('the preview drops the frontmatter and cuts at a word', () => {
-  const src = '---\ntitle: x\ntags:\n  - a\n---\n\n# Paco\n\n## Summary\n\nPaco ist Co-founder.';
-  assert.equal(previewText(src), '# Paco\n\n## Summary\n\nPaco ist Co-founder.');
+  const src = '---\ntitle: x\ntags:\n  - a\n---\n\n# Sami\n\n## Summary\n\nSami ist Co-founder.';
+  assert.equal(previewText(src), '# Sami\n\n## Summary\n\nSami ist Co-founder.');
   const long = 'word '.repeat(300);
   const out = previewText(long, 100);
   assert.ok(out.length <= 104, 'over the limit');
