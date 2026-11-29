@@ -3,6 +3,14 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.18.5
+
+- **"/" lists the commands before you send anything** (Tom, 2026-11-29: "with / nothing gets listed"). The list used to arrive with the session's first answer, so a new or resumed tab showed nothing. Now:
+  - your vault's skills (`09 AI/Skills`) are listed at once;
+  - a new tab offers the last full list Claude Code reported (its built-in commands such as /goal and /loop, and every skill), kept beside the settings;
+  - a resumed tab asks its session for the list as soon as it starts (measured: 150 commands in under a second);
+  - the session's own list replaces it as soon as it reports.
+
 ## 0.18.4
 
 - **Open bots in the main window or the right sidebar** (Tom, 2026-11-29): a new setting under Conversations, **Open bots in**, decides where a bot's chat opens when you click it in the Bots tab. A tab in the main window stays the default. This is the sixteenth setting; the settings-count test says so.

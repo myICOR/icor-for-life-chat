@@ -317,6 +317,26 @@ export class ChatView extends ItemView {
   private async refreshVaultContext(): Promise<void> {
     this.vaultContext = await readVaultContext(this.app.vault.adapter);
     if (this.stream?.isEmpty) this.stream.renderEmptyVault(vaultContextParts(this.vaultContext));
+    this.refreshSlashCommands();
+  }
+
+  /* WHAT "/" LISTS. The runtime's own list once its session reports it (or
+     the last list it reported, kept by the plugin, before then), plus the
+     vault's skills, which are read here and need no session. Own-key has
+     no runtime commands: its list is the skills alone. */
+  private sessionCommands: string[] = [];
+  private refreshSlashCommands(): void {
+    const runtime = this.engine === 'own-key' ? [] : this.sessionCommands.length ? this.sessionCommands : this.plugin.commandsFor(this.provider);
+    this.composer?.setSlashCommands([...runtime, ...this.vaultContext.skills.map((s) => s.name)]);
+  }
+
+  /** The runtime's command list, asked for as soon as its process is up. */
+  private async loadSessionCommands(): Promise<void> {
+    const names = (await this.session?.supportedCommands?.()) ?? [];
+    if (!names.length) return;
+    this.sessionCommands = names;
+    void this.plugin.rememberCommands(this.provider, names);
+    this.refreshSlashCommands();
   }
 
   override getViewType(): string {
@@ -1199,6 +1219,8 @@ export class ChatView extends ItemView {
     if (changed) this.chosenModel = null;
     this.composer?.setProvider(provider);
     this.composer?.setModeDetail(this.runtime?.modeLabel?.(this.permissionMode) ?? null);
+    this.sessionCommands = [];
+    this.refreshSlashCommands();
     const runtime = this.runtime;
     if (!this.plugin.modelFor(provider) && runtime) {
       void runtime.defaultModel(this.plugin.vaultPath).then((model) => {
@@ -1546,6 +1568,8 @@ export class ChatView extends ItemView {
     const session = this.ensureSession();
     if (session) {
       session.start();
+      // A resumed tab's process is up now: "/" can list its commands before anything is sent.
+      void this.loadSessionCommands();
     }
     })();
     this.resuming = { id: sessionId, done };
@@ -2084,7 +2108,11 @@ export class ChatView extends ItemView {
     if (event.kind === 'session') {
       // The provider's own command list. The composer's placeholder has always
       // promised "/ runs commands"; this is what finally keeps the promise.
-      this.composer?.setSlashCommands(event.slashCommands);
+      if (event.slashCommands.length) {
+        this.sessionCommands = event.slashCommands;
+        void this.plugin.rememberCommands(this.provider, event.slashCommands);
+      }
+      this.refreshSlashCommands();
       // A session exists: the runtime is a fact now, and the trigger says so.
       this.composer?.lockProvider();
     }

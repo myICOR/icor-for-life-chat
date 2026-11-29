@@ -122,6 +122,46 @@ export default class IcorChatPlugin extends Plugin {
    * said. See model/catalogCache.ts. */
   private catalogCache: CatalogCache = {};
 
+  /* THE LAST COMMAND LIST EACH RUNTIME REPORTED (its built-in commands and
+   * skills), beside data.json, so "/" lists them before a new tab's session
+   * has said anything (Tom, 2026-11-29: "/ lists nothing"). Measured only:
+   * written when a session reports its list, never seeded. */
+  private commandCache: Record<string, string[]> = {};
+
+  commandsFor(provider: string): string[] {
+    return this.commandCache[provider] ?? [];
+  }
+
+  private get commandCachePath(): string {
+    return normalizePath(`${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/slash-commands.json`);
+  }
+
+  private async loadCommandCache(): Promise<void> {
+    try {
+      const adapter = this.app.vault.adapter;
+      if (!(await adapter.exists(this.commandCachePath))) return;
+      const raw = JSON.parse(await adapter.read(this.commandCachePath)) as unknown;
+      if (!raw || typeof raw !== 'object') return;
+      for (const [provider, list] of Object.entries(raw as Record<string, unknown>)) {
+        if (Array.isArray(list)) this.commandCache[provider] = list.filter((n): n is string => typeof n === 'string' && !!n);
+      }
+    } catch {
+      this.commandCache = {};
+    }
+  }
+
+  async rememberCommands(provider: string, names: readonly string[]): Promise<void> {
+    if (!names.length) return;
+    const before = this.commandCache[provider] ?? [];
+    if (before.length === names.length && before.every((n, i) => n === names[i])) return;
+    this.commandCache[provider] = [...names];
+    try {
+      await this.app.vault.adapter.write(this.commandCachePath, JSON.stringify(this.commandCache, null, 2));
+    } catch {
+      // Known for this run; the next session reports the list again.
+    }
+  }
+
   /* THE CROSS-PANE REMOTE CONTROL REGISTRY (Vex H1, 2026-09-07). One set for
    * the whole vault, not one per `ChatView`: a session `continueOnPhone` hands
    * to an OS-level terminal is not an Obsidian leaf, so no leaf walk can see
@@ -143,6 +183,7 @@ export default class IcorChatPlugin extends Plugin {
     await this.migrateOwnKeyPlaintext();
     await this.loadSettings();
     await this.loadCatalogCache();
+    await this.loadCommandCache();
     await this.loadRemoteControlHeld();
     /* Claude Code and Codex are desktop CLIs, spawned as a child process;
      * neither can exist on mobile, which cannot spawn one. Probing for them
