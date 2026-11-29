@@ -15,7 +15,6 @@ export function hash(str: string, seed = 0): number {
   return h2 >>> 0;
 }
 function rng(name: string, salt: number) { let a = hash(name.toLowerCase(), salt); return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
-const pick = <T,>(r: () => number, a: T[]): T => a[Math.floor(r() * a.length)]!;
 function resample(pts: Pt[], n: number): Pt[] {
   const P = [...pts, pts[0]!], L = [0];
   for (let i = 1; i < P.length; i++) L.push(L[i - 1]! + Math.hypot(P[i]![0] - P[i - 1]![0], P[i]![1] - P[i - 1]![1]));
@@ -154,6 +153,7 @@ export const FIGURE_SHAPES: string[] = Object.keys(S);
 export const EYE_STYLES = ['dot', 'tall', 'wide', 'small', 'square'] as const;
 export type EyeStyleName = (typeof EYE_STYLES)[number];
 
+/** One eye: its centre, its size `r`, half its width `rx` and half its height `ry` (drawn as a capsule), and its own scale. */
 export interface FigureEye { x: number; y: number; r: number; rx: number; ry: number; square: boolean; scale: number }
 export interface FigureGeometry {
   shape: string;
@@ -181,8 +181,10 @@ export function figureGeometry(name: string, shape: string | null | undefined, p
   const sh = shape && S[shape] ? shape : 'rosette';
   const [raw, [ex, ey, gap], ef = 1] = S[sh]!();
   const r = rng(name || sh, 2);
-  // Oval eyes unless a bot chose others, and larger (Tom, 2026-11-29: "increase eye size and make them elliptic rather than dots").
-  const style = (eyeStyle && (EYE_STYLES as readonly string[]).includes(eyeStyle) ? eyeStyle : sh === 'pixel' ? 'square' : sh === 'holista' ? 'wide' : pick(r, ['tall', 'tall', 'wide'])) as EyeStyleName;
+  /* Tall capsule eyes for every bot unless it chose others (Tom, 2026-11-30:
+     "vertical elipses", after xAI's Grok Bot faces: two upright capsules
+     about two and a half times as tall as wide, no pupils). */
+  const style = (eyeStyle && (EYE_STYLES as readonly string[]).includes(eyeStyle) ? eyeStyle : sh === 'pixel' ? 'square' : 'tall') as EyeStyleName;
   const size = lerp(4.6, 5.4, r()) * ef;
   let b: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
   for (const [x, y] of raw) b = [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)];
@@ -191,9 +193,10 @@ export function figureGeometry(name: string, shape: string | null | undefined, p
   const line = resample(raw.map(T), 192);
   const small = px < 40, er = Math.max(size, (1.1 * 100) / px);
   const sw = px >= 150 ? 2 : px >= 80 ? 1.4 : px >= 40 ? 1.15 : px >= 26 ? 1 : 0.9;
-  const [rx, ry] = style === 'tall' ? [er * 0.78, er * 1.3] : style === 'wide' ? [er * 1.12, er * 0.88] : style === 'small' ? [er * 0.78, er * 0.78] : [er, er];
+  // Half the width and half the height of each eye: a capsule (the ends are half circles).
+  const [rx, ry] = style === 'tall' ? [er * 0.66, er * 1.62] : style === 'wide' ? [er * 1.35, er * 0.72] : style === 'small' ? [er * 0.78, er * 0.78] : [er, er];
   // Larger eyes keep a clear space between them on every shape.
-  const smallGap = Math.max(gap * s, er * (small ? 2.8 : 2.6));
+  const smallGap = Math.max(gap * s, er * (small ? 3.0 : 2.9));
   const uneven = sh === 'squiggle';
   const eye = (side: number): FigureEye => ({ x: ex * s + 50 - cx * s + side * smallGap / 2, y: (ey - cy) * s + 50, r: er, rx, ry, square: style === 'square', scale: uneven ? (side < 0 ? 1.18 : 0.82) : 1 });
   const g: FigureGeometry = { shape: sh, pts: line, d: dPath(line), eyes: [eye(-1), eye(1)], sw, small, cloud: small ? null : cloudPath(85, 7, 16, 10.5), phase: (hash(name || sh) % 1000) / 1000, restless: sh === 'squiggle' };
