@@ -307,7 +307,8 @@ export class BotRegistry extends Events {
       const f = this.app.vault.getAbstractFileByPath(path);
       if (f && path !== target && !this.app.vault.getAbstractFileByPath(target)) await fm.renameFile(f, target);
     };
-    const notes = this.conversationNotes(bot);
+    // Its notes, and the ones whose `bot` names it but resolves to another note of the same name (a vault with an older Larry.md).
+    const notes = [...new Set([...this.conversationNotes(bot), ...this.notesNaming(from)])];
     this.renaming = true;
     try {
       // The note first: its links follow, then the memory and the notes named after the bot.
@@ -320,7 +321,17 @@ export class BotRegistry extends Events {
       }
       if (newFolder !== oldFolder) await move(oldFolder, newFolder);
       const file = this.app.vault.getAbstractFileByPath(`${newFolder}/${botFileName(name)}`);
-      if (file instanceof TFile) await fm.processFrontMatter(file, (front: Record<string, unknown>) => { front.name = name; });
+      if (file instanceof TFile) {
+        await fm.processFrontMatter(file, (front: Record<string, unknown>) => { front.name = name; });
+        // Every conversation of the bot points at the renamed note, whatever its old link resolved to.
+        for (const note of notes) {
+          const now = this.app.vault.getAbstractFileByPath(note.path) instanceof TFile ? note : null;
+          if (!now) continue;
+          const link = this.app.metadataCache.fileToLinktext(file, now.path, true);
+          await fm.processFrontMatter(now, (front: Record<string, unknown>) => { front.bot = `[[${link}]]`; });
+          await this.app.vault.process(now, (t) => t.replace(new RegExp(`^\\*\\*\\[\\[${from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\]\\]\\*\\* · `, 'gm'), `**[[${link}]]** · `));
+        }
+      }
     } finally {
       this.renaming = false;
     }
@@ -439,6 +450,18 @@ export class BotRegistry extends Events {
       if (dest ? dest.path === bot.file : link === bot.id) out.push(f);
     }
     return out.sort((a, b) => b.basename.localeCompare(a.basename));
+  }
+
+  /** Conversation notes whose `bot` is written as this name, wherever the link resolves. */
+  private notesNaming(id: string): TFile[] {
+    const root = normalizePath(this.conversationsRoot());
+    return this.app.vault.getMarkdownFiles().filter((f) => {
+      if (!f.path.startsWith(`${root}/`)) return false;
+      const raw: unknown = this.app.metadataCache.getFileCache(f)?.frontmatter?.bot;
+      if (typeof raw !== 'string') return false;
+      const link = /^\[\[([^\]|#]+)/.exec(raw.trim())?.[1] ?? raw.trim();
+      return link.split('/').pop()?.toLowerCase() === id.toLowerCase();
+    });
   }
 
   /** The end of the conversation so far, for a session that starts fresh. */
