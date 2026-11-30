@@ -23,7 +23,7 @@
  * with reduced motion nothing moves. One animation loop serves every face; it
  * draws nothing for a face that is not on screen and sleeps when none is. */
 
-import { figureGeometry, trembled, tearPath, dPath, type Pt, type FigureGeometry } from './face';
+import { botShape, figureGeometry, trembled, tearPath, dPath, type Pt, type FigureGeometry } from './face';
 
 export type FaceState = 'idle' | 'rest' | 'work' | 'think' | 'need' | 'happy' | 'confused' | 'angry' | 'sad';
 
@@ -396,7 +396,7 @@ export class BotFace {
 
   constructor(parent: HTMLElement, spec: FaceSpec, readonly size: number, state: FaceState = 'idle', title?: string, opts: { still?: boolean } = {}) {
     this.still = opts.still === true;
-    this.g = figureGeometry(spec.name, spec.shape ?? null, size, spec.eyes ?? null);
+    this.g = figureGeometry(spec.name, botShape(spec.name, spec.shape), size, spec.eyes ?? null);
     const g = this.g;
     const roomy = size >= 40 && !this.still;
     this.root = el('svg', { class: `aic-face${this.still ? ' is-still' : ''}`, viewBox: '0 0 100 100', width: size, height: size });

@@ -3,6 +3,15 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.27.0
+
+Shapes (Tom, 2026-11-30, on a four-lobed Holista from the INKLINE × Raycast work: "I like better than the venn diagram version. for all the others, I'd like similar shapes").
+
+- **Holista is four round lobes** with soft notches between them, a bold outline and two capsule eyes, replacing the Venn knot.
+- **Every bot wears a soft shape** from one family: blob, pebble, squircle, pill, tablet, wedge, hexagon, gem, cloud, flower, trefoil, peanut, puff, teardrop, bean, ghost and chat. The shape picker on a bot's page shows these. A bot with no shape set gets one picked by its name, as the page says.
+- **Old picture shapes carry over.** A bot that wore a crown, a megaphone or another picture before wears the soft shape nearest to it (a megaphone becomes chat), without its note being changed. New bots get a soft shape suggested from their role. The pictures stay only for the moment a working face turns into what it works on.
+- **A bolder line**, about 6.5% of the face as in the Holista picture, and eyes a little wider.
+
 ## 0.26.0
 
 Eyes (Tom, 2026-11-30: "vertical elipses. checkout Grok bots animations … optimize our bots to have better look too"), after xAI's design notes on Grok Bot's faces (x.ai/news/designing-grok-bot): simple shapes, expressive eyes, motion that says what the bot is doing.

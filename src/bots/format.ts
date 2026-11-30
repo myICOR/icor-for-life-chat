@@ -308,27 +308,28 @@ export function reorderSections(sections: readonly string[], moved: string, befo
 /* A shape that says the role, from words in the name or description. A first
    suggestion only: the details page lists every shape, and a face left
    unset is picked by the name. */
+/* A role's words suggest one of the bots' soft shapes (0.27.0); the meaning is a hint, not a picture. */
 const FACE_WORDS: Array<[RegExp, string]> = [
-  [/\b(lead|orchestrat|chief|head|boss|main)\w*/i, 'crown'],
-  [/\b(research|search|find|investigat|analy[sz])\w*/i, 'magnifier'],
-  [/\b(financ|money|tax|account|budget|invoice|bank)\w*/i, 'piggy'],
-  [/\b(electric|power|energy)\w*/i, 'bolt'],
-  [/\b(social|marketing|post|tweet|campaign|announce)\w*/i, 'megaphone'],
-  [/\b(mail|inbox|email|letter)\w*/i, 'tray'],
-  [/\b(writ|draft|edit|copy|blog|article)\w*/i, 'nib'],
-  [/\b(review|check|quality|audit)\w*/i, 'stamp'],
-  [/\b(code|develop|engineer|program|build)\w*/i, 'cursor'],
-  [/\b(health|fitness|doctor|medic|sport)\w*/i, 'heart'],
-  [/\b(coach|life|habit|mind|journal)\w*/i, 'leaf'],
-  [/\b(calendar|schedul|plan|meeting)\w*/i, 'calendar'],
-  [/\b(learn|teach|course|study|school)\w*/i, 'mortarboard'],
-  [/\b(support|help|customer|service)\w*/i, 'bubble'],
-  [/\b(home|house|family|garden)\w*/i, 'house'],
-  [/\b(secur|safe|guard|privacy)\w*/i, 'shield'],
-  [/\b(video|film|youtube|record)\w*/i, 'clapper'],
-  [/\b(idea|creativ|brainstorm)\w*/i, 'bulb'],
-  [/\b(data|report|metric|stat|dashboard)\w*/i, 'bars'],
-  [/\b(travel|trip|flight)\w*/i, 'compass'],
+  [/\b(lead|orchestrat|chief|head|boss|main)\w*/i, 'flower'],
+  [/\b(research|search|find|investigat|analy[sz])\w*/i, 'pebble'],
+  [/\b(financ|money|tax|account|budget|invoice|bank)\w*/i, 'bean'],
+  [/\b(electric|power|energy)\w*/i, 'wedge'],
+  [/\b(social|marketing|post|tweet|campaign|announce)\w*/i, 'chat'],
+  [/\b(mail|inbox|email|letter)\w*/i, 'pill'],
+  [/\b(writ|draft|edit|copy|blog|article)\w*/i, 'teardrop'],
+  [/\b(review|check|quality|audit)\w*/i, 'hexagon'],
+  [/\b(code|develop|engineer|program|build)\w*/i, 'squircle'],
+  [/\b(health|fitness|doctor|medic|sport)\w*/i, 'puff'],
+  [/\b(coach|life|habit|mind|journal)\w*/i, 'cloud'],
+  [/\b(calendar|schedul|plan|meeting)\w*/i, 'tablet'],
+  [/\b(learn|teach|course|study|school)\w*/i, 'trefoil'],
+  [/\b(support|help|customer|service)\w*/i, 'chat'],
+  [/\b(home|house|family|garden)\w*/i, 'ghost'],
+  [/\b(secur|safe|guard|privacy)\w*/i, 'gem'],
+  [/\b(video|film|youtube|record)\w*/i, 'pill'],
+  [/\b(idea|creativ|brainstorm)\w*/i, 'blob'],
+  [/\b(data|report|metric|stat|dashboard)\w*/i, 'tablet'],
+  [/\b(travel|trip|flight)\w*/i, 'peanut'],
 ];
 
 export function suggestFace(text: string): string | null {

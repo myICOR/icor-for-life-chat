@@ -12,15 +12,13 @@ import type IcorChatPlugin from '../main';
 import type { Bot } from '../bots/format';
 import { modelFields, voiceFields } from '../bots/format';
 import { BotFace } from '../bots/faceView';
-import { EYE_STYLES, FIGURE_SHAPES } from '../bots/face';
+import { BOT_SHAPES, EYE_STYLES, botShape } from '../bots/face';
 import { SPEED_MAX, SPEED_MIN, VOICE_LANGUAGES, clampSpeed } from '../voice/protocol';
 import type { BotVoice } from '../voice/protocol';
 
 const IMAGE = /\.(png|jpe?g|gif|webp|svg|avif)$/i;
 /* Shapes kept out of the picker: Holista's knot and Jev's squiggle belong to
    those two assistants. A file that names one still draws it. */
-const RESERVED_SHAPES = new Set(['holista', 'squiggle']);
-
 /* Pictures as pictures (Tom, 2026-11-29): each row shows the picture, its name without the extension, the folder it
    is in, and its type as a badge (PNG, SVG). The row is INKLINE's shared picker row (.ink-pick, 1.14.5), so every
    picker in the suite can show its content the same way. Newest first; search still reads the whole path. */
@@ -217,7 +215,8 @@ export class BotDetailsView extends ItemView {
       for (const e of EYE_STYLES) d.addOption(e, e);
       d.setValue(bot.eyes ?? '').onChange((v) => void registry.update(bot, { eyes: v || null }));
     });
-    const shapes = new Setting(root).setName('Shape').setDesc(bot.face ? bot.face : 'Picked by the name');
+    const worn = botShape(bot.name, bot.face);
+    const shapes = new Setting(root).setName('Shape').setDesc(bot.face ? worn : `${worn}, picked by the name`);
     shapes.addButton((b) => b.setButtonText(this.shapesOpen ? 'Hide shapes' : 'Show shapes').onClick(() => {
       this.shapesOpen = !this.shapesOpen;
       this.render();
@@ -225,10 +224,9 @@ export class BotDetailsView extends ItemView {
     if (bot.face) shapes.addButton((b) => b.setButtonText('Let the name pick').onClick(() => void registry.update(bot, { face: null })));
     if (!this.shapesOpen) return;
     const grid = root.createDiv({ cls: 'aic-bot-details__shapes' });
-    for (const shape of FIGURE_SHAPES) {
-      if (RESERVED_SHAPES.has(shape)) continue;
+    for (const shape of BOT_SHAPES) {
       const cell = grid.createEl('button', { cls: 'aic-bot-details__shape', attr: { 'aria-label': shape, title: shape } });
-      if (shape === bot.face) cell.addClass('is-on');
+      if (shape === worn) cell.addClass('is-on');
       this.faces.push(new BotFace(cell, { name: bot.name, shape, eyes: bot.eyes }, 32, 'idle', undefined, { still: true }));
       cell.addEventListener('click', () => void registry.update(bot, { face: shape }));
     }
