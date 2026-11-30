@@ -9,7 +9,7 @@ import {
   botInstructions, leadAgents, agentKey, firstMessagePreamble,
   conversationNotePath, conversationNoteHead, renderTurns, byDay, lastLine, dayOf, chatNotePath, linkMentions, touchedPaths,
   legacyBotFields, legacyMemoryLine, voiceFields, modelFields, newMemoryFile, renderChatNote, handoverText,
-  figureGeometry, FIGURE_SHAPES, blinkOpen, archiveRoot, DEFAULT_SETTINGS, aiFolder,
+  figureGeometry, FIGURE_SHAPES, BOT_SHAPES, botShape, blinkOpen, archiveRoot, DEFAULT_SETTINGS, aiFolder,
 } from './build/pure.mjs';
 
 const bot = (id, fm = {}, body = '') => botFrom(id, `09 AI/Bots/${id}`, fm, body);
@@ -101,12 +101,12 @@ test('a drag gives new orders spaced by ten; a dropped heading moves the section
 });
 
 test('a face is suggested from the role, and every suggestion is a real shape', () => {
-  assert.equal(suggestFace('Researcher: finds sources'), 'magnifier');
-  assert.equal(suggestFace('Tax and accounting'), 'piggy');
-  assert.equal(suggestFace('Electrician'), 'bolt');
+  assert.equal(suggestFace('Researcher: finds sources'), 'pebble');
+  assert.equal(suggestFace('Tax and accounting'), 'bean');
+  assert.equal(suggestFace('Electrician'), 'wedge');
   assert.equal(suggestFace('Nothing to go on'), null);
   for (const text of ['lead', 'research', 'tax', 'electric', 'social', 'inbox', 'write', 'review', 'code', 'health', 'coach', 'calendar', 'course', 'support', 'home', 'security', 'video', 'idea', 'report', 'travel']) {
-    assert.ok(FIGURE_SHAPES.includes(suggestFace(text)), text);
+    assert.ok(BOT_SHAPES.includes(suggestFace(text)), text);
   }
   assert.equal(linkPath('![[a.png|40]]'), 'a.png');
 });
@@ -210,6 +210,24 @@ test('eyes are upright capsules for every bot unless it chose others, with room 
   // A chosen style still wins.
   const w = figureGeometry('Pebble', 'octagon', 80, 'wide').eyes[0];
   assert.ok(w.rx > w.ry);
+});
+
+test('a bot wears a soft shape: its own, the soft one for an old picture shape, or one its name picks', () => {
+  assert.ok(BOT_SHAPES.length >= 15);
+  assert.ok(!BOT_SHAPES.includes('megaphone') && !BOT_SHAPES.includes('holista'));
+  assert.equal(botShape('Quill', 'cloud'), 'cloud');
+  assert.equal(botShape('Holista', 'holista'), 'holista');
+  assert.equal(botShape('Pebble', 'megaphone'), 'chat');
+  assert.equal(botShape('Moss', null), botShape('Moss', null));
+  assert.ok(BOT_SHAPES.includes(botShape('Moss', null)));
+  assert.ok(BOT_SHAPES.includes(botShape('Moss', 'hammer')));
+  for (const shape of [...BOT_SHAPES, 'holista']) {
+    const g = figureGeometry('Pebble', shape, 80);
+    const xs = g.pts.map((p) => p[0]), ys = g.pts.map((p) => p[1]);
+    // fills the box (78 across its longer side) and keeps both eyes inside the outline's box
+    assert.ok(Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) > 76, shape);
+    for (const e of g.eyes) assert.ok(e.x - e.rx > Math.min(...xs) + 4 && e.x + e.rx < Math.max(...xs) - 4 && e.y - e.ry > Math.min(...ys) + 4 && e.y + e.ry < Math.max(...ys) - 4, `${shape} eyes inside`);
+  }
 });
 
 test('a blink shuts fast, opens past full and settles open', () => {
