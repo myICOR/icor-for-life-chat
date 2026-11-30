@@ -2,8 +2,9 @@
  * else; it never imports a provider SDK, only the Provider seam that wraps
  * whichever runtime answers. */
 
-import { FileView, ItemView, MarkdownView, Menu, Notice, Platform, TFile, normalizePath, setIcon, setTooltip } from 'obsidian';
+import { FileView, ItemView, MarkdownView, Menu, Notice, Platform, TFile, addIcon, normalizePath, setIcon, setTooltip } from 'obsidian';
 import type { WorkspaceLeaf } from 'obsidian';
+import { faceIconSvg, hash } from '../bots/face';
 import { VIEW_TYPE_CHAT } from '../constants';
 import { TERMINAL_VIEW_TYPE, handoffUnavailableReason, terminalHoldsSession, terminalInstalled, terminalLeafFor, terminalState } from './handoff';
 import { remoteControlDisplayName } from '../remoteControl/displayName';
@@ -383,7 +384,30 @@ export class ChatView extends ItemView {
   }
 
   override getIcon(): string {
-    return this.botId ? 'bot' : 'messages-square';
+    return this.tabIcon ?? (this.botId ? 'bot' : 'messages-square');
+  }
+
+  /** The icon registered for this bot's tab: its still face, shape and colour (null: the plain bot icon). */
+  private tabIcon: string | null = null;
+
+  /**
+   * The tab shows the bot's own still face in its colour, so a bot's chat is
+   * found by its look (Tom, 2026-11-30). A bot with a picture keeps the plain
+   * icon. The icon id carries the face's look, so a change draws anew.
+   */
+  private paintTabIcon(): void {
+    const bot = this.bot;
+    let id: string | null = null;
+    if (bot && !bot.avatar) {
+      const key = [bot.name, bot.face ?? '', bot.color ?? '', bot.eyes ?? ''].join('|');
+      id = `aic-bot-face-${hash(key).toString(36)}`;
+      addIcon(id, faceIconSvg(bot.name, bot.face, bot.color, bot.eyes));
+    }
+    if (id === this.tabIcon) return;
+    this.tabIcon = id;
+    const leaf = this.leaf as unknown as { updateHeader?: () => void; tabHeaderInnerIconEl?: HTMLElement };
+    if (typeof leaf.updateHeader === 'function') leaf.updateHeader();
+    else if (leaf.tabHeaderInnerIconEl) setIcon(leaf.tabHeaderInnerIconEl, this.getIcon());
   }
 
   /** The bot this tab talks to, as its files say now; null for a plain chat. */
@@ -507,10 +531,12 @@ export class ChatView extends ItemView {
     this.registerEvent(this.plugin.bots.on('renamed', (from: unknown, to: unknown) => {
       if (typeof from === 'string' && typeof to === 'string' && from === this.botId) {
         this.botId = to;
+        this.paintTabIcon();
         this.app.workspace.requestSaveLayout();
       }
     }));
     this.registerEvent(this.plugin.bots.on('changed', () => this.onBotsChanged()));
+    this.paintTabIcon();
     this.paintMentionBots();
     /* THE IN-PANE ROW FIRST, so it is the first child of `.aic-root` and the
        host actions' click handlers exist by the time either surface can
@@ -1325,6 +1351,7 @@ export class ChatView extends ItemView {
         this.botId = id;
         this.renderBotIntro();
         this.paintCallButton();
+        this.paintTabIcon();
       }
     }
     if (state && typeof state === 'object' && 'handover' in state) {
@@ -2364,7 +2391,7 @@ export class ChatView extends ItemView {
     const card = this.stream?.block('aic-mention') ?? this.contentEl.createDiv({ cls: 'aic-mention' });
     const head = card.createDiv({ cls: 'aic-mention__head' });
     const faceEl = head.createDiv({ cls: 'aic-mention__face' });
-    new BotFace(faceEl, { name: bot.name, shape: bot.face, eyes: bot.eyes }, 28, 'work', undefined, { still: true });
+    new BotFace(faceEl, { name: bot.name, shape: bot.face, eyes: bot.eyes, color: bot.color }, 28, 'work', undefined, { still: true });
     head.createDiv({ cls: 'aic-mention__to', text: `To ${bot.name}` });
     const open = head.createEl('button', { cls: 'clickable-icon aic-mention__open', attr: { 'aria-label': `Open ${bot.name}'s chat` } });
     setIcon(open, 'arrow-up-right');
@@ -2499,7 +2526,7 @@ export class ChatView extends ItemView {
     this.contentEl.prepend(bar);
     this.callBar = bar;
     const faceEl = bar.createDiv({ cls: 'aic-call-bar__face' });
-    this.callFace = new BotFace(faceEl, { name: bot.name, shape: bot.face, eyes: bot.eyes }, 40, 'rest', undefined, { still: true });
+    this.callFace = new BotFace(faceEl, { name: bot.name, shape: bot.face, eyes: bot.eyes, color: bot.color }, 40, 'rest', undefined, { still: true });
     const text = bar.createDiv({ cls: 'aic-call-bar__text' });
     text.createDiv({ cls: 'aic-call-bar__name', text: bot.name });
     text.createDiv({ cls: 'aic-call-bar__status', text: 'Connecting…' });
@@ -2573,7 +2600,7 @@ export class ChatView extends ItemView {
         const file = this.app.vault.getAbstractFileByPath(bot.avatar);
         if (file instanceof TFile) faceEl.createEl('img', { attr: { src: this.app.vault.getResourcePath(file), alt: '' } });
       } else {
-        this.botFace = new BotFace(faceEl, { name: bot.name, shape: bot.face, eyes: bot.eyes }, 72, this.plugin.bots.activity.get(bot.id)?.state ?? 'idle', undefined, { still: true });
+        this.botFace = new BotFace(faceEl, { name: bot.name, shape: bot.face, eyes: bot.eyes, color: bot.color }, 72, this.plugin.bots.activity.get(bot.id)?.state ?? 'idle', undefined, { still: true });
       }
       head.createDiv({ cls: 'aic-bot-head__name', text: bot.name });
       if (bot.description) head.createDiv({ cls: 'aic-bot-head__desc', text: bot.description });
@@ -2601,6 +2628,7 @@ export class ChatView extends ItemView {
     if (!this.botId) return;
     this.renderBotIntro();
     this.paintCallButton();
+    this.paintTabIcon();
   }
 
   /* ----------------------------------------------------------- follow-ups */

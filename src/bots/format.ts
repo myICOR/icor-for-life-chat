@@ -58,6 +58,8 @@ export interface Bot {
   /** One of the face shapes; null lets the name pick. */
   face: string | null;
   eyes: string | null;
+  /** Its colour: a hex or a palette name (face.ts BOT_COLOURS); null lets the name pick. */
+  color: string | null;
   /** A picture in the vault instead of the drawn face. */
   avatar: string | null;
   section: string | null;
@@ -145,6 +147,7 @@ export function botFrom(id: string, folder: string, fm: Record<string, unknown> 
     skills: list(f.skills),
     face: str(f.face),
     eyes: str(f.eyes),
+    color: str(f.color),
     avatar: linkPath(f.avatar),
     section: str(f.section),
     pinned: bool(f.pinned),
