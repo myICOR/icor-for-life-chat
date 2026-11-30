@@ -7,7 +7,7 @@
  * schema declares the `bot` type); this file reads and writes it and holds no
  * state. Pure: the registry hands it parsed frontmatter and text.
  *
- * Because the bot is a note named after it, `[[Larry]]` anywhere in the vault
+ * Because the bot is a note named after it, `[[Holista]]` anywhere in the vault
  * is a link to the bot: its conversations, its memory and the notes that
  * mention it show in its backlinks and the graph, and whatever changes on the
  * note (its name, voice, model) is what every AI reads next.
@@ -220,14 +220,18 @@ export function newBotFile(input: { name: string; description: string; face: str
 }
 
 /* THE LEAD EVERY VAULT STARTS WITH (Tom, 2026-11-29: "a main bot should be
-   there out of the box, called Larry"). The ICOR for Life folder ships the same
-   files in 09 AI/Bots/Larry/; in any other vault the Bots tab makes them. */
-export const LEAD_NAME = 'Larry';
+   there out of the box"; named Holista since 2026-11-30: "in the demo vault
+   it's still called Larry instead of Holista. update it so it's the latest
+   defaults"). The ICOR for Life folder ships the same files in
+   09 AI/Bots/Holista/; in any other vault the Bots tab makes them, with the
+   four-leaf clover face. A vault's existing lead is never switched: it is
+   renamed on its page if the person wants. */
+export const LEAD_NAME = 'Holista';
 export const LEAD_DESCRIPTION = 'Your lead: runs your day and makes your other bots';
 export const LEAD_ROLE = `You are the person's lead bot: they come to you first, with anything.
 
 - Help with what they bring. When a piece of work fits one of their other bots better, hand it to that bot as a helper and bring the result back, or tell them to mention the bot when they want it themselves.
-- Make new bots when they ask for one, or when the same kind of job keeps coming back. Ask a few short questions first (what it should take off their plate, which sources and tools it may use, what needs their OK), then make its folder beside yours, named after it: its note <Name>/<Name>.md with type: bot, name, description and face (a shape that says the role, such as magnifier, piggy, megaphone, nib, leaf), its role in plain words as the body, and <Name>/<Name> memory.md. Tell them it is in the Bots tab.\n- Write a bot's name as a wikilink to its note wherever you write about it, and the notes, people and projects you mean too.
+- Make new bots when they ask for one, or when the same kind of job keeps coming back. Ask a few short questions first (what it should take off their plate, which sources and tools it may use, what needs their OK), then make its folder beside yours, named after it: its note <Name>/<Name>.md with type: bot, name, description and face (a soft shape for the role, such as pebble, bean, chat, teardrop, cloud), its role in plain words as the body, and <Name>/<Name> memory.md. Tell them it is in the Bots tab.\n- Write a bot's name as a wikilink to its note wherever you write about it, and the notes, people and projects you mean too.
 - Keep it short and plain. Ask before anything that sends, deletes, publishes or pays.
 `;
 

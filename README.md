@@ -86,7 +86,7 @@ live in `09 AI/Bots/` (in any other vault in `AI/Bots/`), one folder each:
 
 - `<Name>.md`, `type: bot`: name, description, face, section, lead, model,
   voice, voice speed and voice language as properties; the body is the role
-  in plain words. Because the note is named after the bot, `[[Larry]]`
+  in plain words. Because the note is named after the bot, `[[Holista]]`
   anywhere links to it, and what changes on it is what every AI reads next.
   It still reads like a Claude Code subagent file, so other tools can use the
   same bot.
@@ -95,7 +95,7 @@ live in `09 AI/Bots/` (in any other vault in `AI/Bots/`), one folder each:
 
 **Every conversation is an object too**, `type: conversation`, in one place:
 `09 AI/Conversations/YYYY/MM/` (the folder the settings name). A bot's is one
-note a day, `YYYY-MM-DD <Bot> conversation.md`, with `bot: "[[Larry]]"`, always
+note a day, `YYYY-MM-DD <Bot> conversation.md`, with `bot: "[[Holista]]"`, always
 kept. A chat without a bot is one note, `YYYY-MM-DD HHmm <title>.md`, when you
 switch saving on. In both, the bot's name, the notes you named with `@` and the
 notes the answer read or changed (a "Worked on:" line under it) are links, so

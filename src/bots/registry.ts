@@ -364,7 +364,7 @@ export class BotRegistry extends Events {
     return name;
   }
 
-  /** Larry, the lead a vault starts with, role written. Returns his id. */
+  /** Holista, the lead a vault starts with (the clover face, see create), role written. Returns her id. */
   async createLead(): Promise<string> {
     const id = await this.create({ name: LEAD_NAME, description: LEAD_DESCRIPTION });
     const bot = this.byId(id);

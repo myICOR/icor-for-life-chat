@@ -9,7 +9,7 @@ import {
   botInstructions, leadAgents, agentKey, firstMessagePreamble,
   conversationNotePath, conversationNoteHead, renderTurns, byDay, lastLine, dayOf, chatNotePath, linkMentions, touchedPaths,
   legacyBotFields, legacyMemoryLine, voiceFields, modelFields, newMemoryFile, renderChatNote, handoverText,
-  figureGeometry, FIGURE_SHAPES, BOT_SHAPES, botShape, BOT_COLOURS, botColour, homePose, turned, inkOn, faceIconSvg, blinkOpen, archiveRoot, DEFAULT_SETTINGS, aiFolder,
+  LEAD_NAME, LEAD_ROLE, figureGeometry, FIGURE_SHAPES, BOT_SHAPES, botShape, BOT_COLOURS, botColour, homePose, turned, inkOn, faceIconSvg, blinkOpen, archiveRoot, DEFAULT_SETTINGS, aiFolder,
 } from './build/pure.mjs';
 
 const bot = (id, fm = {}, body = '') => botFrom(id, `09 AI/Bots/${id}`, fm, body);
@@ -98,6 +98,12 @@ test('a drag gives new orders spaced by ten; a dropped heading moves the section
   assert.deepEqual([...reorder(['a', 'b', 'c'], 'c', 'a')], [['c', 10], ['a', 20], ['b', 30]]);
   assert.deepEqual([...reorder(['a', 'b'], 'x', null)], [['a', 10], ['b', 20], ['x', 30]]);
   assert.deepEqual(reorderSections(['Home', 'Work', 'Play'], 'Play', 'Home'), ['Play', 'Home', 'Work']);
+});
+
+test('the lead every vault starts with is Holista, and her role names faces that exist', () => {
+  assert.equal(LEAD_NAME, 'Holista');
+  const shapes = /such as ([a-z, ]+)\)/.exec(LEAD_ROLE)[1].split(', ');
+  for (const s of shapes) assert.ok(BOT_SHAPES.includes(s), `${s} is not a bot shape`);
 });
 
 test('a face is suggested from the role, and every suggestion is a real shape', () => {

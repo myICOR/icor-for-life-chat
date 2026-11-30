@@ -3,6 +3,10 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.31.1
+
+- **The lead a vault starts with is Holista** (Tom, 2026-11-30: "in the demo vault it's still called Larry instead of Holista. update it so it's the latest defaults for the plugins"). In a vault without a lead, the Bots tab offers "Meet Holista, your lead" and makes her with the four-leaf clover face (and the marker colour, as every lead without one of its own). A vault's existing lead is left as it is: a lead is renamed on its page, never switched. Her role now names soft shapes that exist (pebble, bean, chat, teardrop, cloud) as face examples, not the old pictures. Comments and examples say Holista.
+
 ## 0.31.0
 
 INKLINER step 5: AI Chat on the INKLINE plugin kit (Tom approved the INKLINER plan's step 5; audit in 08 Workbench/2026-11-30 INKLINER Obsidian audit). A visual move only: every feature works as before.
