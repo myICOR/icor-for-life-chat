@@ -3,6 +3,16 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.28.0
+
+Colour and a turning head (Tom, 2026-11-30: "let me also pick colors and switch from outline to filled color, which would need different eye color, like black. And also make the move in 3D in the directions the eyes are looking like Grok Bot does it", and "the small icon for the tab with the bot chat shows a static version of the bot shape and color").
+
+- **Filled faces.** A bot is its shape filled in its colour, with ink eyes (INKLINE's ink with a touch of the colour). A marker ring shows only when it needs you.
+- **Pick a colour** on a bot's page from twelve swatches (orange, red, pink, purple, blue, sky, teal, green, yellow, brown, slate, paper) or any colour. It is the bot note's new `color` property. Without one, the name picks a colour. Holista is paper.
+- **A head that turns in 3D.** In the Bots sidebar the whole face turns toward where it looks, Grok Bot's way: the shape is a gently domed plate seen in perspective, so the side turning away shortens and the front slides round. The eyes ride on it, and the face rolls a little. Still faces rest in a pose of their own.
+- **The bot's face on its tab.** A bot's chat tab shows its still face in its colour instead of the robot icon, so you tell bots apart at a glance. A bot with a picture keeps the plain icon.
+- The thought cloud and the work trail are finer, to sit with the bolder faces.
+
 ## 0.27.0
 
 Shapes (Tom, 2026-11-30, on a four-lobed Holista from the INKLINE × Raycast work: "I like better than the venn diagram version. for all the others, I'd like similar shapes").

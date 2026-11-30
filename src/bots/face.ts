@@ -197,6 +197,88 @@ Object.assign(S, SOFT);
  * 2026-11-30 from Tom's picture; the Venn knot was 0.25.0's). */
 S.holista = () => [softUnion(ring(4, 0.56, 0.6, Math.PI / 4), 40), [0, 0, 0.58], 1.2];
 
+/* ---------- colour and pose (0.28.0) ----------
+ * Tom, 2026-11-30: "let me also pick colors and switch from outline to
+ * filled color, which would need different eye color, like black. And also
+ * make the move in 3D in the directions the eyes are looking like Grok Bot
+ * does it." A face is a filled shape in its bot's colour with ink eyes. */
+/** The colours a bot can pick, by name. Warm-leaning so they sit with INKLINE's ink and paper; the marker stays the one accent. */
+export const BOT_COLOURS: ReadonlyArray<readonly [string, string]> = [
+  ['orange', '#F29B38'], ['red', '#E5484D'], ['pink', '#E2559E'], ['purple', '#8E62F0'],
+  ['blue', '#3F7FEE'], ['sky', '#4DAEE0'], ['teal', '#26AFA2'], ['green', '#46B47E'],
+  ['yellow', '#EEC04F'], ['brown', '#9A6B45'], ['slate', '#737985'], ['paper', '#F2EFE8'],
+];
+/** A bot's colour: a hex it chose, a palette name, or one its name picks (Holista's lobes are paper). */
+export function botColour(name: string, color: string | null | undefined, shape?: string | null): string {
+  const c = (color ?? '').trim();
+  if (/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(c)) return c;
+  const named = BOT_COLOURS.find(([n]) => n === c.toLowerCase());
+  if (named) return named[1];
+  if (shape === 'holista') return '#F2EFE8';
+  // Any colour but paper, spread evenly over names.
+  return BOT_COLOURS[Math.floor(rng(name || 'bot', 11)() * (BOT_COLOURS.length - 1))]![1];
+}
+/** How a face rests when it is not looking anywhere: a gaze (-1..1 each way) and a roll in degrees, its own. */
+export function homePose(name: string): { gx: number; gy: number; roll: number } {
+  const r = rng(name || 'bot', 5);
+  return { gx: (r() * 2 - 1) * 0.35, gy: -0.3 + r() * 0.38, roll: (r() * 2 - 1) * 9 };
+}
+/**
+ * A point of the face (in its 100 box) on a head turned toward a gaze: the
+ * face is a gently domed plate, turned by `lx` (left/right) and `ly`
+ * (up/down) and seen in perspective, so the side turning away shortens and
+ * the front slides round. Returns the point and how much it is scaled there.
+ */
+export function turned(p: Pt, lx: number, ly: number): [number, number, number] {
+  const yaw = lx * 0.46, pitch = ly * 0.34, R = 48;
+  const px = p[0] - 50, py = p[1] - 50;
+  const pz = Math.sqrt(Math.max(0, R * R - px * px - py * py)) * 0.5;
+  const x1 = px * Math.cos(yaw) + pz * Math.sin(yaw), z1 = -px * Math.sin(yaw) + pz * Math.cos(yaw);
+  const y2 = py * Math.cos(pitch) + z1 * Math.sin(pitch), z2 = -py * Math.sin(pitch) + z1 * Math.cos(pitch);
+  // Perspective relative to the face at rest, so a face looking straight ahead is drawn exactly as it is.
+  const k = 240 / (240 - (z2 - pz));
+  return [50 + x1 * k, 50 + y2 * k, k];
+}
+
+/** Where an eye sits on a face turned toward (`lx`, `ly`), and its half width and height; `k` is its own scale, `open` below 1 a blink. */
+export function eyeAt(e: FigureEye, side: -1 | 1, lx: number, ly: number, k: number, open = 1): { x: number; y: number; w: number; h: number; lean: number } {
+  const away = Math.max(0, side * lx);
+  const [x, y, s] = turned([e.x + lx * e.r * 0.55 * (1 - 0.35 * away), e.y + ly * e.r * 0.45], lx, ly);
+  let w = e.rx * k * s * (1 - 0.3 * away);
+  let h = e.ry * k * s * (1 - 0.1 * Math.abs(ly));
+  if (open < 1) {
+    // Shut: the capsule squashes to a short flat line and widens a little.
+    h = Math.max(w * 0.42, h * open);
+    w *= 1 + 0.15 * (1 - open);
+  } else {
+    h *= open;
+  }
+  return { x, y, w, h, lean: lx * 7 };
+}
+
+/** Ink for the eyes on a colour: INKLINE's ink with a little of the colour in it. */
+export function inkOn(hex: string): string {
+  const full = hex.length === 4 ? '#' + [...hex.slice(1)].map((c) => c + c).join('') : hex;
+  const c = [1, 3, 5].map((i) => parseInt(full.slice(i, i + 2), 16));
+  const ink = [9, 10, 12];
+  return '#' + c.map((v, i) => Math.round(ink[i]! * 0.84 + v * 0.16).toString(16).padStart(2, '0')).join('');
+}
+
+/** A bot's still face as the inside of an icon (`addIcon`, a 100 box): its shape in its colour, its eyes in ink, in its own pose. */
+export function faceIconSvg(name: string, face: string | null | undefined, color: string | null | undefined, eyes?: string | null): string {
+  const shape = botShape(name, face);
+  const g = figureGeometry(name, shape, 24, eyes ?? null);
+  const fill = botColour(name, color, shape), ink = inkOn(fill);
+  const { gx, gy, roll } = homePose(name);
+  const d = dPath(g.pts.map((p) => { const q = turned(p, gx, gy); return [q[0], q[1]] as Pt; }));
+  const eyeEls = g.eyes.map((e, i) => {
+    const a = eyeAt(e, i ? 1 : -1, gx, gy, e.scale);
+    const r = e.square ? 0.6 : Math.min(a.w, a.h);
+    return `<rect x="${(-a.w).toFixed(2)}" y="${(-a.h).toFixed(2)}" width="${(2 * a.w).toFixed(2)}" height="${(2 * a.h).toFixed(2)}" rx="${r.toFixed(2)}" fill="${ink}" stroke="none" transform="translate(${a.x.toFixed(2)} ${a.y.toFixed(2)}) rotate(${a.lean.toFixed(2)})"/>`;
+  }).join('');
+  return `<g transform="rotate(${roll.toFixed(2)} 50 50)"><path d="${d}" fill="${fill}" stroke="none"/>${eyeEls}</g>`;
+}
+
 /** The shapes a bot can wear, in the order the picker shows them (holista and squiggle are Holista's and Jev's). */
 export const BOT_SHAPES: string[] = Object.keys(SOFT);
 const RESERVED = new Set(['holista', 'squiggle']);

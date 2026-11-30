@@ -9,7 +9,7 @@ import {
   botInstructions, leadAgents, agentKey, firstMessagePreamble,
   conversationNotePath, conversationNoteHead, renderTurns, byDay, lastLine, dayOf, chatNotePath, linkMentions, touchedPaths,
   legacyBotFields, legacyMemoryLine, voiceFields, modelFields, newMemoryFile, renderChatNote, handoverText,
-  figureGeometry, FIGURE_SHAPES, BOT_SHAPES, botShape, blinkOpen, archiveRoot, DEFAULT_SETTINGS, aiFolder,
+  figureGeometry, FIGURE_SHAPES, BOT_SHAPES, botShape, BOT_COLOURS, botColour, homePose, turned, inkOn, faceIconSvg, blinkOpen, archiveRoot, DEFAULT_SETTINGS, aiFolder,
 } from './build/pure.mjs';
 
 const bot = (id, fm = {}, body = '') => botFrom(id, `09 AI/Bots/${id}`, fm, body);
@@ -228,6 +228,32 @@ test('a bot wears a soft shape: its own, the soft one for an old picture shape, 
     assert.ok(Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) > 76, shape);
     for (const e of g.eyes) assert.ok(e.x - e.rx > Math.min(...xs) + 4 && e.x + e.rx < Math.max(...xs) - 4 && e.y - e.ry > Math.min(...ys) + 4 && e.y + e.ry < Math.max(...ys) - 4, `${shape} eyes inside`);
   }
+});
+
+test('a bot has a colour: its own hex, a palette name, or one its name picks; eyes are ink on it', () => {
+  assert.equal(botColour('Quill', '#12abef'), '#12abef');
+  assert.equal(botColour('Quill', 'teal'), BOT_COLOURS.find(([n]) => n === 'teal')[1]);
+  assert.equal(botColour('Quill', null), botColour('Quill', null));
+  assert.ok(BOT_COLOURS.some(([, hex]) => hex === botColour('Moss', 'not-a-colour')));
+  assert.equal(botColour('Holista', null, 'holista'), '#F2EFE8');
+  assert.match(inkOn('#F29B38'), /^#[0-9a-f]{6}$/);
+  assert.ok(parseInt(inkOn('#F2EFE8').slice(1, 3), 16) < 60, 'ink stays dark on paper');
+});
+
+test('a face turns toward its look in 3D and is drawn exactly as it is when it looks straight ahead', () => {
+  for (const p of [[50, 50], [12, 40], [88, 70], [50, 11]]) {
+    const [x, y, k] = turned(p, 0, 0);
+    assert.ok(Math.abs(x - p[0]) < 1e-9 && Math.abs(y - p[1]) < 1e-9 && Math.abs(k - 1) < 1e-9);
+  }
+  // looking right: the middle slides right, the right edge comes in (it turns away)
+  assert.ok(turned([50, 50], 1, 0)[0] > 55);
+  assert.ok(turned([90, 50], 1, 0)[0] < 90);
+  assert.ok(turned([50, 50], 0, 1)[1] > 54);
+  const h = homePose('Quill');
+  assert.ok(Math.abs(h.gx) <= 0.35 && Math.abs(h.roll) <= 9);
+  const svg = faceIconSvg('Quill', 'cloud', 'blue');
+  assert.match(svg, /fill="#3F7FEE"/);
+  assert.equal((svg.match(/<rect /g) ?? []).length, 2);
 });
 
 test('a blink shuts fast, opens past full and settles open', () => {

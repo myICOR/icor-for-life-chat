@@ -23,7 +23,7 @@
  * with reduced motion nothing moves. One animation loop serves every face; it
  * draws nothing for a face that is not on screen and sleeps when none is. */
 
-import { botShape, figureGeometry, trembled, tearPath, dPath, type Pt, type FigureGeometry } from './face';
+import { botColour, botShape, eyeAt, figureGeometry, homePose, turned, trembled, tearPath, dPath, type Pt, type FigureGeometry } from './face';
 
 export type FaceState = 'idle' | 'rest' | 'work' | 'think' | 'need' | 'happy' | 'confused' | 'angry' | 'sad';
 
@@ -32,6 +32,8 @@ export interface FaceSpec {
   name: string;
   shape?: string | null;
   eyes?: string | null;
+  /** Its colour: a hex or a palette name; null lets the name pick. */
+  color?: string | null;
 }
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -85,6 +87,8 @@ interface Live {
   gx: Spring;
   gy: Spring;
   glanceAt: number;
+  /** Where it rests: its own gaze and roll. */
+  home: { gx: number; gy: number; roll: number };
   /** Blinks: the start times still to come (seconds), the next one, and a seeded random. */
   blinks: number[];
   blinkAt: number;
@@ -137,7 +141,6 @@ function frame(f: Live, dt: number): void {
   /* THE MORPH: every point eases toward its place in the goal shape (the
      shapes share 192 points, aligned so the line does not twist), and the
      line is home again once it gets there. */
-  let morphing = false;
   if (f.goal) {
     const k = 1 - Math.exp(-dt * 6);
     let most = 0;
@@ -149,10 +152,10 @@ function frame(f: Live, dt: number): void {
       f.cur[i] = c;
       most = Math.max(most, Math.abs(t[0] - c[0]) + Math.abs(t[1] - c[1]));
     }
-    morphing = most > 0.02;
-    if (!morphing && f.goal === g.pts) f.goal = null;
+    if (most <= 0.02 && f.goal === g.pts) f.goal = null;
   }
   const line = f.cur;
+  let drawn: Pt[] = line;
   // The line: needs you pulses into the marker and trembles with it; angry trembles; a restless figure shivers a little.
   let strength = x === 'angry' ? 1 : g.restless && x !== 'rest' ? 0.25 : 0;
   if (x === 'need') {
@@ -180,16 +183,12 @@ function frame(f: Live, dt: number): void {
       jit[i] = cur;
       most = Math.max(most, Math.abs(cur[0]) + Math.abs(cur[1]));
     }
-    f.ln.setAttribute('d', dPath(line.map((p, i) => [p[0] + (jit[i]?.[0] ?? 0), p[1] + (jit[i]?.[1] ?? 0)] as Pt)));
-    if (strength <= 0.001 && most < 0.02) {
-      f.jit = null;
-      f.ln.setAttribute('d', dPath(line));
-    }
-  } else if (morphing || f.goal) {
-    f.ln.setAttribute('d', dPath(line));
+    drawn = line.map((p, i) => [p[0] + (jit[i]?.[0] ?? 0), p[1] + (jit[i]?.[1] ?? 0)] as Pt);
+    if (strength <= 0.001 && most < 0.02) f.jit = null;
   }
   // The marker laps the line while working, and the eyes follow it.
   let target: Pt | null = null;
+  let tail: Pt[] | null = null;
   if (x === 'work') {
     f.phase = (f.phase + dt * 0.28) % 1;
     const n = line.length;
@@ -199,18 +198,16 @@ function frame(f: Live, dt: number): void {
     const p = at(line, i0);
     const q = at(line, i0 + 1);
     const m: Pt = [p[0] + (q[0] - p[0]) * fr, p[1] + (q[1] - p[1]) * fr];
-    f.mk.setAttribute('cx', String(m[0]));
-    f.mk.setAttribute('cy', String(m[1]));
     const tl: Pt[] = [];
     for (let k = 18; k >= 0; k--) tl.push(at(line, i0 - k));
     tl.push(m);
-    f.tail.setAttribute('d', dPath(tl, false));
+    tail = tl;
     target = m;
   }
   const deep = x === 'think' && (f.t + g.phase * 7.5) % 7.5 > 5;
   f.fig.classList.toggle('deep', deep);
   const a = 1 - Math.exp(-dt * 12);
-  const tilt = x === 'confused' ? Math.sin(f.t * 1.7) * 6 : deep ? -5 : 0;
+  const tilt = f.home.roll * (x === 'work' ? 0.4 : 1) + (x === 'confused' ? Math.sin(f.t * 1.7) * 6 : deep ? -5 : 0);
   f.tilt += (tilt - f.tilt) * a;
   let bob = 0;
   if (x === 'happy') {
@@ -251,8 +248,8 @@ function frame(f: Live, dt: number): void {
     // A glance: jump to a new spot now and then, hold it, often come back to the middle.
     if (f.t >= f.glanceAt) {
       const home = f.rand() < 0.35;
-      f.gx.t = home ? (f.rand() - 0.5) * 0.3 : (f.rand() * 2 - 1);
-      f.gy.t = home ? (f.rand() - 0.5) * 0.2 : (f.rand() * 1.3 - 0.7);
+      f.gx.t = home ? f.home.gx + (f.rand() - 0.5) * 0.2 : (f.rand() * 2 - 1);
+      f.gy.t = home ? f.home.gy + (f.rand() - 0.5) * 0.15 : (f.rand() * 1.3 - 0.7);
       f.glanceAt = f.t + 1.2 + f.rand() * 2.8;
     }
     gx = f.gx.t;
@@ -274,35 +271,40 @@ function frame(f: Live, dt: number): void {
   }
   const lx = Math.max(-1.2, Math.min(1.2, f.gx.x));
   const ly = Math.max(-1.2, Math.min(1.2, f.gy.x));
-  const lean = lx * 7;
-  f.eyes.forEach((node, i) => {
+  // The whole face turns toward the look (the outline, the marker and the eyes), Grok Bot's way.
+  f.ln.setAttribute('d', dPath(drawn.map((p) => { const q = turned(p, lx, ly); return [q[0], q[1]] as Pt; })));
+  if (tail && target) {
+    const m = turned(target, lx, ly);
+    f.mk.setAttribute('cx', m[0].toFixed(2));
+    f.mk.setAttribute('cy', m[1].toFixed(2));
+    f.tail.setAttribute('d', dPath(tail.map((p) => { const q = turned(p, lx, ly); return [q[0], q[1]] as Pt; }), false));
+  }
+  f.eyes.forEach((_, i) => {
     const e = g.eyes[i as 0 | 1];
     const scale = (x === 'need' ? 1.2 : x === 'confused' ? (i ? 0.78 : 1.18) : 1) * e.scale;
-    const k = (f.k[i] ?? 1) + (scale - (f.k[i] ?? 1)) * a;
-    f.k[i] = k;
-    /* Depth: the eye on the side the face turns to narrows and moves less
-       (it goes round the head); looking up or down shortens both a little. */
-    const side = i ? 1 : -1;
-    const away = Math.max(0, side * lx);
-    const dx = lx * e.r * 1.3 * (1 - 0.35 * away);
-    const dy = ly * e.r * 0.9;
-    let w = e.rx * k * (1 - 0.38 * away);
-    let h = e.ry * k * (1 - 0.12 * Math.abs(ly));
-    if (open < 1) {
-      // Shut: the capsule squashes to a short flat line and widens a little.
-      h = Math.max(w * 0.42, h * open);
-      w *= 1 + 0.15 * (1 - open);
-    } else {
-      h *= open;
-    }
-    node.setAttribute('transform', `translate(${(e.x + dx).toFixed(2)} ${(e.y + dy).toFixed(2)}) rotate(${lean.toFixed(2)})`);
-    const pu = f.pus[i];
+    f.k[i] = (f.k[i] ?? 1) + (scale - (f.k[i] ?? 1)) * a;
+  });
+  placeEyes(g, f.eyes, f.pus, lx, ly, open, f.k);
+}
+
+/**
+ * The eyes on a face turned toward (`lx`, `ly`): each sits where the turned
+ * surface carries it, a little further along the look, leans into it, and the
+ * one on the side the face turns to narrows (it goes round the head). `open`
+ * below 1 is a blink; `k` is each eye's own scale.
+ */
+function placeEyes(g: FigureGeometry, eyes: SVGGElement[], pus: SVGRectElement[], lx: number, ly: number, open: number, k: readonly number[]): void {
+  eyes.forEach((node, i) => {
+    const e = g.eyes[i as 0 | 1];
+    const a = eyeAt(e, i ? 1 : -1, lx, ly, k[i] ?? e.scale, open);
+    node.setAttribute('transform', `translate(${a.x.toFixed(2)} ${a.y.toFixed(2)}) rotate(${a.lean.toFixed(2)})`);
+    const pu = pus[i];
     if (pu && !e.square) {
-      pu.setAttribute('x', (-w).toFixed(2));
-      pu.setAttribute('y', (-h).toFixed(2));
-      pu.setAttribute('width', (2 * w).toFixed(2));
-      pu.setAttribute('height', (2 * h).toFixed(2));
-      pu.setAttribute('rx', Math.min(w, h).toFixed(2));
+      pu.setAttribute('x', (-a.w).toFixed(2));
+      pu.setAttribute('y', (-a.h).toFixed(2));
+      pu.setAttribute('width', (2 * a.w).toFixed(2));
+      pu.setAttribute('height', (2 * a.h).toFixed(2));
+      pu.setAttribute('rx', Math.min(a.w, a.h).toFixed(2));
     }
   });
 }
@@ -396,11 +398,13 @@ export class BotFace {
 
   constructor(parent: HTMLElement, spec: FaceSpec, readonly size: number, state: FaceState = 'idle', title?: string, opts: { still?: boolean } = {}) {
     this.still = opts.still === true;
-    this.g = figureGeometry(spec.name, botShape(spec.name, spec.shape), size, spec.eyes ?? null);
+    const shape = botShape(spec.name, spec.shape);
+    this.g = figureGeometry(spec.name, shape, size, spec.eyes ?? null);
+    this.home = homePose(spec.name);
     const g = this.g;
     const roomy = size >= 40 && !this.still;
     this.root = el('svg', { class: `aic-face${this.still ? ' is-still' : ''}`, viewBox: '0 0 100 100', width: size, height: size });
-    this.root.setCssProps({ '--aic-face-sw': `${g.sw}px` });
+    this.root.setCssProps({ '--aic-face-sw': `${g.sw}px`, '--aic-face-fill': botColour(spec.name, spec.color, shape) });
     if (title) {
       this.root.setAttribute('role', 'img');
       this.root.setAttribute('aria-label', title);
@@ -437,7 +441,20 @@ export class BotFace {
     el('circle', { class: 'aic-face__mk', r: g.small ? 7 : 3.6, cx: e0.x, cy: e0.y }, this.fig);
     parent.appendChild(this.root);
     this.state = 'idle';
+    this.rest();
     this.setState(state);
+  }
+
+  /** Where it rests: its own pose, eyes open, its line as it is (or as what it works on). */
+  private readonly home: { gx: number; gy: number; roll: number };
+
+  /** The face drawn at rest in its own pose: what a still face shows, and where a moving one starts and ends. */
+  private rest(): void {
+    const { gx, gy, roll } = this.home;
+    const line = this.subjectPts ?? this.g.pts;
+    this.fig.setAttribute('transform', `rotate(${roll.toFixed(2)} 50 50)`);
+    this.fig.querySelector<SVGPathElement>('.aic-face__ln')?.setAttribute('d', dPath(line.map((p) => { const q = turned(p, gx, gy); return [q[0], q[1]] as Pt; })));
+    placeEyes(this.g, Array.from(this.fig.querySelectorAll<SVGGElement>('.aic-face__eye')), Array.from(this.fig.querySelectorAll<SVGRectElement>('.aic-face__pu')), gx, gy, 1, this.g.eyes.map((e) => e.scale));
   }
 
   /** What the bot is doing. A small face shows only rest and needs-you. */
@@ -465,14 +482,15 @@ export class BotFace {
       px: this.size,
       t: this.g.phase * 10,
       phase: this.g.phase,
-      gx: spring(0),
-      gy: spring(0),
+      gx: spring(this.home.gx),
+      gy: spring(this.home.gy),
+      home: this.home,
       glanceAt: this.g.phase * 10 + 0.8 + this.g.phase * 2,
       blinks: [],
       blinkAt: this.g.phase * 10 + 1.5 + this.g.phase * 4,
       rand: seeded(this.g.phase),
       k: this.g.eyes.map((e) => e.scale),
-      tilt: 0,
+      tilt: this.home.roll,
       needT: this.g.phase * 1.9,
       jclock: 0,
       jit: null,
@@ -494,11 +512,10 @@ export class BotFace {
     this.subject = shape;
     this.subjectPts = shape ? alignShape(this.g.pts, figureGeometry(`${shape}:${this.size}`, shape, this.size).pts) : null;
     this.fig.classList.toggle('is-morphed', shape !== null);
-    const ln = this.fig.querySelector<SVGPathElement>('.aic-face__ln');
     if (this.live) {
       this.live.goal = this.subjectPts ?? this.g.pts;
     } else {
-      ln?.setAttribute('d', this.subjectPts ? dPath(this.subjectPts) : this.g.d);
+      this.rest();
     }
   }
 
@@ -506,22 +523,8 @@ export class BotFace {
     if (!this.live) return;
     live.delete(this.live);
     this.live = null;
-    this.fig.removeAttribute('transform');
-    // The eyes go back to their places and sizes.
-    this.fig.querySelectorAll<SVGGElement>('.aic-face__eye').forEach((node, i) => {
-      const e = this.g.eyes[i as 0 | 1];
-      node.setAttribute('transform', `translate(${e.x} ${e.y}) scale(${e.scale})`);
-      const pu = node.querySelector<SVGRectElement>('.aic-face__pu');
-      if (pu && !e.square) {
-        pu.setAttribute('x', String(-e.rx));
-        pu.setAttribute('y', String(-e.ry));
-        pu.setAttribute('width', String(2 * e.rx));
-        pu.setAttribute('height', String(2 * e.ry));
-        pu.setAttribute('rx', String(Math.min(e.rx, e.ry)));
-      }
-    });
+    this.rest();
     const ln = this.fig.querySelector<SVGPathElement>('.aic-face__ln');
-    ln?.setAttribute('d', this.subjectPts ? dPath(this.subjectPts) : this.g.d);
     ln?.setCssProps({ '--aic-face-need': '0%' });
   }
 

@@ -94,7 +94,7 @@ export * from '../src/safety/secrets';
 export * from '../src/bots/format';
 export * from '../src/bots/instructions';
 export * from '../src/bots/conversation';
-export { figureGeometry, FIGURE_SHAPES, BOT_SHAPES, botShape, EYE_STYLES } from '../src/bots/face';
+export { figureGeometry, FIGURE_SHAPES, BOT_SHAPES, botShape, EYE_STYLES, BOT_COLOURS, botColour, homePose, turned, inkOn, faceIconSvg } from '../src/bots/face';
 export { aiFolder } from '../src/vault/databases';
 /* Voice calls (0.19): the relay prompt, the agent, the socket messages, the
  * PCM conversions and what the voice says of an answer - all pure. */

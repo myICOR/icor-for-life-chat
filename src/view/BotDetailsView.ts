@@ -12,7 +12,7 @@ import type IcorChatPlugin from '../main';
 import type { Bot } from '../bots/format';
 import { modelFields, voiceFields } from '../bots/format';
 import { BotFace } from '../bots/faceView';
-import { BOT_SHAPES, EYE_STYLES, botShape } from '../bots/face';
+import { BOT_COLOURS, BOT_SHAPES, EYE_STYLES, botColour, botShape } from '../bots/face';
 import { SPEED_MAX, SPEED_MIN, VOICE_LANGUAGES, clampSpeed } from '../voice/protocol';
 import type { BotVoice } from '../voice/protocol';
 
@@ -149,7 +149,7 @@ export class BotDetailsView extends ItemView {
       const file = avatar;
       faceEl.createEl('img', { cls: 'aic-bots__avatar', attr: { src: this.app.vault.getResourcePath(file), alt: '' } });
     } else {
-      this.faces.push(new BotFace(faceEl, { name: bot.name, shape: bot.face, eyes: bot.eyes }, 96, registry.activity.get(bot.id)?.state ?? 'idle', bot.name, { still: true }));
+      this.faces.push(new BotFace(faceEl, { name: bot.name, shape: bot.face, eyes: bot.eyes, color: bot.color }, 96, registry.activity.get(bot.id)?.state ?? 'idle', bot.name, { still: true }));
     }
     head.createDiv({ cls: 'aic-bot-details__name', text: bot.name });
     if (bot.lead) head.createDiv({ cls: 'aic-bot-details__tag', text: 'Lead' });
@@ -210,6 +210,19 @@ export class BotDetailsView extends ItemView {
     if (bot.avatar) pic.addButton((b) => b.setButtonText('Use the drawn face').onClick(() => void registry.update(bot, { avatar: null })));
     if (bot.avatar) return;
 
+    // Colour (Tom, 2026-11-30: "let me also pick colors"): a swatch, any colour, or the one the name picks.
+    const current = botColour(bot.name, bot.color, botShape(bot.name, bot.face));
+    const colour = new Setting(root).setName('Colour').setDesc(bot.color ? (BOT_COLOURS.find(([, hex]) => hex.toLowerCase() === current.toLowerCase())?.[0] ?? current) : 'Picked by the name');
+    const swatches = colour.controlEl.createDiv({ cls: 'aic-bot-details__swatches' });
+    for (const [name, hex] of BOT_COLOURS) {
+      const sw = swatches.createEl('button', { cls: 'aic-bot-details__swatch', attr: { 'aria-label': name, title: name } });
+      sw.setCssProps({ '--aic-swatch': hex });
+      if (hex.toLowerCase() === current.toLowerCase()) sw.addClass('is-on');
+      sw.addEventListener('click', () => void registry.update(bot, { color: name }));
+    }
+    colour.addColorPicker((c) => c.setValue(current).onChange((v) => void registry.update(bot, { color: v })));
+    if (bot.color) colour.addExtraButton((b) => b.setIcon('rotate-ccw').setTooltip('Let the name pick').onClick(() => void registry.update(bot, { color: null })));
+
     new Setting(root).setName('Eyes').addDropdown((d) => {
       d.addOption('', 'Picked by the name');
       for (const e of EYE_STYLES) d.addOption(e, e);
@@ -227,7 +240,7 @@ export class BotDetailsView extends ItemView {
     for (const shape of BOT_SHAPES) {
       const cell = grid.createEl('button', { cls: 'aic-bot-details__shape', attr: { 'aria-label': shape, title: shape } });
       if (shape === worn) cell.addClass('is-on');
-      this.faces.push(new BotFace(cell, { name: bot.name, shape, eyes: bot.eyes }, 32, 'idle', undefined, { still: true }));
+      this.faces.push(new BotFace(cell, { name: bot.name, shape, eyes: bot.eyes, color: bot.color }, 32, 'idle', undefined, { still: true }));
       cell.addEventListener('click', () => void registry.update(bot, { face: shape }));
     }
   }
