@@ -1,6 +1,8 @@
 # Contributing
 
-This repository holds each release of ICOR AI Chat as published: the source as it ships, one snapshot per release. The plugin is developed in a private repository, so a pull request here is read as a suggestion and, if taken, carried over by us with credit. Bugs and ideas are welcome as issues. Everything in this repository is under the PolyForm Shield License 1.0.0 (see `LICENSE`), held by Paperless Movement, S.L. Contributions come in under the same terms as the project, the PolyForm
+This repository holds each release of ICOR AI Chat as published: the source as it ships, one snapshot per release. The plugin is developed in a private repository, so a pull request here is read as a suggestion and, if taken, carried over by us with credit. Bugs and ideas are welcome as issues. Everything in this repository is under the
+PolyForm Shield License 1.0.0 (see `LICENSE`), held by Paperless Movement,
+S.L. Contributions come in under the same terms as the project, the PolyForm
 Shield License 1.0.0, with a DCO sign-off on every commit: what comes in is
 licensed exactly as what goes out. There is no contributor licence agreement
 to sign. Changes contributed from outside before 0.31.2 keep their MIT
