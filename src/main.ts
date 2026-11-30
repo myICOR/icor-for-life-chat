@@ -1005,7 +1005,7 @@ export default class IcorChatPlugin extends Plugin {
   /**
    * A NEW BOT GOES THROUGH THE LEAD (Tom, 2026-11-29): its chat opens with the
    * request typed in, and the lead asks its questions and makes the files.
-   * A vault without a lead gets Larry first.
+   * A vault without a lead gets Holista first.
    */
   async newBotViaLead(section?: string | null): Promise<void> {
     let lead = this.bots.lead;
@@ -1017,7 +1017,7 @@ export default class IcorChatPlugin extends Plugin {
     await this.openBot(lead.id, section ? `I'd like a new bot in my ${section} section: ` : "I'd like a new bot: ");
   }
 
-  /** Larry, made in a vault that has no lead yet, and his chat opened. */
+  /** Holista, made in a vault that has no lead yet, and her chat opened. */
   async meetTheLead(): Promise<void> {
     const id = this.bots.lead?.id ?? (await this.bots.createLead());
     await this.openBot(id);

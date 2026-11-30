@@ -15,7 +15,7 @@ import { ItemView, Menu, Modal, Setting, TFile, setIcon, setTooltip } from 'obsi
 import type { WorkspaceLeaf } from 'obsidian';
 import { INK_PLUGIN_ATTR, INK_PLUGIN_NAME, VIEW_TYPE_BOTS } from '../constants';
 import type IcorChatPlugin from '../main';
-import { groupBots, reorder, reorderSections } from '../bots/format';
+import { LEAD_NAME, groupBots, reorder, reorderSections } from '../bots/format';
 import type { Bot } from '../bots/format';
 import { BotFace } from '../bots/faceView';
 
@@ -99,7 +99,7 @@ export class NewBotModal extends Modal {
       });
     }
     const name = new Setting(this.contentEl).setName('Name').addText((t) => {
-      t.setPlaceholder(first ? 'For example: Larry' : 'For example: Researcher').onChange((v) => (this.name = v));
+      t.setPlaceholder(first ? 'For example: Holista' : 'For example: Researcher').onChange((v) => (this.name = v));
       window.setTimeout(() => t.inputEl.focus(), 0);
     });
     name.settingEl.addClass('aic-setting-stack');
@@ -188,17 +188,17 @@ export class BotsView extends ItemView {
     if (!groups.lead && registry.bots.length === 0) {
       const empty = root.createDiv({ cls: 'aic-bots__empty' });
       empty.createDiv({ cls: 'aic-bots__empty-line', text: 'No bots yet.' });
-      empty.createDiv({ cls: 'aic-bots__empty-hand', text: `They live in ${registry.root}, one folder each. Larry, your lead, makes the others with you.` });
-      const start = empty.createEl('button', { cls: 'mod-cta', text: 'Meet Larry, your lead' });
+      empty.createDiv({ cls: 'aic-bots__empty-hand', text: `They live in ${registry.root}, one folder each. Holista, your lead, makes the others with you.` });
+      const start = empty.createEl('button', { cls: 'mod-cta', text: `Meet ${LEAD_NAME}, your lead` });
       start.addEventListener('click', () => void this.plugin.meetTheLead());
       return;
     }
 
     if (groups.lead) this.renderLead(root, groups.lead);
     else {
-      // The lead is not chosen from the others: a vault without one meets Larry.
+      // The lead is not chosen from the others: a vault without one meets Holista.
       const none = root.createDiv({ cls: 'aic-bots__nolead' });
-      const meet = none.createEl('button', { cls: 'mod-cta', text: 'Meet Larry, your lead' });
+      const meet = none.createEl('button', { cls: 'mod-cta', text: `Meet ${LEAD_NAME}, your lead` });
       meet.addEventListener('click', () => void this.plugin.meetTheLead());
     }
 

@@ -1,11 +1,11 @@
 /* CONVERSATIONS, AS OBJECTS (0.22): one kind of note for every conversation,
  * with a bot or without, in the conversations folder (`09 AI/Conversations`
  * in ICOR for Life), by year and month. `type: conversation`, its date, and
- * for a bot `bot: "[[Larry]]"`, so the bot, the notes it was asked about and
+ * for a bot `bot: "[[Holista]]"`, so the bot, the notes it was asked about and
  * the notes it worked on are all links: in the backlinks, in the graph, and
  * for the next AI that reads it.
  *
- * A bot's conversation never ends: one note per day, `YYYY-MM-DD Larry
+ * A bot's conversation never ends: one note per day, `YYYY-MM-DD Holista
  * conversation.md` (never after the day alone, so `[[YYYY-MM-DD]]` still
  * reaches the daily note). A plain chat is one note, `YYYY-MM-DD HHmm <title>.md`.
  * Both are appended to as the chat goes and never rewritten. No H1: the file
@@ -51,7 +51,7 @@ export function chatNotePath(root: string, startedAt: number, title: string): st
 export interface NoteHead {
   day: string;
   provider: string;
-  /** `[[Larry]]` for a bot's note; null for a plain chat. */
+  /** `[[Holista]]` for a bot's note; null for a plain chat. */
   botLink: string | null;
   /** A plain chat's sessions, so the note can resume it. */
   sessionIds?: readonly string[];
@@ -85,7 +85,7 @@ export function linkMentions(text: string, resolve: (raw: string) => string | nu
 }
 
 export interface RenderOptions {
-  /** The bot's link text (`Larry`), or null for a plain chat (the assistant is "AI"). */
+  /** The bot's link text (`Holista`), or null for a plain chat (the assistant is "AI"). */
   botLink: string | null;
   linkify: (text: string) => string;
 }
