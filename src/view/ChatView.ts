@@ -335,8 +335,69 @@ export class ChatView extends ItemView {
    * `authSource` (see `onEvent`'s `'session'` case).
    */
   private refreshEngineStatus(): void {
-    if (!this.engineStatusEl) return;
-    renderEngineStatus(this.engineStatusEl, this.engineLine());
+    /* AN ICON, NOT A LINE (Tom, 2026-11-30: "it's not disappearing and looks
+       like the interface is broken. if needed, add an icon with a color
+       indicator and if hovered or clicked show a tool tip"). The words live
+       in the tooltip and in a small card on click; the dot says the state:
+       green subscription, amber API key (billed per use), grey not known
+       until the first message, red no Claude Code, blue the own-key engine. */
+    if (this.engineStatusEl) renderEngineStatus(this.engineStatusEl, null);
+    const text = this.engineLine();
+    const status = this.engineState();
+    for (const btn of [this.authAction, this.authActionInPane]) {
+      if (!btn) continue;
+      btn.dataset.status = status;
+      btn.addClass('aic-auth-dot');
+      btn.setAttr('aria-label', text);
+      setTooltip(btn, text);
+    }
+    if (this.authPop) this.authPop.setText(text);
+  }
+
+  /** The sign-in's state as one of INKLINE's status names, for the dot. */
+  private engineState(): 'positive' | 'caution' | 'negative' | 'info' | 'neutral' {
+    if (this.engine === 'own-key') return 'info';
+    const state = describeAuthTruth(this.plugin.detections.claude?.found, this.session?.authSource ?? 'unknown');
+    return state.kind === 'subscription' ? 'positive' : state.kind === 'api-key' ? 'caution' : state.kind === 'not-found' ? 'negative' : 'neutral';
+  }
+
+  private authAction: HTMLElement | null = null;
+  private authActionInPane: HTMLElement | null = null;
+  private authPop: HTMLElement | null = null;
+
+  /** A click shows the same words as the tooltip in a small card under the icon; a click anywhere else, or Escape, closes it. */
+  private toggleAuthPop(anchor: HTMLElement): void {
+    if (this.authPop) {
+      this.closeAuthPop();
+      return;
+    }
+    const pop = activeDocument.body.createDiv({ cls: 'aic-auth-pop', attr: { role: 'status' } });
+    pop.setText(this.engineLine());
+    const r = anchor.getBoundingClientRect();
+    pop.setCssProps({ '--aic-pop-top': `${Math.round(r.bottom + 6)}px`, '--aic-pop-right': `${Math.round(activeWindow.innerWidth - r.right)}px` });
+    this.authPop = pop;
+    const close = (ev: Event) => {
+      if (ev instanceof KeyboardEvent && ev.key !== 'Escape') return;
+      if (ev instanceof MouseEvent && (pop.contains(ev.target as Node) || anchor.contains(ev.target as Node))) return;
+      this.closeAuthPop();
+    };
+    this.authPopClose = close;
+    window.setTimeout(() => {
+      activeDocument.addEventListener('mousedown', close, true);
+      activeDocument.addEventListener('keydown', close, true);
+    }, 0);
+  }
+
+  private authPopClose: ((ev: Event) => void) | null = null;
+
+  private closeAuthPop(): void {
+    this.authPop?.remove();
+    this.authPop = null;
+    if (this.authPopClose) {
+      activeDocument.removeEventListener('mousedown', this.authPopClose, true);
+      activeDocument.removeEventListener('keydown', this.authPopClose, true);
+      this.authPopClose = null;
+    }
   }
 
   /** Which engine this conversation runs on, and for Claude Code the desktop auth truth. */
@@ -547,6 +608,10 @@ export class ChatView extends ItemView {
        prepending here is stable for the pane's whole lifetime. */
     this.paneHeaderEl = pane.root.createDiv({ cls: 'aic-pane-header' });
     pane.root.prepend(this.paneHeaderEl);
+    // The sign-in, as an icon with a coloured dot (the words in its tooltip), first in both rows.
+    this.authAction = this.addAction('key-round', 'Sign-in', (ev) => this.toggleAuthPop(ev.currentTarget as HTMLElement));
+    this.authActionInPane = iconButton(this.paneHeaderEl, 'key-round', 'Sign-in', (ev) => this.toggleAuthPop(ev.currentTarget as HTMLElement));
+    this.refreshEngineStatus();
     this.handoffAction = this.addAction('terminal', 'Continue in the terminal', () => void this.continueInTerminal());
     this.handoffActionInPane = iconButton(
       this.paneHeaderEl, 'terminal', 'Continue in the terminal', () => void this.continueInTerminal(),
@@ -1396,6 +1461,7 @@ export class ChatView extends ItemView {
   }
 
   override async onClose(): Promise<void> {
+    this.closeAuthPop();
     // Closing the tab ends the conversation: the bot looks back at it now rather than after the quiet.
     if (this.reflectTimer !== null) void this.reflect();
     this.call?.hangUp();
