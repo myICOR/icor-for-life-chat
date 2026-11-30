@@ -115,3 +115,4 @@ export * from '../src/usage/usage';
 export * from '../src/connectors/connectors';
 export { serviceKey, domainFor, codexConnectorNames } from '../src/connectors/logos';
 export { codexKey, codexServerConfig } from '../src/provider/codex/mcpConfig';
+export { botIdOfViewState, extraBotTabs } from '../src/bots/tabs';

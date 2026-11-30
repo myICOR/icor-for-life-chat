@@ -517,6 +517,11 @@ export class ChatView extends ItemView {
     return this.botId;
   }
 
+  /** A turn is running: such a tab is never closed as a duplicate. */
+  get isBusy(): boolean {
+    return this.store.state.status === 'streaming';
+  }
+
   /**
    * Both hand-offs, also in the pane's own "More options" menu - a keyboard
    * user, or anyone whose theme buries the header icons some other way,

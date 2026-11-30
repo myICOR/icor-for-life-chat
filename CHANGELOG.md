@@ -3,6 +3,14 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.45.1
+
+One tab per bot (Tom, 2026-11-30: "if I leave obsidian and come back and open a bot, it can happen that several tabs of the same chats are opened").
+
+- **Opening a bot finds its tab even when Obsidian has not loaded it yet.** Obsidian restores tabs in the background without loading them, and opening a bot missed those, so each click made another tab of the same chat. The same for a mention sent to a bot and for its Stop.
+- **Two quick clicks open one tab**, not two.
+- **Extra tabs from before close on their own** when Obsidian starts: one tab per bot stays (the one with a reply running, else the one in front). A tab with a reply running is never closed.
+
 ## 0.45.0
 
 Bots on Codex can do what bots on Claude Code do (Tom, 2026-11-30: "Yes, do it", to bringing Codex up to Claude Code's level for bots).

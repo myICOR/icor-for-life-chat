@@ -11,6 +11,7 @@
  * inherited from any other repository. */
 
 import { paintSleepingTabs, registerBotTabIcon, restoreBotTabIcons } from './bots/tabIcon';
+import { botIdOfViewState, extraBotTabs } from './bots/tabs';
 import { FileSystemAdapter, Menu, Notice, Platform, Plugin, TFile, normalizePath } from 'obsidian';
 import type { WorkspaceLeaf } from 'obsidian';
 /* `node:os` is NOT imported at module scope on purpose (2026-09-06, mobile
@@ -1012,6 +1013,7 @@ export default class IcorChatPlugin extends Plugin {
       paintSleepingTabs(this.app, VIEW_TYPE_CHAT, (id) => this.bots.byId(id));
     };
     icons();
+    this.closeExtraBotTabs();
     this.registerEvent(this.bots.on('changed', icons));
     /* A vault with bots, or with a Bots folder waiting for its first one (an
        ICOR for Life vault ships `09 AI/Bots/`), gets the tab once. */
@@ -1047,20 +1049,72 @@ export default class IcorChatPlugin extends Plugin {
    * computer, or starts fresh and carries on from its notes.
    */
   async openBot(id: string, draft?: string): Promise<void> {
+    /* Two clicks before the first tab exists would make two tabs: the second
+       waits for the first and then finds its tab. */
+    const pending = this.openingBots.get(id);
+    if (pending) await pending.catch(() => undefined);
+    const opening = this.openBotOnce(id, draft);
+    this.openingBots.set(id, opening);
+    try {
+      await opening;
+    } finally {
+      if (this.openingBots.get(id) === opening) this.openingBots.delete(id);
+    }
+  }
+
+  private readonly openingBots = new Map<string, Promise<void>>();
+
+  /** The tabs that talk to a bot, asleep or loaded, in workspace order. */
+  private botLeaves(id?: string): WorkspaceLeaf[] {
+    return this.app.workspace.getLeavesOfType(VIEW_TYPE_CHAT).filter((leaf) => {
+      const bot = leaf.view instanceof ChatView ? leaf.view.heldBotId : botIdOfViewState(leaf.getViewState(), VIEW_TYPE_CHAT);
+      return id === undefined ? bot !== null : bot === id;
+    });
+  }
+
+  /** A bot's tab with its chat loaded (a sleeping tab is woken), or null when it has none. */
+  private async botView(id: string): Promise<{ leaf: WorkspaceLeaf; view: ChatView } | null> {
+    for (const leaf of this.botLeaves(id)) {
+      await leaf.loadIfDeferred();
+      if (leaf.view instanceof ChatView && leaf.view.heldBotId === id) return { leaf, view: leaf.view };
+    }
+    return null;
+  }
+
+  /**
+   * Tabs left over from builds that opened a bot twice: one tab per bot
+   * stays (the busy one, else the active one, else a loaded one), the rest
+   * close. A tab with a turn running is never closed.
+   */
+  private closeExtraBotTabs(): void {
+    const leaves = this.botLeaves();
+    const recent = this.app.workspace.getMostRecentLeaf();
+    const tabs = leaves.map((leaf) => {
+      const view = leaf.view instanceof ChatView ? leaf.view : null;
+      return {
+        bot: view?.heldBotId ?? botIdOfViewState(leaf.getViewState(), VIEW_TYPE_CHAT) ?? '',
+        loaded: view !== null,
+        active: leaf === recent,
+        busy: view?.isBusy ?? false,
+      };
+    });
+    for (const i of extraBotTabs(tabs)) leaves[i]?.detach();
+  }
+
+  private async openBotOnce(id: string, draft?: string): Promise<void> {
     const bot = this.bots.byId(id);
     if (!bot) {
       new Notice('That bot is no longer in the bots folder.');
       return;
     }
-    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_CHAT)) {
-      if (leaf.view instanceof ChatView && leaf.view.heldBotId === id) {
-        await this.app.workspace.revealLeaf(leaf);
-        this.app.workspace.setActiveLeaf(leaf, { focus: true });
-        if (draft) leaf.view.draft(draft);
-        else leaf.view.focusComposer();
-        this.bots.markRead(id);
-        return;
-      }
+    const open = await this.botView(id);
+    if (open) {
+      await this.app.workspace.revealLeaf(open.leaf);
+      this.app.workspace.setActiveLeaf(open.leaf, { focus: true });
+      if (draft) open.view.draft(draft);
+      else open.view.focusComposer();
+      this.bots.markRead(id);
+      return;
     }
     const held = this.bots.sessions[id];
     let resumeSessionId: string | null = null;
@@ -1122,18 +1176,15 @@ export default class IcorChatPlugin extends Plugin {
    */
   /** Stop the turn a bot's chat is running (the Stop on an ask_bot card). */
   stopBot(id: string): void {
-    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_CHAT)) {
-      if (leaf.view instanceof ChatView && leaf.view.heldBotId === id) leaf.view.stopTurn();
+    for (const leaf of this.botLeaves(id)) {
+      if (leaf.view instanceof ChatView) leaf.view.stopTurn();
     }
   }
 
   async relayToBot(id: string, message: string): Promise<string> {
     const bot = this.bots.byId(id);
     if (!bot) throw new Error('that bot is no longer in the bots folder');
-    let view: ChatView | null = null;
-    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_CHAT)) {
-      if (leaf.view instanceof ChatView && leaf.view.heldBotId === id) view = leaf.view;
-    }
+    let view: ChatView | null = (await this.botView(id))?.view ?? null;
     if (!view) {
       const before = this.app.workspace.getMostRecentLeaf();
       const held = this.bots.sessions[id];
