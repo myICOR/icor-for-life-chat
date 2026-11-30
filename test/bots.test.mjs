@@ -107,8 +107,10 @@ test('the lead every vault starts with is Holista, and her role names faces that
 });
 
 test('a face is suggested from the role, and every suggestion is a real shape', () => {
-  assert.equal(suggestFace('Researcher: finds sources'), 'dot');
-  assert.equal(suggestFace('Tax and accounting'), 'duo');
+  assert.equal(suggestFace('Researcher: finds sources'), 'loupe');
+  assert.equal(suggestFace('Tax and accounting'), 'coin');
+  assert.equal(suggestFace('Inbox Butler: sorts my email'), 'mail');
+  assert.equal(suggestFace('Plans my week and meetings'), 'day');
   assert.equal(suggestFace('Electrician'), 'stroke');
   assert.equal(suggestFace('Nothing to go on'), null);
   for (const text of ['lead', 'research', 'tax', 'electric', 'social', 'inbox', 'write', 'review', 'code', 'health', 'coach', 'calendar', 'course', 'support', 'home', 'security', 'video', 'idea', 'report', 'travel']) {
@@ -280,6 +282,26 @@ test('a face turns toward its look in 3D and is drawn exactly as it is when it l
   // Paper is pale (a faint edge on light, the text colour as a line); the marker and the palette are not.
   assert.match(faceIconSvg('Moss', 'arc', 'paper'), /class="aic-ico is-pale"/);
   assert.ok(isPale('#F2EFE8') && !isPale('#FF5A2D') && !isPale('#EEC04F'));
+});
+
+test('twenty work shapes, each with eyes inside it; a bot with no shape keeps the circle shape its name picked', () => {
+  const work = ['mail', 'day', 'coin', 'care', 'home', 'case', 'idea', 'loupe', 'pen', 'camera', 'cup', 'cog', 'cap', 'tree', 'weight', 'balloon', 'price', 'guard', 'chart', 'laptop'];
+  for (const w of work) assert.ok(BOT_SHAPES.includes(w), w);
+  assert.equal(BOT_SHAPES.length, 34);
+  const circles = ['dot', 'lens', 'duo', 'stack', 'trio', 'venn', 'five', 'six', 'row', 'arc', 'bloom', 'blot', 'stroke', 'chat'];
+  for (const name of ['Quill', 'Moss', 'Ada', 'Rook', 'Nova', 'Iris', 'Juno', 'Orla', 'Pip', 'Finance']) assert.ok(circles.includes(botShape(name, null)), name);
+  // Old pictures now wear the work shape nearest them.
+  assert.equal(botShape('X', 'calendar'), 'day');
+  assert.equal(botShape('X', 'magnifier'), 'loupe');
+  // A shape with inner lines draws them in the icon; one without draws none.
+  assert.match(faceIconSvg('Post', 'mail', 'blue'), /class="aic-ico-detail"/);
+  assert.doesNotMatch(faceIconSvg('Heart', 'care', 'red'), /aic-ico-detail/);
+  // Every eye sits inside its shape (checked against the outline's box).
+  for (const w of work) {
+    const g = figureGeometry('Bot', w, 80);
+    const xs = g.pts.map((p) => p[0]), ys = g.pts.map((p) => p[1]);
+    for (const e of g.eyes) assert.ok(e.x > Math.min(...xs) && e.x < Math.max(...xs) && e.y > Math.min(...ys) && e.y < Math.max(...ys), w);
+  }
 });
 
 test('the bot faces look is filled unless the settings say outline, with light and shadow on', () => {

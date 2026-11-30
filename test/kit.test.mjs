@@ -78,3 +78,13 @@ test('one marker per view: at most one .ik-btn--marker drawn by each source file
     .filter((sel) => !/ik-btn--marker/.test(sel)); // the marker button
   assert.deepEqual(uses, [], 'the marker outside the marker button and the keyboard ring');
 });
+
+/* 0.33.0 shipped `.aic-faces-outline /* comment *\/` followed by a rule: the
+   comment hid the break and the stray class became part of the next
+   selector, which then matched nothing. No line may start a selector and
+   open a comment before its brace. */
+test('no selector runs into a comment', () => {
+  const raw = CSS.slice(CSS.indexOf(END) + END.length);
+  const bad = raw.split('\n').filter((l) => /^[^\s/{}@][^{]*\/\*/.test(l) && !/\{/.test(l.split('/*')[0]));
+  assert.deepEqual(bad.map((l) => l.trim().slice(0, 80)), []);
+});

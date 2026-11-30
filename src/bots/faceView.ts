@@ -81,6 +81,10 @@ interface Live {
   fig: SVGGElement;
   ln: SVGPathElement;
   light: FaceLight;
+  details: SVGPathElement[];
+  shadow: SVGEllipseElement;
+  /** The bottom of the face (its lowest point), where a bob squashes it. */
+  floor: number;
   mk: SVGCircleElement;
   tail: SVGPathElement;
   eyes: SVGGElement[];
@@ -221,7 +225,20 @@ function frame(f: Live, dt: number): void {
     const c = f.t % 3.4;
     if (c < 0.75) bob = -Math.abs(Math.sin(c * Math.PI * 4)) * 3.2 * (1 - c / 0.75);
   }
-  f.fig.setAttribute('transform', `translate(0 ${bob.toFixed(2)}) rotate(${f.tilt.toFixed(2)} 50 50)`);
+  /* AFLOAT (0.35.0, Tom: "with the combination of shadows we can make it
+     even more bobbly"): a face at ease floats up and down on its own beat,
+     squashes a little at the bottom of each bob like something soft, and its
+     shadow draws in and pales as it rises. */
+  const s = Math.sin(f.t * 1.9 + g.phase * TAU);
+  const easy = x === 'idle' || x === 'think' || x === 'work' || x === 'happy';
+  bob += easy ? -s * 1.7 : 0;
+  const squash = easy ? Math.max(0, -s) ** 3 * 0.045 : 0;
+  const yb = f.floor;
+  f.fig.setAttribute('transform', `translate(0 ${bob.toFixed(2)}) translate(50 ${yb.toFixed(2)}) scale(${(1 + squash).toFixed(4)} ${(1 - squash).toFixed(4)}) translate(-50 ${(-yb).toFixed(2)}) rotate(${f.tilt.toFixed(2)} 50 50)`);
+  // -1 at the bottom of a bob, 1 at the top (a happy hop goes higher).
+  const rise = Math.max(-1, Math.min(1.8, -bob / 1.7));
+  f.shadow.setAttribute('transform', `translate(50 0) scale(${(1 - 0.12 * rise).toFixed(3)} 1) translate(-50 0)`);
+  f.shadow.style.opacity = Math.max(0.3, Math.min(1, 0.78 - 0.24 * rise)).toFixed(3);
   // WHERE THE FACE LOOKS, as one gaze for both eyes (-1..1 each way).
   let gx = 0;
   let gy = 0;
@@ -281,6 +298,7 @@ function frame(f: Live, dt: number): void {
   // The whole face turns toward the look: the outline, the marker and the eyes, on a domed plate in perspective.
   f.ln.setAttribute('d', dPath(drawn.map((p) => { const q = turned(p, lx, ly); return [q[0], q[1]] as Pt; })));
   placeLight(f.light, lx, ly);
+  placeDetails(g, f.details, lx, ly);
   if (tail && target) {
     const m = turned(target, lx, ly);
     f.mk.setAttribute('cx', m[0].toFixed(2));
@@ -314,7 +332,7 @@ function placeEyes(g: FigureGeometry, eyes: SVGGElement[], pus: SVGGraphicsEleme
   });
 }
 
-interface FaceLight { lit: SVGRadialGradientElement; shine: SVGEllipseElement; at: [number, number, number, number, number, number] }
+interface FaceLight { lit: SVGRadialGradientElement; shine: SVGEllipseElement; spark: SVGCircleElement; at: [number, number, number, number, number, number] }
 
 /**
  * The light on a face turned toward (`lx`, `ly`): the shine and the centre
@@ -332,6 +350,19 @@ function placeLight(l: FaceLight, lx: number, ly: number): void {
   l.shine.setAttribute('rx', (rx * k * (1 - 0.3 * Math.abs(lx))).toFixed(2));
   l.shine.setAttribute('ry', (ry * k * (1 - 0.25 * Math.abs(ly))).toFixed(2));
   l.shine.setAttribute('transform', `rotate(${(-30 + lx * 14).toFixed(2)} ${x.toFixed(2)} ${y.toFixed(2)})`);
+  // A second, smaller glint beside the shine, as on a bubble.
+  const [px, py, pk] = turned([sx + rx * 1.55, sy + ry * 1.5], lx, ly);
+  l.spark.setAttribute('cx', px.toFixed(2));
+  l.spark.setAttribute('cy', py.toFixed(2));
+  l.spark.setAttribute('r', (ry * 0.42 * pk).toFixed(2));
+}
+
+/** A work shape's inner lines on a face turned toward (`lx`, `ly`). */
+function placeDetails(g: FigureGeometry, paths: SVGPathElement[], lx: number, ly: number): void {
+  paths.forEach((node, i) => {
+    const l = g.details[i];
+    if (l) node.setAttribute('d', dPath(l.map((p) => { const q = turned(p, lx, ly); return [q[0], q[1]] as Pt; }), false));
+  });
 }
 
 function tick(now: number): void {
@@ -463,7 +494,9 @@ export class BotFace {
     el('path', { class: 'aic-face__ln', id, d: g.d }, this.fig);
     const light = el('g', { class: 'aic-face__light', 'clip-path': `url(#${id}-c)` }, this.fig);
     el('rect', { x: -20, y: -20, width: 140, height: 140, fill: `url(#${id}-l)` }, light);
-    this.light = { lit, shine: el('ellipse', { class: 'aic-face__shine' }, light), at: [x0 + w * 0.32, y0 + h * 0.26, x0 + w * 0.3, y0 + h * 0.2, Math.max(3.5, w * 0.09), Math.max(2, w * 0.05)] };
+    this.details = g.details.map(() => el('path', { class: 'aic-face__detail', 'clip-path': `url(#${id}-c)` }, this.fig));
+    this.shadow = this.root.querySelector<SVGEllipseElement>('.aic-face__shadow')!;
+    this.light = { lit, shine: el('ellipse', { class: 'aic-face__shine' }, light), spark: el('circle', { class: 'aic-face__shine' }, light), at: [x0 + w * 0.32, y0 + h * 0.26, x0 + w * 0.3, y0 + h * 0.2, Math.max(3.5, w * 0.09), Math.max(2, w * 0.05)] };
     g.eyes.forEach((e, i) => {
       const eye = el('g', { class: 'aic-face__eye', transform: `translate(${e.x} ${e.y}) scale(${e.scale})` }, this.fig);
       if (e.square) el('rect', { class: 'aic-face__pu', x: -e.r * 0.9, y: -e.r * 0.9, width: e.r * 1.8, height: e.r * 1.8 }, eye);
@@ -508,7 +541,13 @@ export class BotFace {
     this.fig.querySelector<SVGPathElement>('.aic-face__ln')?.setAttribute('d', dPath(line.map((p) => { const q = turned(p, gx, gy); return [q[0], q[1]] as Pt; })));
     placeEyes(this.g, Array.from(this.fig.querySelectorAll<SVGGElement>('.aic-face__eye')), Array.from(this.fig.querySelectorAll<SVGGraphicsElement>('.aic-face__pu')), gx, gy, 1, this.g.eyes.map((e) => e.scale));
     placeLight(this.light, gx, gy);
+    placeDetails(this.g, this.details, gx, gy);
   }
+
+  /** A work shape's faint inner lines (an envelope's flap), drawn on the turned face. */
+  private details: SVGPathElement[] = [];
+  /** The soft shadow under the face. */
+  private shadow!: SVGEllipseElement;
 
   /** Its light: the gradient, the shine and where both sit on the face at rest (gradient x, y; shine x, y, half width, half height). */
   private readonly light: FaceLight;
@@ -530,6 +569,9 @@ export class BotFace {
       fig: this.fig,
       ln: q<SVGPathElement>('.aic-face__ln'),
       light: this.light,
+      details: this.details,
+      shadow: this.shadow,
+      floor: Math.max(...this.g.pts.map((p) => p[1])),
       mk: q<SVGCircleElement>('.aic-face__mk'),
       tail: q<SVGPathElement>('.aic-face__tail'),
       eyes: Array.from(this.fig.querySelectorAll<SVGGElement>('.aic-face__eye')),

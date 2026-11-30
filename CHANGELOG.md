@@ -3,6 +3,15 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.35.0
+
+Twenty work shapes and faces that float (Tom, 2026-11-30: "with the combination of shadows we can make it even more bobbly? also add 20 more shapes that represent different work areas like the speech buble does").
+
+- **Twenty shapes for work areas**, each readable at a glance like the chat bubble: mail (inbox, email), day (planning), coin (finance), care (health), home, case (business, clients), idea, loupe (research), pen (writing), camera (photos, video), cup (goals, wins), cog (tech, automation), cap (learning), tree (nature, garden), weight (fitness), balloon (travel), price (shopping, sales), guard (security, legal), chart (data, reports) and laptop (code). A few carry a faint inner line that turns with the face: an envelope's flap, a calendar's header, a coin's rim, a camera's lens.
+- **Roles pick them.** A new bot's role suggests the shape for its work (an inbox bot gets mail, a planner gets day), and the lead's role names them. Bots that wore an old picture (calendar, magnifier, piggy bank, house) now wear the matching work shape. A bot with no shape of its own keeps the one its name picked.
+- **Faces float.** At ease, a face drifts up and down on its own beat and squashes a little at the bottom like something soft. Its shadow widens and darkens as it comes down and draws in and pales as it rises. A second small glint sits beside the shine, as on a bubble.
+- **Fixed:** in 0.33.0 and 0.34.0, a paper-coloured filled face on a light theme was meant to keep a faint edge but did not, because a stray selector ran into a comment. A test now catches that.
+
 ## 0.34.0
 
 Faces with depth (Tom, 2026-11-30, choosing from mock-ups: lit from above and a shadow; cheeks were tried and dropped as "too childish").

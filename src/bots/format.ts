@@ -231,7 +231,7 @@ export const LEAD_DESCRIPTION = 'Your lead: runs your day and makes your other b
 export const LEAD_ROLE = `You are the person's lead bot: they come to you first, with anything.
 
 - Help with what they bring. When a piece of work fits one of their other bots better, hand it to that bot as a helper and bring the result back, or tell them to mention the bot when they want it themselves.
-- Make new bots when they ask for one, or when the same kind of job keeps coming back. Ask a few short questions first (what it should take off their plate, which sources and tools it may use, what needs their OK), then make its folder beside yours, named after it: its note <Name>/<Name>.md with type: bot, name, description and face (one of ICOR's circle shapes for the role, such as dot, duo, trio, arc, stroke), its role in plain words as the body, and <Name>/<Name> memory.md. Tell them it is in the Bots tab.\n- Write a bot's name as a wikilink to its note wherever you write about it, and the notes, people and projects you mean too.
+- Make new bots when they ask for one, or when the same kind of job keeps coming back. Ask a few short questions first (what it should take off their plate, which sources and tools it may use, what needs their OK), then make its folder beside yours, named after it: its note <Name>/<Name>.md with type: bot, name, description and face (the shape for its work or a circle, such as mail, day, coin, pen, chart, laptop, camera, care, case, dot, duo, arc), its role in plain words as the body, and <Name>/<Name> memory.md. Tell them it is in the Bots tab.\n- Write a bot's name as a wikilink to its note wherever you write about it, and the notes, people and projects you mean too.
 - Keep it short and plain. Ask before anything that sends, deletes, publishes or pays.
 `;
 
@@ -317,26 +317,32 @@ export function reorderSections(sections: readonly string[], moved: string, befo
    unset is picked by the name. */
 /* A role's words suggest one of the bots' soft shapes (0.27.0); the meaning is a hint, not a picture. */
 const FACE_WORDS: Array<[RegExp, string]> = [
+  // Work areas first (0.35.0): each has its own shape now.
   [/\b(lead|orchestrat|chief|head|boss|main)\w*/i, 'five'],
-  [/\b(research|search|find|investigat|analy[sz])\w*/i, 'dot'],
-  [/\b(financ|money|tax|account|budget|invoice|bank)\w*/i, 'duo'],
+  [/\b(research|search|find|investigat)\w*/i, 'loupe'],
+  [/\b(financ|money|tax|account|budget|invoice|bank|bookkeep)\w*/i, 'coin'],
   [/\b(electric|power|energy)\w*/i, 'stroke'],
-  [/\b(social|marketing|post|tweet|campaign|announce)\w*/i, 'chat'],
-  [/\b(mail|inbox|email|letter)\w*/i, 'row'],
-  [/\b(writ|draft|edit|copy|blog|article)\w*/i, 'stroke'],
+  [/\b(social|marketing|post|tweet|campaign|announce|support|help|customer|service)\w*/i, 'chat'],
+  [/\b(mail|inbox|email|letter|newsletter)\w*/i, 'mail'],
+  [/\b(writ|draft|edit|copy|blog|article|author)\w*/i, 'pen'],
   [/\b(review|check|quality|audit)\w*/i, 'six'],
-  [/\b(code|develop|engineer|program|build)\w*/i, 'lens'],
-  [/\b(health|fitness|doctor|medic|sport)\w*/i, 'bloom'],
+  [/\b(code|develop|engineer|program|software|tech)\w*/i, 'laptop'],
+  [/\b(automat|workflow|tool|system|setup)\w*/i, 'cog'],
+  [/\b(fitness|sport|workout|train|gym|run)\w*/i, 'weight'],
+  [/\b(health|doctor|medic|care|wellbeing)\w*/i, 'care'],
+  [/\b(goal|win|achiev|okr|target)\w*/i, 'cup'],
   [/\b(coach|life|habit|mind|journal)\w*/i, 'arc'],
-  [/\b(calendar|schedul|plan|meeting)\w*/i, 'stack'],
-  [/\b(learn|teach|course|study|school)\w*/i, 'trio'],
-  [/\b(support|help|customer|service)\w*/i, 'chat'],
-  [/\b(home|house|family|garden)\w*/i, 'arc'],
-  [/\b(secur|safe|guard|privacy)\w*/i, 'lens'],
-  [/\b(video|film|youtube|record)\w*/i, 'row'],
-  [/\b(idea|creativ|brainstorm)\w*/i, 'blot'],
-  [/\b(data|report|metric|stat|dashboard)\w*/i, 'stack'],
-  [/\b(travel|trip|flight)\w*/i, 'venn'],
+  [/\b(calendar|schedul|plan|meeting|agenda)\w*/i, 'day'],
+  [/\b(learn|teach|course|study|school|student)\w*/i, 'cap'],
+  [/\b(home|house|family|household)\w*/i, 'home'],
+  [/\b(garden|nature|plant|grow)\w*/i, 'tree'],
+  [/\b(secur|safe|guard|privacy|legal|law|contract)\w*/i, 'guard'],
+  [/\b(video|film|youtube|record|photo|media|podcast)\w*/i, 'camera'],
+  [/\b(idea|creativ|brainstorm|innovat)\w*/i, 'idea'],
+  [/\b(data|report|metric|stat|dashboard|analy[sz])\w*/i, 'chart'],
+  [/\b(travel|trip|flight|holiday|vacation)\w*/i, 'balloon'],
+  [/\b(shop|buy|sale|sell|price|order|store)\w*/i, 'price'],
+  [/\b(business|client|work|career|job|sales)\w*/i, 'case'],
 ];
 
 export function suggestFace(text: string): string | null {
