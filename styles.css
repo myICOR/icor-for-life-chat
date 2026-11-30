@@ -2539,6 +2539,41 @@
 }
 .aic-engine-status.is-empty { display: none; }
 
+/* The sign-in as an icon with a dot (0.30.2): the line above the chat became a key in the header, its state a dot in
+   INKLINE's status colours, its words a tooltip and, on a click, a small card. */
+.aic-auth-dot { position: relative; }
+.aic-auth-dot::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--aic-auth-tone, var(--aic-faint));
+  box-shadow: 0 0 0 2px var(--background-primary);
+}
+.aic-auth-dot[data-status='positive'] { --aic-auth-tone: var(--ik-positive, #5BB46F); }
+.aic-auth-dot[data-status='caution'] { --aic-auth-tone: var(--ik-caution, #E6B035); }
+.aic-auth-dot[data-status='negative'] { --aic-auth-tone: var(--ik-negative, #EC4E78); }
+.aic-auth-dot[data-status='info'] { --aic-auth-tone: var(--ik-info, #7EA2C4); }
+.aic-auth-dot[data-status='neutral'] { --aic-auth-tone: var(--aic-faint); }
+.aic-auth-pop {
+  position: fixed;
+  top: var(--aic-pop-top, 40px);
+  right: var(--aic-pop-right, 16px);
+  z-index: var(--layer-popover);
+  max-width: 300px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  color: var(--text-normal);
+  font-size: 12.5px;
+  line-height: 1.45;
+  box-shadow: var(--shadow-s);
+}
+
 /* M1.2 the engine radio. A native `<input type="radio">` is not the
    `button:not(.clickable-icon)` element the host theme fights over, so this
    carries none of the `.aic-root.aic-root .aic-*` (0,3,0) raise the pill
