@@ -399,7 +399,7 @@ export class BotFace {
 
   constructor(parent: HTMLElement, spec: FaceSpec, readonly size: number, state: FaceState = 'idle', title?: string, opts: { still?: boolean } = {}) {
     this.still = opts.still === true;
-    const shape = botShape(spec.name, spec.shape);
+    const shape = botShape(spec.name, spec.shape, spec.lead === true);
     this.g = figureGeometry(spec.name, shape, size, spec.eyes ?? null);
     this.home = homePose(spec.name);
     const g = this.g;

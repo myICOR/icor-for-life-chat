@@ -270,7 +270,7 @@ export function inkOn(hex: string): string {
 
 /** A bot's still face as the inside of an icon (`addIcon`, a 100 box): its shape in its colour, its eyes in ink, in its own pose. */
 export function faceIconSvg(name: string, face: string | null | undefined, color: string | null | undefined, eyes?: string | null, lead = false): string {
-  const shape = botShape(name, face);
+  const shape = botShape(name, face, lead);
   const g = figureGeometry(name, shape, 24, eyes ?? null);
   const fill = botColour(name, color, shape, lead), ink = inkOn(fill);
   const { gx, gy, roll } = homePose(name);
@@ -294,7 +294,11 @@ const LEGACY: Record<string, string> = {
   rosette: 'flower', star: 'puff', cloud: 'cloud', people: 'peanut', book: 'peanut', page: 'tablet', phone: 'tablet',
 };
 /** The shape a bot wears: its own soft shape, the soft one for a picture shape it chose before, or one picked by its name. */
-export function botShape(name: string, face: string | null | undefined): string {
+export function botShape(name: string, face: string | null | undefined, lead = false): string {
+  /* The lead (the main bot, Holista in an ICOR for Life vault) wears the
+     four-leaf clover unless it chose another shape; the crown was the lead's
+     picture before 0.27.0 (Tom, 2026-11-30). */
+  if (lead && (!face || face === 'crown')) return 'holista';
   if (face && (RESERVED.has(face) || BOT_SHAPES.includes(face))) return face;
   if (face && LEGACY[face]) return LEGACY[face];
   return BOT_SHAPES[hash((face || name || 'bot').toLowerCase(), 7) % BOT_SHAPES.length]!;

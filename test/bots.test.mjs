@@ -217,6 +217,10 @@ test('a bot wears a soft shape: its own, the soft one for an old picture shape, 
   assert.ok(!BOT_SHAPES.includes('megaphone') && !BOT_SHAPES.includes('holista'));
   assert.equal(botShape('Quill', 'cloud'), 'cloud');
   assert.equal(botShape('Holista', 'holista'), 'holista');
+  // The lead wears the clover unless it chose another shape (its old crown included).
+  assert.equal(botShape('Ada', null, true), 'holista');
+  assert.equal(botShape('Ada', 'crown', true), 'holista');
+  assert.equal(botShape('Ada', 'cloud', true), 'cloud');
   assert.equal(botShape('Pebble', 'megaphone'), 'chat');
   assert.equal(botShape('Moss', null), botShape('Moss', null));
   assert.ok(BOT_SHAPES.includes(botShape('Moss', null)));
