@@ -2991,6 +2991,7 @@
 /* ==== END REGION M1 ==== */
 
 /* The colour swatches on a bot's page (0.28.0). */
-.aic-bot-details__swatches { display: flex; flex-wrap: wrap; gap: 6px; max-width: 220px; justify-content: flex-end; }
-.aic-bot-details__swatch { width: 20px; height: 20px; min-height: 0; padding: 0; border-radius: 50%; background: var(--aic-swatch); border: 1px solid var(--background-modifier-border); box-shadow: none; cursor: pointer; }
-.aic-bot-details__swatch.is-on { outline: 2px solid var(--text-normal); outline-offset: 2px; }
+/* button.…:not(.clickable-icon) outranks Obsidian's own `button:not(.clickable-icon)`, which painted every swatch grey and square (Tom, 2026-11-30). */
+.aic-bot-details__swatches { display: grid; grid-template-columns: repeat(6, 20px); gap: 8px; justify-content: end; }
+button.aic-bot-details__swatch:not(.clickable-icon), button.aic-bot-details__swatch:not(.clickable-icon):hover { width: 20px; height: 20px; min-height: 0; padding: 0; border-radius: 50%; background-color: var(--aic-swatch); border: 1px solid color-mix(in srgb, var(--text-normal) 14%, transparent); box-shadow: none; cursor: pointer; }
+button.aic-bot-details__swatch.is-on:not(.clickable-icon) { outline: 2px solid var(--text-normal); outline-offset: 2px; }
