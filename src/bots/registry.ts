@@ -20,6 +20,8 @@ import {
   splitFrontmatter, suggestFace,
 } from './format';
 import type { Bot } from './format';
+import { RECENT_JOURNAL_CHARS, journalFolder, journalHeadings, journalNoteHead, journalPath, renderJournalEntries } from './journal';
+import type { JournalEntry } from './journal';
 import { byDay, conversationNoteHead, conversationNotePath, dayOf, lastLine, linkMentions, renderTurns } from './conversation';
 import type { LoggedTurn } from './conversation';
 import { maskSecrets } from '../safety/secrets';
@@ -319,6 +321,12 @@ export class BotRegistry extends Events {
         const m = named.exec(note.basename);
         if (m) await move(note.path, `${note.parent?.path ?? ''}/${m[1]} ${name} conversation.md`);
       }
+      // Its journal notes carry its name too; they move with its folder.
+      const journalNamed = new RegExp(`^(\\d{4}-\\d{2}-\\d{2}) ${from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} journal$`);
+      for (const note of this.journalNotes(bot)) {
+        const m = journalNamed.exec(note.basename);
+        if (m) await move(note.path, `${note.parent?.path ?? ''}/${m[1]} ${name} journal.md`);
+      }
       if (newFolder !== oldFolder) await move(oldFolder, newFolder);
       const file = this.app.vault.getAbstractFileByPath(`${newFolder}/${botFileName(name)}`);
       if (file instanceof TFile) {
@@ -498,6 +506,55 @@ export class BotRegistry extends Events {
     }
     this.lastLines.set(bot.id, await this.readLastLine(bot));
     this.trigger('changed');
+  }
+
+  /* -------------------------------------------------------------- journal */
+
+  /** The bot's journal notes, newest first. */
+  journalNotes(bot: Bot): TFile[] {
+    const folder = `${normalizePath(journalFolder(bot.folder))}/`;
+    return this.app.vault.getMarkdownFiles().filter((f) => f.path.startsWith(folder)).sort((a, b) => b.basename.localeCompare(a.basename));
+  }
+
+  /** The end of the bot's journal, newest note last, so it does not write the same insight twice. */
+  async recentJournal(bot: Bot, chars = RECENT_JOURNAL_CHARS): Promise<string> {
+    let out = '';
+    for (const file of this.journalNotes(bot)) {
+      const body = splitFrontmatter(await this.app.vault.cachedRead(file)).body.trim();
+      out = `${body}\n\n${out}`;
+      if (out.length >= chars) break;
+    }
+    return out.length > chars ? out.slice(out.length - chars) : out.trim();
+  }
+
+  /** The newest entries across its journal: day, time and title. */
+  async journalHeadlines(bot: Bot, max = 5): Promise<Array<{ day: string; time: string; title: string; path: string }>> {
+    const out: Array<{ day: string; time: string; title: string; path: string }> = [];
+    for (const file of this.journalNotes(bot)) {
+      const day = /^(\d{4}-\d{2}-\d{2})/.exec(file.basename)?.[1] ?? '';
+      for (const h of journalHeadings(await this.app.vault.cachedRead(file), day)) out.push({ ...h, path: file.path });
+      if (out.length >= max) break;
+    }
+    return out.slice(0, max);
+  }
+
+  /** New entries into the bot's journal note for the day they were written, linked to the conversation they came from. */
+  async appendJournal(bot: Bot, entries: readonly JournalEntry[], at: number): Promise<string | null> {
+    if (!entries.length) return null;
+    const day = dayOf(at);
+    const path = normalizePath(journalPath(bot.folder, bot.name, day));
+    const conversation = this.conversationNotes(bot).find((f) => f.basename.startsWith(`${day} `));
+    const from = conversation ? this.app.metadataCache.fileToLinktext(conversation, path, true) : null;
+    const text = maskSecrets(this.linkify(renderJournalEntries(entries, at, from), path));
+    const existing = this.app.vault.getAbstractFileByPath(path);
+    if (existing instanceof TFile) {
+      await this.app.vault.append(existing, `\n${text}`);
+    } else {
+      await this.ensureFolder(path.slice(0, path.lastIndexOf('/')));
+      await this.app.vault.create(path, `${journalNoteHead(`[[${this.linkText(bot, path)}]]`, day)}${text}`);
+    }
+    this.trigger('journal', bot.id);
+    return path;
   }
 
   /** Where a bot's note for a day is: the one it already has that day, else a new one named after it. */

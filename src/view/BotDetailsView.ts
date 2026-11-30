@@ -12,6 +12,8 @@ import type IcorChatPlugin from '../main';
 import type { Bot } from '../bots/format';
 import { modelFields, voiceFields } from '../bots/format';
 import { BotFace } from '../bots/faceView';
+import { readVaultContext } from '../vault/vaultContext';
+import { assignedSkills } from '../bots/instructions';
 import { BOT_COLOURS, BOT_SHAPES, EYE_STYLES, botColour, botShape } from '../bots/face';
 import { SPEED_MAX, SPEED_MIN, VOICE_LANGUAGES, clampSpeed } from '../voice/protocol';
 import type { BotVoice } from '../voice/protocol';
@@ -105,6 +107,9 @@ export class BotDetailsView extends ItemView {
         this.app.workspace.requestSaveLayout();
       }
     }));
+    this.registerEvent(this.plugin.bots.on('journal', (id: unknown) => {
+      if (id === this.botId) this.render();
+    }));
     this.registerEvent(this.plugin.bots.on('changed', () => {
       // Never redraw under the cursor: a field being typed in keeps its text. A dropdown or a
       // toggle keeps focus after a pick, and the page must still show what was picked.
@@ -161,6 +166,8 @@ export class BotDetailsView extends ItemView {
     this.runSection(root, bot);
     if (this.plugin.voice.state.enabled) this.voiceSection(root, bot);
     this.roleSection(root, bot);
+    this.skillsSection(root, bot);
+    this.journalSection(root, bot);
     this.filesSection(root, bot);
   }
 
@@ -370,6 +377,46 @@ export class BotDetailsView extends ItemView {
       void this.plugin.bots.setRole(bot, area.value).then(() => {
         new Notice(`${bot.name}'s role is saved.`);
       });
+    });
+  }
+
+  /** Its skills: the vault's skills it carries in full, its field of work (its `skills` property). */
+  private skillsSection(root: HTMLElement, bot: Bot): void {
+    const registry = this.plugin.bots;
+    this.heading(root, 'Its skills');
+    const box = root.createDiv({ cls: 'aic-bot-details__skills' });
+    void readVaultContext(this.app.vault.adapter).then((vault) => {
+      if (!vault.skills.length) {
+        new Setting(box).setName('No skills in this vault yet').setDesc('Skills live in 09 AI/Skills, one folder each.');
+        return;
+      }
+      new Setting(box).setDesc('The skills it carries in full, so it answers straight away in its field. A change applies the next time its chat opens. Every bot can still use any skill by name.');
+      const mine = assignedSkills(bot.skills, vault.skills).map((s) => s.name);
+      for (const skill of vault.skills) {
+        new Setting(box).setName(skill.name).setDesc(skill.description).addToggle((t) => {
+          t.setValue(mine.includes(skill.name)).onChange((on) => {
+            const next = on ? [...mine, skill.name] : mine.filter((n) => n !== skill.name);
+            void registry.update(bot, { skills: next.length ? next : null });
+          });
+        });
+      }
+    });
+  }
+
+  /** What it noticed: the newest entries of its journal (src/bots/journal.ts), each opening its day's note. */
+  private journalSection(root: HTMLElement, bot: Bot): void {
+    this.heading(root, 'What it noticed');
+    const box = root.createDiv({ cls: 'aic-bot-details__journal' });
+    const empty = () => new Setting(box).setName('Its journal').setDesc('After a conversation goes quiet, it writes down what it noticed from its own area of work. Nothing yet.');
+    void this.plugin.bots.journalHeadlines(bot, 5).then((lines) => {
+      if (!lines.length) {
+        empty();
+        return;
+      }
+      for (const line of lines) {
+        const s = new Setting(box).setName(line.title).setDesc(`${line.day} · ${line.time}`);
+        s.addExtraButton((b) => b.setIcon('notebook-pen').setTooltip('Open the day in its journal').onClick(() => void this.openPath(line.path)));
+      }
     });
   }
 

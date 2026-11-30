@@ -366,4 +366,10 @@ export interface Provider {
   modeLabel?(mode: PermissionModeName): string | null;
   /** Release anything shared across sessions (a service process). Plugin unload. */
   dispose?(): void;
+  /**
+   * One question answered with text only, no tools and no session kept: a
+   * bot looking back at a conversation for its journal. Absent for a runtime
+   * that cannot do it, and the bot then keeps no journal there.
+   */
+  reflect?(config: Pick<SessionConfig, 'cliPath' | 'cwd' | 'detect' | 'model' | 'allowEnvApiKey'>, system: string, prompt: string): Promise<string>;
 }

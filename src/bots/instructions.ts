@@ -10,6 +10,9 @@ import type { Bot } from './format';
 /** How much of a bot's memory and recent conversation travels with every message. */
 export const MEMORY_CAP = 8000;
 export const RECENT_CAP = 6000;
+/** How much of each assigned skill, and of all of them together, travels with the bot. */
+export const SKILL_CAP = 8000;
+export const SKILLS_CAP = 24000;
 
 const cap = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max)}\n[…cut; read the file for the rest.]` : text);
 
@@ -22,6 +25,19 @@ export interface BotContext {
   others: readonly Bot[];
   /** Where the conversations are, vault-relative. */
   conversations: string;
+  /** The vault skills assigned to it (its `skills` property), with their text, loaded up front. */
+  skills?: ReadonlyArray<{ name: string; path: string; text: string }>;
+}
+
+/** The vault skills a bot's `skills` property names, matched by name or by their folder, case aside; links allowed. */
+export function assignedSkills<T extends { name: string; path: string }>(wanted: readonly string[], skills: readonly T[]): T[] {
+  const keys = wanted.map((w) => w.replace(/^\[\[|\]\]$/g, '').split('|')[0]!.split('/').pop()!.trim().toLowerCase()).filter(Boolean);
+  const out: T[] = [];
+  for (const key of keys) {
+    const hit = skills.find((s) => s.name.toLowerCase() === key || (s.path.split('/').slice(-2, -1)[0] ?? '').toLowerCase() === key);
+    if (hit && !out.includes(hit)) out.push(hit);
+  }
+  return out;
 }
 
 /** The bot's own instructions, appended to the engine's. */
@@ -48,6 +64,21 @@ export function botInstructions(ctx: BotContext): string {
   }
   const memory = ctx.memory.trim();
   if (memory) out.push(`What you keep, from ${bot.memoryFile}:\n\n${cap(memory, MEMORY_CAP)}`);
+  /* ITS SKILLS, LOADED UP FRONT (Tom, 2026-11-30: "an assigned set of skills
+     from within the vault front loaded which makes him much more responsive
+     when the user is in his field of expertise"). The vault lists every skill
+     by name; these are its own, whole, so it acts on them without a lookup. */
+  let room = SKILLS_CAP;
+  const loaded: string[] = [];
+  for (const s of ctx.skills ?? []) {
+    if (room <= 0) break;
+    const text = cap(s.text.trim(), Math.min(SKILL_CAP, room));
+    room -= text.length;
+    loaded.push(`### ${s.name} (${s.path})\n\n${text}`);
+  }
+  if (loaded.length) {
+    out.push(`Your skills, your field of work, loaded in full. When the person asks for something one of them covers, follow it straight away; you need not look it up:\n\n${loaded.join('\n\n')}`);
+  }
   out.push(
     'You can see and act in Obsidian itself, through the obsidian tools. Look: on_screen (what is in front: a note\'s cursor, heading and selection; a canvas\'s selected cards and view; a PDF\'s page; other views), read_open (an open note with edits not saved yet, or a whole board), links (Obsidian\'s own backlinks and links), plugins (what is on), commands (find a command). ' +
       'Act: open_note, show (scroll to and highlight a heading or line, select cards, or open beside), canvas_edit (add, change, move, connect, group, remove, select and zoom cards on a board, live), notify (a short notice), close_tab, run_command (asks first). ' +

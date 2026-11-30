@@ -3,6 +3,16 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.29.0
+
+A journal and a field of work for every bot (Tom, 2026-11-30: "does each bot has it's own journal too? so they pro actively note down insights from within their area of expertise" ... "after each conversation", and "those bots should also have a assigned set of skills from within the vault front loaded").
+
+- **Each bot keeps a journal.** Ten minutes after a conversation goes quiet, or when its tab closes, the bot looks back at what was said since it last did. It writes what is worth keeping from its own area of work (something it noticed, a pattern, a risk, an idea, a follow-up) into `09 AI/Bots/<Name>/Journal/YYYY-MM-DD <Name> journal.md`. Each entry is linked to the conversation it came from. It writes nothing when nothing is worth keeping, and never repeats its recent entries. The look back is one turn without tools on the same Claude Code as the chat, and a notice says when it wrote. It needs Claude Code; a bot on Codex or an own key keeps no journal yet.
+- **"What it noticed"** on a bot's page lists its newest entries; each opens its day.
+- **Its skills, loaded in full.** On a bot's page, tick the vault skills that are its field of work (its `skills` property). Their full text travels with its instructions, so it acts on them at once when you ask for something in its field. It can still use every other skill by name. A change applies the next time its chat opens.
+- A renamed bot's journal notes take its new name.
+- The schema has a new type, `bot-journal`.
+
 ## 0.28.3
 
 - **The lead bot is the four-leaf clover** (Tom: "the default shape for our main bot Holista should be the four leaf glover version"). A lead without a shape of its own, or with the old crown, wears the clover, filled and turning like every face. A new lead starts with it, and the lead's shape picker offers it.

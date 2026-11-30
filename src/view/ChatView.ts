@@ -5,6 +5,7 @@
 import { FileView, ItemView, MarkdownView, Menu, Notice, Platform, TFile, normalizePath, setIcon, setTooltip } from 'obsidian';
 import type { WorkspaceLeaf } from 'obsidian';
 import { registerBotTabIcon } from '../bots/tabIcon';
+import { QUIET_MS, parseReflection, reflectionPrompt, worthReflecting } from '../bots/journal';
 import { VIEW_TYPE_CHAT } from '../constants';
 import { TERMINAL_VIEW_TYPE, handoffUnavailableReason, terminalHoldsSession, terminalInstalled, terminalLeafFor, terminalState } from './handoff';
 import { remoteControlDisplayName } from '../remoteControl/displayName';
@@ -72,7 +73,7 @@ import type IcorChatPlugin from '../main';
 import type { ActionTarget } from './stream/StreamRenderer';
 import { bindActions } from './actions';
 import type { Bot } from '../bots/format';
-import { RECENT_CAP, botInstructions, firstMessagePreamble, leadAgents } from '../bots/instructions';
+import { RECENT_CAP, assignedSkills, botInstructions, firstMessagePreamble, leadAgents } from '../bots/instructions';
 import type { LeadAgent } from '../bots/instructions';
 import type { LoggedTurn } from '../bots/conversation';
 import { touchedPaths } from '../bots/conversation';
@@ -258,6 +259,9 @@ export class ChatView extends ItemView {
   private botPreambleOwed = false;
   /** How many transcript entries are already in the bot's conversation notes. */
   private botLogged = 0;
+  /** Up to where the bot has looked back at this conversation for its journal, and the quiet timer before the next look. */
+  private reflected = 0;
+  private reflectTimer: number | null = null;
   /** How many events the bot's notes have looked at for what it worked on. */
   private botEventsLogged = 0;
   private botFace: BotFace | null = null;
@@ -1389,6 +1393,8 @@ export class ChatView extends ItemView {
   }
 
   override async onClose(): Promise<void> {
+    // Closing the tab ends the conversation: the bot looks back at it now rather than after the quiet.
+    if (this.reflectTimer !== null) void this.reflect();
     this.call?.hangUp();
     this.clearFinishBadge();
     this.stopTicking();
@@ -1634,6 +1640,7 @@ export class ChatView extends ItemView {
     await this.replay(sessionId);
     // What the replay painted is already in the bot's notes.
     this.botLogged = this.transcript.length;
+    this.reflected = this.transcript.length;
     this.botEventsLogged = this.events.length;
     if (this.botId) await this.prepareBot(false);
     const session = this.ensureSession();
@@ -1881,6 +1888,8 @@ export class ChatView extends ItemView {
   }
 
   private async submit(text: string, attachments: Attachment[] = [], opts: { relayed?: boolean } = {}): Promise<void> {
+    // The conversation goes on: no looking back yet.
+    this.clearReflection();
     /* A MESSAGE THAT NAMES A BOT goes to that bot's own chat, not to this
        one's session. A message handed over from another chat never routes
        again: a mention is one hop, asked by the person. */
@@ -2255,7 +2264,19 @@ export class ChatView extends ItemView {
     const registry = this.plugin.bots;
     const memory = await registry.readMemory(bot);
     const recent = fresh ? await registry.readRecent(bot, RECENT_CAP) : '';
-    const instructions = botInstructions({ bot, memory, recent, others: registry.bots.filter((b) => b.id !== bot.id), conversations: this.plugin.archiveFolder() });
+    // Its assigned skills, whole (the vault's list may not be read yet when a bot tab opens).
+    const skills: Array<{ name: string; path: string; text: string }> = [];
+    if (bot.skills.length) {
+      const vault = this.vaultContext.skills.length ? this.vaultContext : await readVaultContext(this.app.vault.adapter);
+      for (const s of assignedSkills(bot.skills, vault.skills)) {
+        try {
+          skills.push({ name: s.name, path: s.path, text: await this.app.vault.adapter.read(s.path) });
+        } catch {
+          // A skill that cannot be read is left out; the bot still has its name in the vault's list.
+        }
+      }
+    }
+    const instructions = botInstructions({ bot, memory, recent, others: registry.bots.filter((b) => b.id !== bot.id), conversations: this.plugin.archiveFolder(), skills });
     const agents = bot.lead && this.engine !== 'own-key' && this.provider === 'claude' ? leadAgents(bot, registry.bots) : null;
     this.botContext = { instructions, agents };
     this.botPreambleOwed = fresh && this.engine !== 'own-key' && this.provider === 'codex';
@@ -2298,6 +2319,7 @@ export class ChatView extends ItemView {
       case 'aborted':
         registry.setActivity(id, { state: 'idle' }, event.kind === 'turn-end' && !this.isBeingLookedAt());
         void this.logBotTurns();
+        this.scheduleReflection();
         this.voiceAnswered();
         this.relayAnswered();
         break;
@@ -2314,6 +2336,60 @@ export class ChatView extends ItemView {
     this.botFace?.setState(now?.state ?? 'idle');
     this.botFace?.setSubject(now?.state === 'work' ? (now.subject ?? null) : null);
     if (this.call) this.callFace?.setSubject(now?.state === 'work' ? (now.subject ?? null) : null);
+  }
+
+  /* ------------------------------------------------------------ journal */
+
+  /** A turn ended: once the conversation stays quiet for QUIET_MS, the bot looks back at it (src/bots/journal.ts). */
+  private scheduleReflection(): void {
+    this.clearReflection();
+    if (!this.botId || this.engine === 'own-key' || !this.runtime?.reflect) return;
+    this.reflectTimer = window.setTimeout(() => void this.reflect(), QUIET_MS);
+  }
+
+  private clearReflection(): void {
+    if (this.reflectTimer === null) return;
+    window.clearTimeout(this.reflectTimer);
+    this.reflectTimer = null;
+  }
+
+  /**
+   * The bot looks back at what was said since it last did, without tools, and
+   * writes what is worth keeping into its own journal; nothing worth keeping,
+   * nothing written. Everything it needs is taken first, so it also runs for
+   * a tab that is closing.
+   */
+  private async reflect(): Promise<void> {
+    this.clearReflection();
+    const bot = this.bot;
+    const runtime = this.runtime;
+    const turns = this.transcript.slice(this.reflected).map((t) => ({ role: t.role, text: t.text }));
+    this.reflected = this.transcript.length;
+    if (!bot || !runtime?.reflect || !worthReflecting(turns)) return;
+    const settings = this.plugin.settings;
+    const config = {
+      cliPath: this.plugin.pathFor(this.provider),
+      cwd: this.plugin.vaultPath,
+      detect: {
+        platform: Platform.isWin ? 'win32' as const : Platform.isMacOS ? 'darwin' as const : 'linux' as const,
+        home: this.plugin.homeDir,
+        path: process.env.PATH ?? '',
+        extra: splitExtraPath(settings.extraPath),
+        configured: this.plugin.pathFor(this.provider),
+      },
+      model: launchModelFor(this.chosenModel, this.plugin.modelFor(this.provider)),
+      allowEnvApiKey: settings.allowEnvApiKey,
+    };
+    const registry = this.plugin.bots;
+    try {
+      const { system, prompt } = reflectionPrompt(bot, turns, await registry.recentJournal(bot));
+      const entries = parseReflection(await runtime.reflect(config, system, prompt));
+      if (!entries.length) return;
+      await registry.appendJournal(bot, entries, Date.now());
+      new Notice(`${bot.name} noted ${entries.length === 1 ? 'an insight' : `${entries.length} insights`} in its journal.`);
+    } catch (error) {
+      console.warn(`[icor-for-life-chat] ${bot.name} could not write its journal`, error);
+    }
   }
 
   /** New turns into the bot's conversation notes, one note per day, appended. */
