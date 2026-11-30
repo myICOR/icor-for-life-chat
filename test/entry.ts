@@ -38,6 +38,9 @@ export * from '../src/model/catalogCache';
 export { userTextOf } from '../src/provider/claude/normalize';
 export * from '../src/view/composer/slash';
 export * from '../src/view/composer/mention';
+/* Where a web link opens, what was found to open it with, and which file Open artifact may open. */
+export * from '../src/web/browser';
+export * from '../src/web/artifact';
 export * from '../src/view/statusbar';
 export * from '../src/archive/redact';
 export * from '../src/provider/claude/launch';

@@ -51,6 +51,8 @@ import type { ChatSettings } from './model/settings';
 import type { ModelChoice } from './model/types';
 import type { AuthSource, DetectEnvironment, Detection, Provider, ProviderId } from './provider/types';
 import { splitExtraPath } from './provider/extraPath';
+import { artifactEntryPath } from './web/artifact';
+import { openPageInBrowser, openWebLink } from './web/openers';
 import { handoverText } from './archive/handover';
 import { parseHeldSessions } from './remoteControl/held';
 import { OWN_KEY_STORAGE_KEY, effectiveBackend, loadOwnKeySettings, migratePlaintextKeys, secretStorageOf } from './engine';
@@ -243,6 +245,7 @@ export default class IcorChatPlugin extends Plugin {
       },
     });
     this.addCommand({ id: 'new-bot', name: 'New bot', callback: () => void this.newBotViaLead() });
+    this.addCommand({ id: 'open-artifact', name: 'Open artifact', callback: () => void this.openArtifact() });
     this.addCommand({ id: 'show-usage', name: 'Show usage this week', callback: () => this.showUsage() });
     this.addCommand({ id: 'new-bot-form', name: 'New bot from a form', callback: () => new NewBotModal(this).open() });
     this.addCommand({
@@ -734,7 +737,36 @@ export default class IcorChatPlugin extends Plugin {
 
   /** What a rendered block can ask for, shared by both view types. */
   renderHostFor(): RenderHost {
-    return { openFile: (path) => void this.openPath(path) };
+    return { openFile: (path) => void this.openPath(path), openWebLink: (url) => void this.openWebLink(url) };
+  }
+
+  /** A web link from a chat reply, opened where the "Browser for web pages" setting says. */
+  openWebLink(url: string): Promise<void> {
+    return openWebLink(this.app, url, this.settings.webBrowser);
+  }
+
+  /** Opens the page of an artifact note (`type: artifact`) in the system browser: the note's folder plus its `entry`. */
+  async openArtifact(): Promise<void> {
+    const file = this.app.workspace.getActiveFile();
+    const fm = file ? this.app.metadataCache.getFileCache(file)?.frontmatter : undefined;
+    if (!file || fm?.type !== 'artifact') {
+      new Notice('Open an artifact note first (a note with type: artifact).');
+      return;
+    }
+    const entry = artifactEntryPath(file.path, fm.entry);
+    if (!entry.ok) {
+      new Notice(entry.reason);
+      return;
+    }
+    if (!(await this.app.vault.adapter.exists(entry.path))) {
+      new Notice(`The page ${entry.path} is not there.`);
+      return;
+    }
+    if (!this.vaultPath) {
+      new Notice('Open artifact needs the desktop app.');
+      return;
+    }
+    await openPageInBrowser(`${this.vaultPath}/${entry.path}`);
   }
 
   async openPath(path: string): Promise<void> {

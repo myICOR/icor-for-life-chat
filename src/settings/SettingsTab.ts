@@ -23,6 +23,7 @@ import { EngineSettingsSection } from './EngineSection';
 import { VoiceSettingsSection } from './VoiceSection';
 import { ConnectorsSection } from './ConnectorsSection';
 import { addFolderPicker } from './folderPicker';
+import { browserFindings } from '../web/openers';
 
 /* The 1.13 shapes, derived from the class rather than imported by name.
    `SettingDefinitionItem` and friends are `@since 1.13.0`, and the manifest
@@ -65,6 +66,7 @@ export class ChatSettingsTab extends PluginSettingTab {
       defaultArchiveFolder: this.plugin.defaultArchiveFolder(),
       providers: availableProviders().map((p) => ({ id: p.id, displayName: p.displayName })),
       detections: this.plugin.detections,
+      browser: browserFindings(this.app),
       installations: Object.fromEntries(availableProviders().map((p) => [p.id, p.installation])),
     };
   }
