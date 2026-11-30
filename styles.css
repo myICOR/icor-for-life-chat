@@ -1143,7 +1143,8 @@
 .aic-composer {
   max-width: 70ch;
   margin-inline: auto;
-  background: var(--aic-input);
+  /* The same card as the messages and the call above it (0.39.0): the surface and the card corner. */
+  background: var(--aic-surface);
   border: 1px solid var(--aic-hairline);
   border-radius: var(--aic-r-standard);
   padding: 12px;
@@ -1383,9 +1384,14 @@
 
 /* THE PICKERS ARE THE KIT'S SMALL BUTTONS (0.31.0): .ik-btn.ik-btn--sm draws
    them. The plugin keeps the layout of the label inside. */
+/* In the composer they are soft chips (0.39.0): the kit chip's fill, no ring,
+   so the row reads as quiet choices on the card rather than a row of boxes. */
 .aic-root.aic-root .aic-seg-btn,
 .aic-root.aic-root .aic-text-btn,
-.aic-root.aic-root .aic-provider-btn { justify-content: flex-start; gap: 6px; }
+.aic-root.aic-root .aic-provider-btn { justify-content: flex-start; gap: 6px; background: var(--aic-wash); box-shadow: none; color: var(--aic-paper); }
+.aic-root.aic-root .aic-seg-btn:hover,
+.aic-root.aic-root .aic-text-btn:hover,
+.aic-root.aic-root .aic-provider-btn:hover { background: var(--aic-track); }
 
 /* The pickers are their VALUE and nothing else. The `chevron-down` after each
    label was removed on request: three arrows in one thin row is three glyphs
