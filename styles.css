@@ -410,7 +410,7 @@
    never carries a colour of its own: no hex here or anywhere below
    (test/kit.test.mjs). The marker is one thing per view: Send. The rooms
    (Ink, Paper) are the theme's business, so the old room split is gone. */
-.aic-root, .aic-settings, .aic-menu, .aic-usage, .aic-lightbox, .aic-ctx-modal, .aic-bots, .aic-bot-details, .aic-face, .aic-voice-grid, .aic-auth-pop {
+.aic-root, .aic-settings, .aic-menu, .aic-lightbox, .aic-ctx-modal, .aic-bots, .aic-bot-details, .aic-face, .aic-voice-grid, .aic-auth-pop, .aic-usage {
   --aic-marker: var(--ik-marker, var(--interactive-accent));
   --aic-marker-fill: var(--ik-marker, var(--interactive-accent));
   --aic-marker-up: var(--ik-marker-deep, var(--interactive-accent-hover));
