@@ -1012,16 +1012,39 @@
    the card at every pane width. Measured live on 2026-09-06: the Stop control
    pushed the Queue pill past the card edge, and even at rest the Send pill was
    clipped once the pickers outgrew the row. */
-.aic-action { display: flex; align-items: center; gap: 8px; margin-top: 8px; min-width: 0; }
-.aic-action-spacer { flex: 1 1 0; min-width: 0; }
-.aic-action > .aic-seg,
-.aic-action > .aic-text-btn,
-.aic-action > .aic-provider-btn { flex: 0 1 auto; min-width: 0; }
-.aic-action > .aic-seg > .aic-seg-btn { min-width: 0; }
+/* THE ACTION ROW ADAPTS TO ITS WIDTH (Tom, 2026-11-30: "if width is too small the UI should adapt the tighter space
+   dynamically"). Three steps, in order: a label that does not fit ends in "…" inside its pill (never spilling over
+   the next one); in a narrow composer every picker says its short name; and when even those do not fit, the pickers
+   wrap onto a second line. Send and Stop keep the right edge of the bottom line. */
+.aic-composer { container: aic-composer / inline-size; }
+.aic-action { display: flex; align-items: flex-end; gap: 8px; margin-top: 8px; min-width: 0; }
+.aic-action > .aic-add { align-self: flex-start; flex: 0 0 auto; }
+.aic-pickers { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; }
+.aic-action-spacer { flex: 0 0 0; min-width: 0; }
+.aic-pickers > .aic-seg,
+.aic-pickers > .aic-text-btn,
+.aic-pickers > .aic-provider-btn { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.aic-pickers > .aic-seg > .aic-seg-btn { min-width: 0; max-width: 100%; }
 .aic-root.aic-root .aic-action .aic-seg-btn,
 .aic-root.aic-root .aic-action .aic-text-btn,
-.aic-root.aic-root .aic-action .aic-provider-btn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.aic-action > .aic-send { flex: 0 0 auto; }
+.aic-root.aic-root .aic-action .aic-provider-btn { overflow: hidden; white-space: nowrap; justify-content: flex-start; }
+.aic-action .aic-lbl,
+.aic-action [data-short]::after { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aic-action > .aic-send,
+.aic-action > .aic-stop { flex: 0 0 auto; }
+@container aic-composer (max-width: 440px) {
+  .aic-action [data-short] > .aic-lbl { display: none; }
+  .aic-action [data-short]::after { content: attr(data-short); }
+  .aic-action .aic-mode-detail,
+  .aic-action .aic-middot { display: none; }
+}
+/* Very narrow: the pickers take the whole width on top, and + and Send share the line below, so the pills are not
+   stacked one per line beside the buttons. */
+@container aic-composer (max-width: 300px) {
+  .aic-action { flex-wrap: wrap; align-items: center; }
+  .aic-pickers { order: -1; flex: 1 1 100%; }
+  .aic-action-spacer { flex: 1 1 0; }
+}
 
 /* THE THREE PICKERS, and they are ONE control drawn once.
  *

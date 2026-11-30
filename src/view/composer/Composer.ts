@@ -181,6 +181,18 @@ export interface ComposerState {
   hideRuntimeControls?: boolean;
 }
 
+/** A picker's label: the full words, and a short name a narrow composer shows instead (data-short, via CSS). */
+function labelled(btn: HTMLElement, long: string, short?: string): void {
+  btn.createSpan({ cls: 'aic-lbl', text: long });
+  if (short && short !== long) btn.dataset.short = short;
+  else delete btn.dataset.short;
+}
+
+/** A model's short name: "Opus (1M context)" is "Opus", "Claude Sonnet 4.5" is "Sonnet 4.5". */
+export function shortModel(label: string): string {
+  return label.replace(/\s*\([^)]*\)\s*$/, '').replace(/^Claude\s+/i, '').trim() || label;
+}
+
 export class Composer {
   readonly el: HTMLElement;
   private readonly thumbsEl: HTMLElement;
@@ -293,7 +305,13 @@ export class Composer {
        model, effort) is a gate, and a fourth pill wearing the same class would
        pass it by absence. The pill look is restated for this class in the
        stylesheet's F2 region. */
-    this.providerBtn = action.createEl('button', { cls: 'aic-provider-btn', type: 'button' });
+    /* THE PICKERS WRAP (Tom, 2026-11-30: "if width is too small the UI should
+       adapt the tighter space dynamically"). They sit in their own group that
+       wraps onto a second line, each label ends in "…" rather than spilling,
+       and in a narrow composer each says its short name (data-short, swapped
+       in by a container query). Send and Stop stay on the right. */
+    const pickers = action.createDiv({ cls: 'aic-pickers' });
+    this.providerBtn = pickers.createEl('button', { cls: 'aic-provider-btn', type: 'button' });
     this.providerBtn.addEventListener('click', (ev) => this.openProviderMenu(ev));
     this.providerBtn.setAttr('aria-haspopup', 'menu');
     /* The mode trigger keeps the segmented button's class and its tone pair.
@@ -301,13 +319,13 @@ export class Composer {
        `.aic-seg-btn.is-active[data-tone=...]`, and because a picker that
        changed class would silently leave those four measurements pointing at
        an element that no longer exists - a sweep going green by absence. */
-    this.modeEl = action.createDiv({ cls: 'aic-seg' });
+    this.modeEl = pickers.createDiv({ cls: 'aic-seg' });
     this.modeBtn = this.modeEl.createEl('button', { cls: 'aic-seg-btn', type: 'button' });
     this.modeBtn.addEventListener('click', (ev) => this.openModeMenu(ev));
 
-    this.modelBtn = action.createEl('button', { cls: 'aic-text-btn', type: 'button' });
+    this.modelBtn = pickers.createEl('button', { cls: 'aic-text-btn', type: 'button' });
     this.modelBtn.addEventListener('click', (ev) => this.openModelMenu(ev));
-    this.effortBtn = action.createEl('button', { cls: 'aic-text-btn', type: 'button' });
+    this.effortBtn = pickers.createEl('button', { cls: 'aic-text-btn', type: 'button' });
     this.effortBtn.addEventListener('click', (ev) => this.openEffortMenu(ev));
 
     /* THE FACT THAT THESE OPEN A MENU, stated where a screen reader can hear
@@ -1103,7 +1121,7 @@ export class Composer {
     const providerName = this.providerName();
     const alpha = this.providerAlpha();
     this.providerBtn.empty();
-    this.providerBtn.createSpan({ text: providerName });
+    labelled(this.providerBtn, providerName, providerName.replace(/ Code$/, ''));
     /* THE ALPHA WORD, on every runtime but Claude Code (Tom, 2026-09-06): the
        other runtimes joined through the seam and have not been tested turn
        by turn the way Claude has. Said on the chip, in the menu and in the
@@ -1122,7 +1140,7 @@ export class Composer {
 
     const mode = MODES.find((m) => m.id === this.state.mode) ?? MODES[1];
     this.modeBtn.empty();
-    this.modeBtn.createSpan({ text: mode?.label ?? 'Ask' });
+    labelled(this.modeBtn, mode?.label ?? 'Ask');
     /* The runtime's own name for the mode, beside ours, so the chip never
        claims a name the process does not carry (Codex: approval policy and
        sandbox, not one of our four words). */
@@ -1141,7 +1159,7 @@ export class Composer {
     /* With no catalogue and no reported model the trigger says whose default
        will answer, which is true; "Model" alone was a placeholder wearing a
        control's clothes. */
-    this.modelBtn.createSpan({ text: label ?? `${providerName} default model` });
+    labelled(this.modelBtn, label ?? `${providerName} default model`, label ? shortModel(label) : 'Default');
     this.modelBtn.toggleClass('is-unset', label === null);
     setTooltip(
       this.modelBtn,
@@ -1161,7 +1179,8 @@ export class Composer {
     const allowed = this.allowedEfforts();
     this.effortBtn.hidden = this.catalog !== null && this.catalog.length > 0 && allowed !== null && allowed.length === 0;
     this.effortBtn.empty();
-    this.effortBtn.createSpan({ text: effort?.label ?? 'Medium' });
+    const effortLabel = effort?.label ?? 'Medium';
+    labelled(this.effortBtn, effortLabel, effortLabel.length > 4 ? effortLabel.slice(0, 3) : effortLabel);
     setTooltip(this.effortBtn, 'Reasoning effort');
     this.effortBtn.setAttr('aria-label', `Reasoning effort: ${effort?.label ?? 'Medium'}`);
 
