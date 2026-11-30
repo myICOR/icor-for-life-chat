@@ -3,6 +3,10 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.28.1
+
+- **A bot's tab keeps its face after a restart.** Obsidian draws a tab it has not loaded yet from the icon it saved, before the plugin has read any bot, so those tabs showed a ghost. Every bot's face icon is now kept in the vault's local storage and registered first thing at load, and every bot's icon is ready as soon as the bots are read.
+
 ## 0.28.0
 
 Colour and a turning head (Tom, 2026-11-30: "let me also pick colors and switch from outline to filled color, which would need different eye color, like black. And also make the move in 3D in the directions the eyes are looking like Grok Bot does it", and "the small icon for the tab with the bot chat shows a static version of the bot shape and color").

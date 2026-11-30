@@ -10,6 +10,7 @@
  * Independent implementation from a behavioural specification; no code is
  * inherited from any other repository. */
 
+import { registerBotTabIcon, restoreBotTabIcons } from './bots/tabIcon';
 import { FileSystemAdapter, Menu, Notice, Platform, Plugin, TFile, normalizePath } from 'obsidian';
 import type { WorkspaceLeaf } from 'obsidian';
 /* `node:os` is NOT imported at module scope on purpose (2026-09-06, mobile
@@ -181,6 +182,8 @@ export default class IcorChatPlugin extends Plugin {
   voice!: VoiceService;
 
   override async onload(): Promise<void> {
+    // Before the layout comes back: a bot's tab that is not loaded yet draws its face from these.
+    restoreBotTabIcons(this.app);
     // BEFORE loadSettings: `settingsFrom` copies every stored field into
     // memory, and a plaintext key it copied would be written straight back
     // by the next saveSettings. The migration reads and cleans the raw file
@@ -912,6 +915,10 @@ export default class IcorChatPlugin extends Plugin {
   /** Read the bots, and give a vault that has some its Bots tab beside Files. */
   private async startBots(): Promise<void> {
     await this.bots.start((ref) => this.registerEvent(ref));
+    // Every bot's face as an icon, now and whenever a bot changes, so tabs asleep can show it too.
+    const icons = () => { for (const bot of this.bots.bots) registerBotTabIcon(this.app, bot); };
+    icons();
+    this.registerEvent(this.bots.on('changed', icons));
     /* A vault with bots, or with a Bots folder waiting for its first one (an
        ICOR for Life vault ships `09 AI/Bots/`), gets the tab once. */
     const hasFolder = this.app.vault.getAbstractFileByPath(this.bots.root) !== null;
