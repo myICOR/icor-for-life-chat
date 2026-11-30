@@ -73,6 +73,9 @@ export function blinkOpen(ms: number): number {
   return 1;
 }
 
+/** Each face's own ids for its gradients and clip. */
+let faceIds = 0;
+
 interface Live {
   root: SVGSVGElement;
   fig: SVGGElement;
@@ -413,10 +416,35 @@ export class BotFace {
     } else {
       this.root.setAttribute('aria-hidden', 'true');
     }
+    /* DEPTH (0.34.0, Tom 2026-11-30: lit, a shadow and cheeks, each its own
+       setting). Every face carries them; the body classes the settings set
+       show them. The light is a gradient and a shine clipped to the face's
+       own line (a <use> of it), so it follows every turn and morph unasked;
+       the shadow sits under the face and does not turn; the cheeks ride
+       in the eye groups. */
+    const id = `aic-face-${++faceIds}`;
+    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const [px, py] of g.pts) { x0 = Math.min(x0, px); y0 = Math.min(y0, py); x1 = Math.max(x1, px); y1 = Math.max(y1, py); }
+    const w = x1 - x0, h = y1 - y0;
+    const defs = el('defs', {}, this.root);
+    const lit = el('radialGradient', { id: `${id}-l`, gradientUnits: 'userSpaceOnUse', cx: x0 + w * 0.32, cy: y0 + h * 0.26, r: Math.max(w, h) * 0.78 }, defs);
+    el('stop', { offset: 0, 'stop-color': '#fff', 'stop-opacity': 0.36 }, lit);
+    el('stop', { offset: 0.55, 'stop-color': '#fff', 'stop-opacity': 0 }, lit);
+    el('stop', { offset: 1, 'stop-color': '#000', 'stop-opacity': 0.24 }, lit);
+    const dark = el('radialGradient', { id: `${id}-s` }, defs);
+    el('stop', { offset: 0, 'stop-color': '#000', 'stop-opacity': 0.5 }, dark);
+    el('stop', { offset: 1, 'stop-color': '#000', 'stop-opacity': 0 }, dark);
+    el('use', { href: `#${id}` }, el('clipPath', { id: `${id}-c` }, defs));
+    el('ellipse', { class: 'aic-face__shadow', cx: 50, cy: y1 + 4, rx: w * 0.4, ry: 4.2, fill: `url(#${id}-s)` }, this.root);
     this.fig = el('g', { class: 'aic-face__fig is-idle' }, this.root);
-    el('path', { class: 'aic-face__ln', d: g.d }, this.fig);
+    el('path', { class: 'aic-face__ln', id, d: g.d }, this.fig);
+    const light = el('g', { class: 'aic-face__light', 'clip-path': `url(#${id}-c)` }, this.fig);
+    el('rect', { x: -20, y: -20, width: 140, height: 140, fill: `url(#${id}-l)` }, light);
+    const sx = x0 + w * 0.3, sy = y0 + h * 0.2;
+    el('ellipse', { class: 'aic-face__shine', cx: sx, cy: sy, rx: Math.max(3.5, w * 0.09), ry: Math.max(2, w * 0.05), transform: `rotate(-30 ${sx.toFixed(2)} ${sy.toFixed(2)})` }, light);
     g.eyes.forEach((e, i) => {
       const eye = el('g', { class: 'aic-face__eye', transform: `translate(${e.x} ${e.y}) scale(${e.scale})` }, this.fig);
+      el('ellipse', { class: 'aic-face__cheek', cx: (i ? 1 : -1) * e.r * 0.95, cy: e.ry + e.r * 0.75, rx: e.r * 1.1, ry: e.r * 0.6 }, eye);
       if (e.square) el('rect', { class: 'aic-face__pu', x: -e.r * 0.9, y: -e.r * 0.9, width: e.r * 1.8, height: e.r * 1.8 }, eye);
       // Upright ellipses (Tom: "vertical elipses"), no pupils.
       else el('ellipse', { class: 'aic-face__pu', rx: e.rx, ry: e.ry }, eye);

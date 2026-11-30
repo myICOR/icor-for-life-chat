@@ -2928,6 +2928,14 @@
 /* Outline faces (the Bot faces setting): the shape is a line in the bot's
    colour and the eyes are that colour too; a paper-pale bot draws in the text
    colour on a light theme. The tab icons carry both looks and switch here. */
+/* Depth (0.34.0): each face carries light, a shadow and cheeks; the settings' body classes show them. Light is for filled faces only. */
+.aic-face__light, .aic-face__shadow, .aic-face__cheek { display: none; }
+body.aic-faces-light:not(.aic-faces-outline) .aic-face__light, body.aic-faces-shadow .aic-face__shadow, body.aic-faces-cheeks .aic-face__cheek { display: inline; }
+.aic-face__light { pointer-events: none; }
+.aic-face__shine { fill: white; fill-opacity: 0.5; }
+.theme-light .aic-face__shadow { opacity: 0.55; }
+.aic-face__cheek { fill: color-mix(in srgb, var(--color-pink) 72%, var(--aic-face-fill)); opacity: 0.55; }
+.aic-faces-outline .aic-face__cheek { fill: color-mix(in srgb, var(--color-pink) 55%, var(--aic-face-line)); opacity: 0.75; }
 /* A paper-pale filled face on a light theme keeps a faint edge, so it does not vanish into the page. */
 body.theme-light:not(.aic-faces-outline) .aic-face.is-pale .aic-face__ln { stroke: color-mix(in srgb, var(--text-normal) 22%, transparent); stroke-width: 1px; }
 body.theme-light:not(.aic-faces-outline) .aic-ico.is-pale .aic-ico-shape { stroke: color-mix(in srgb, var(--text-normal) 30%, transparent); stroke-width: 3; }

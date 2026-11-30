@@ -3,6 +3,15 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.34.0
+
+Faces with depth (Tom, 2026-11-30, choosing from three mock-ups: "C: B + cheeks. but provide the option to choose any combination if not overengineered").
+
+- **Light on filled faces**: soft light from the top left, shade at the bottom right and a small shine, so a filled face reads as round. It is clipped to the face's own line, so it follows every turn and morph.
+- **A shadow under each face**, so it sits on the page (softer on a light theme).
+- **Cheeks**: a blush under the eyes, in pink mixed with the bot's colour; brighter on outline faces.
+- **Each is its own setting** (Light on filled faces, Shadow under faces, Cheeks), all on by default, in any combination with Filled or Outline. The faces on the chat tabs stay plain: at tab size the extras would only blur them.
+
 ## 0.33.0
 
 Filled or outline faces (Tom, 2026-11-30: "could we get the option to switch from filled to outline versions?").

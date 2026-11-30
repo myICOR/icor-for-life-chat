@@ -253,6 +253,9 @@ export function settingDefinitions(input: DefinitionInput): GroupDefinition[] {
           desc: 'Filled: each bot is a shape in its colour with dark eyes. Outline: a line in its colour, eyes in the same colour.',
           control: { type: 'dropdown', key: 'botFaceLook', options: { filled: 'Filled', outline: 'Outline' } },
         },
+        { name: 'Light on filled faces', desc: 'Soft light from the top left, shade at the bottom right and a small shine, so a filled face looks round.', control: { type: 'toggle', key: 'botFaceLight' } },
+        { name: 'Shadow under faces', desc: 'A soft shadow under each face, so it sits on the page.', control: { type: 'toggle', key: 'botFaceShadow' } },
+        { name: 'Cheeks', desc: 'A blush under the eyes.', control: { type: 'toggle', key: 'botFaceCheeks' } },
       ],
     },
     {
