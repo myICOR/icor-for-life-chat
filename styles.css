@@ -2995,6 +2995,23 @@ body.theme-light:not(.aic-faces-outline) .aic-ico.is-pale .aic-ico-shape { strok
 /* Needs you (0.37.0): the group on top, its heading in the warning colour with a count. */
 .aic-bots__heading.is-need { color: var(--aic-warning, var(--aic-paper)); cursor: default; }
 .aic-bots__count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background-color: var(--aic-warning, var(--aic-paper)); color: var(--aic-face-ink-base); font-size: var(--ik-t-meta, 12px); font-variant-numeric: tabular-nums; }
+/* Connectors (0.42.0): the key box in the chat, and the settings list. */
+.aic-keybox { margin: 10px 0; padding: 12px; border: 1px solid var(--aic-hairline-emphasis); border-radius: var(--ik-r-card, 14px); background-color: var(--aic-surface); display: flex; flex-direction: column; gap: 8px; }
+.aic-keybox__head { display: flex; align-items: center; gap: 8px; font-size: var(--ik-t-ui, 13.5px); color: var(--aic-paper); }
+.aic-keybox__icon svg { width: 14px; height: 14px; color: var(--aic-dim); }
+.aic-keybox__where, .aic-keybox__hint, .aic-keybox__note, .aic-keybox__status { font-size: var(--ik-t-meta, 12px); color: var(--aic-dim); overflow-wrap: anywhere; }
+.aic-keybox__where { font-family: var(--font-monospace); }
+.aic-root .aic-keybox__input { width: 100%; font-family: var(--font-monospace); font-size: var(--ik-t-ui, 13.5px); }
+.aic-keybox__row { display: flex; gap: 8px; }
+.aic-keybox.is-done .aic-keybox__status { color: var(--aic-paper); }
+.aic-conn__intro { margin-bottom: 8px; }
+.aic-conn__list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
+.aic-conn__row { display: grid; grid-template-columns: 18px 1fr auto auto; align-items: center; gap: 8px; padding: 4px 0; font-size: var(--ik-t-ui, 13.5px); }
+.aic-conn__icon svg { width: 14px; height: 14px; color: var(--aic-dim); }
+.aic-conn__from, .aic-conn__status { font-size: var(--ik-t-meta, 12px); color: var(--aic-dim); }
+.aic-conn__row.is-failed .aic-conn__status, .aic-conn__row.is-needs-auth .aic-conn__status { color: var(--aic-warning, var(--aic-paper)); }
+.aic-conn__empty { margin: 4px 0 8px; }
+.aic-conn__problem { min-height: 1em; }
 /* The ask_bot card's state and Stop (0.41.0). */
 .aic-mention__state { margin-left: auto; }
 .aic-mention__state + .aic-mention__stop, .aic-mention__state ~ .aic-mention__open { margin-left: 6px; }

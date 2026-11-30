@@ -20,6 +20,7 @@ import type { WorkspaceLeaf } from 'obsidian';
  * loads; the `get homeDir()` getter below defers that call and never makes
  * it off the desktop, where `Platform.isDesktopApp` guards it. */
 import { UsageLog } from './usage/store';
+import { ConnectorStore } from './connectors/store';
 import { UsageModal } from './usage/view';
 import { BOT_SESSIONS_FILE, INK_PLUGIN_ATTR, INK_PLUGIN_NAME, VIEW_TYPE_BOTS, VIEW_TYPE_BOT_DETAILS, VIEW_TYPE_CHAT, VIEW_TYPE_SUBAGENT } from './constants';
 import { BotRegistry } from './bots/registry';
@@ -180,6 +181,8 @@ export default class IcorChatPlugin extends Plugin {
   bots!: BotRegistry;
   /** One row per finished turn, in the plugin's own folder (usage.jsonl). */
   usage!: UsageLog;
+  /** The plugin's own connectors and what the last chat saw (src/connectors/). */
+  connectors!: ConnectorStore;
 
   /* VOICE CALLS (src/voice/): the ElevenLabs key, agent and voices. Off
      until switched on in the settings. Set in onload. */
@@ -213,6 +216,8 @@ export default class IcorChatPlugin extends Plugin {
     }
     void this.refreshDetections();
 
+    this.connectors = new ConnectorStore(this.app, normalizePath(`${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/connectors.json`));
+    void this.connectors.load();
     this.usage = new UsageLog(this.app, normalizePath(`${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/usage.jsonl`));
     this.bots = new BotRegistry(this.app, normalizePath(`${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/${BOT_SESSIONS_FILE}`), () => this.archiveFolder());
     this.voice = new VoiceService(this.app, normalizePath(`${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/voice.json`));

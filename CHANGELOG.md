@@ -3,6 +3,15 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.42.0
+
+Connectors for every bot, and a safe way to add one (Tom, 2026-11-30: "all bots should have access to all connectors, but their skills and purpose will tell them what they should use. and we need a settings page to see all the available connectors and to easily add new connectors ... a box appears where I can simply and safely paste my API key ... without ever seeing it").
+
+- **Every bot has every connector.** Bots on Claude Code already got every connector your Claude Code has (your own settings, the vault's `.mcp.json`, your Claude account). Connectors added in AI Chat now join them for every bot. A bot's role and skills decide what it uses; its tools still ask first as its mode says.
+- **A key box in the chat.** When you ask a bot to connect a service that needs a key, it asks with a box in the chat: you paste the key there, it goes straight into Obsidian's keychain (Settings, General, Keychain), and the connector works in that chat at once and in every chat after. The bot only hears whether it worked; the key is never in the conversation, a note, a log or the plugin's files.
+- **A Connectors section in the settings**: every connector your bots have, as your last chat started, with whether it is connected, failed or needs signing in, and where it comes from; the ones added in AI Chat, with whether their key is kept, a way to replace the key and a way to remove them (the key goes with it); and Add a connector, with the key in a password field.
+- Connector addresses must be https (or on this computer); a connector that needs a key and has none is left out rather than started without it.
+
 ## 0.41.0
 
 A new bot from one sentence, a clear Claude Code check, and a request to another bot you can follow and stop (Tom: "build the missing features").

@@ -19,6 +19,7 @@
  *     something in `ChatEvent` degrades to fewer events, never to a new kind
  *     the renderer has to learn per provider. */
 
+import type { ConnectorConfig } from '../connectors/connectors';
 import type { CanvasAction } from '../obsidian/canvasData';
 import type { ChatEvent, EffortName, ModelChoice, PermissionModeName, ToolQuestion } from '../model/types';
 
@@ -200,6 +201,8 @@ export interface SessionConfig {
   agents?: Record<string, { description: string; prompt: string; model?: string }>;
   /** What the session may see and do in Obsidian itself: its open notes, and opening one (src/obsidian/bridge.ts). */
   obsidian?: ObsidianBridge;
+  /** The plugin's own connectors, keys filled in (src/connectors/): every bot gets them, beside the person's own. */
+  connectors?: Record<string, ConnectorConfig>;
 }
 
 /** Obsidian as it is right now, for a runtime that runs beside it (src/obsidian/bridge.ts). */
@@ -231,6 +234,25 @@ export interface ObsidianBridge {
    * session, memory, skills and journal) and gives back its answer.
    */
   askBot?(bot: string, request: string): Promise<string>;
+  /**
+   * Every bot (0.42.0): asks the person for a new connector's key with a box
+   * in the chat, keeps it in Obsidian's keychain and gives back only whether
+   * it was saved, never the key.
+   */
+  addConnector?(spec: ConnectorRequest): Promise<string>;
+}
+
+/** What a bot knows about a connector it wants the person to add: never the key itself. */
+export interface ConnectorRequest {
+  name: string;
+  kind: 'http' | 'stdio';
+  url?: string;
+  command?: string;
+  args?: string[];
+  keyPlace: 'bearer' | 'header' | 'env' | 'none';
+  keyName?: string;
+  /** Where the person gets the key, in a line. */
+  hint?: string;
 }
 
 export interface ShowInput {
@@ -266,6 +288,8 @@ export interface ProviderSession {
   answerQuestion?(toolUseId: string, answer: QuestionAnswer): void;
   /** True only when the provider confirmed the switch. */
   setPermissionMode(mode: PermissionModeName): Promise<boolean>;
+  /** The plugin's connectors into the running session (a connector just added); a problem in words, or null. */
+  setConnectors?(servers: Record<string, ConnectorConfig>): Promise<string | null>;
   setModel(model: string): Promise<void>;
   /** The provider's own catalogue, or an empty list. Never assembled locally. */
   supportedModels(): Promise<ModelChoice[]>;
