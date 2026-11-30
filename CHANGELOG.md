@@ -3,6 +3,15 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.32.0
+
+The bots' faces become ICOR's own (Tom, 2026-11-30, on whether the faces sat too close to another product's: "redesign it according to your recommendations").
+
+- **Shapes made of ICOR's circles.** Every bot shape is now drawn from the circles of the ICOR Venn that Holista wears. There are fourteen: dot, lens (where two circles meet), duo, stack, trio, venn, five, six, row, arc, bloom, blot (an ink blot), stroke (a marker stroke) and chat. Holista keeps her four-leaf clover.
+- **Nothing to redo.** A bot that wore a shape from 0.27 to 0.31 (blob, pebble, squircle, pill, tablet, wedge, hexagon, gem, cloud, flower, trefoil, peanut, puff, teardrop, bean, ghost) or an older picture now wears the nearest circle shape, without its note changing. Roles suggest the new shapes, and the lead's role names them.
+- **Eyes are ellipses**, upright and about twice as tall as wide (Tom's "vertical elipses"), no longer capsules.
+- **Our own motion.** A blink closes in 90 ms, rests, lifts a hair past open over 160 ms and settles. Blinks come every 3 to 7.5 seconds, now and then twice. Glances hold 1.5 to 4.4 seconds and land on a softer spring.
+
 ## 0.31.2
 
 - **Licence:** from this version on, PolyForm Shield 1.0.0, held by Paperless Movement, S.L. (source available: use it for anything, change it for your own use, no competing product or service). Earlier versions stay under the MIT License.
@@ -67,11 +76,11 @@ A journal and a field of work for every bot (Tom, 2026-11-30: "does each bot has
 
 ## 0.28.0
 
-Colour and a turning head (Tom, 2026-11-30: "let me also pick colors and switch from outline to filled color, which would need different eye color, like black. And also make the move in 3D in the directions the eyes are looking like Grok Bot does it", and "the small icon for the tab with the bot chat shows a static version of the bot shape and color").
+Colour and a turning head (Tom, 2026-11-30: "let me also pick colors and switch from outline to filled color, which would need different eye color, like black. And also make the move in 3D in the directions the eyes are looking", and "the small icon for the tab with the bot chat shows a static version of the bot shape and color").
 
 - **Filled faces.** A bot is its shape filled in its colour, with ink eyes (INKLINE's ink with a touch of the colour). A marker ring shows only when it needs you.
 - **Pick a colour** on a bot's page from twelve swatches (orange, red, pink, purple, blue, sky, teal, green, yellow, brown, slate, paper) or any colour. It is the bot note's new `color` property. Without one, the name picks a colour. Holista is paper.
-- **A head that turns in 3D.** In the Bots sidebar the whole face turns toward where it looks, Grok Bot's way: the shape is a gently domed plate seen in perspective, so the side turning away shortens and the front slides round. The eyes ride on it, and the face rolls a little. Still faces rest in a pose of their own.
+- **A head that turns in 3D.** In the Bots sidebar the whole face turns toward where it looks: the shape is a gently domed plate seen in perspective, so the side turning away shortens and the front slides round. The eyes ride on it, and the face rolls a little. Still faces rest in a pose of their own.
 - **The bot's face on its tab.** A bot's chat tab shows its still face in its colour instead of the robot icon, so you tell bots apart at a glance. A bot with a picture keeps the plain icon.
 - The thought cloud and the work trail are finer, to sit with the bolder faces.
 
@@ -86,7 +95,7 @@ Shapes (Tom, 2026-11-30, on a four-lobed Holista from the INKLINE × Raycast wor
 
 ## 0.26.0
 
-Eyes (Tom, 2026-11-30: "vertical elipses. checkout Grok bots animations … optimize our bots to have better look too"), after xAI's design notes on Grok Bot's faces (x.ai/news/designing-grok-bot): simple shapes, expressive eyes, motion that says what the bot is doing.
+Eyes (Tom, 2026-11-30: "vertical elipses … optimize our bots to have better look too"): simple shapes, expressive eyes, motion that says what the bot is doing.
 
 - **Upright capsule eyes for every bot**, Holista included: about two and a half times as tall as wide, with round ends and no pupils, and more space between them. A bot that chose `dot`, `wide`, `small` or `square` eyes keeps them.
 - **Glances instead of drifting.** In the Bots sidebar an idle face looks somewhere, holds it for a moment and looks again, often back to the middle. Each glance lands on a spring with a small overshoot, so it reads as a look rather than a slide.

@@ -7,8 +7,8 @@
  * 2026-11-29). No pupils, no glint (Tom, 2026-11-29, "dont add pupils
  * (black dots) into the eyes").
  *
- * THE EYES (0.26.0, after xAI's Grok Bot faces, Tom 2026-11-30): two upright
- * capsules. In the sidebar they glance: the gaze jumps to a new spot, lands
+ * THE EYES (0.26.0; ellipses since 0.32.0, Tom 2026-11-30): two upright
+ * ellipses. In the sidebar they glance: the gaze jumps to a new spot, lands
  * on a spring with a little overshoot, and holds a moment before the next.
  * Both eyes slide across the face together, lean into the look, and the eye
  * on the side the face turns to narrows and moves less, so the face reads as
@@ -41,7 +41,7 @@ const SVG = 'http://www.w3.org/2000/svg';
 const TAU = Math.PI * 2;
 const MOVING: readonly FaceState[] = ['idle', 'work', 'think', 'need', 'happy', 'confused', 'angry', 'sad'];
 
-/** A damped spring toward `t` (Grok Bot moves every part of a face on one of these). */
+/** A damped spring toward `t`: a glance lands with a little give and settles. */
 interface Spring { x: number; v: number; t: number }
 const spring = (x: number): Spring => ({ x, v: 0, t: x });
 function stepSpring(s: Spring, omega: number, zeta: number, dt: number): void {
@@ -58,16 +58,18 @@ function stepSpring(s: Spring, omega: number, zeta: number, dt: number): void {
 }
 
 /**
- * How open an eye is, `ms` after a blink starts: shut fast, a beat closed,
- * open past full and settle (Grok Bot's blink curve). 1 is open.
+ * How open an eye is, `ms` after a blink starts (0.32.0, ICOR's own curve):
+ * the lid comes down in 90 ms, rests 40 ms, lifts in 160 ms to a hair past
+ * open and settles over the next 110 ms. 1 is open.
  */
 export function blinkOpen(ms: number): number {
-  const ease = (t: number) => t * t * (3 - 2 * t);
+  const easeIn = (t: number) => t * t;
+  const easeOut = (t: number) => 1 - (1 - t) * (1 - t);
   if (ms < 0) return 1;
-  if (ms < 70) return 1 - 0.94 * ease(ms / 70);
-  if (ms < 120) return 0.06;
-  if (ms < 220) return 0.06 + 1.02 * ease((ms - 120) / 100);
-  if (ms < 340) return 1.08 - 0.08 * ease((ms - 220) / 120);
+  if (ms < 90) return 1 - 0.92 * easeIn(ms / 90);
+  if (ms < 130) return 0.08;
+  if (ms < 290) return 0.08 + 0.95 * easeOut((ms - 130) / 160);
+  if (ms < 400) return 1.03 - 0.03 * easeOut((ms - 290) / 110);
   return 1;
 }
 
@@ -78,7 +80,7 @@ interface Live {
   mk: SVGCircleElement;
   tail: SVGPathElement;
   eyes: SVGGElement[];
-  pus: SVGRectElement[];
+  pus: SVGGraphicsElement[];
   g: FigureGeometry;
   state: FaceState;
   px: number;
@@ -248,31 +250,31 @@ function frame(f: Live, dt: number): void {
   } else if (x === 'idle') {
     // A glance: jump to a new spot now and then, hold it, often come back to the middle.
     if (f.t >= f.glanceAt) {
-      const home = f.rand() < 0.35;
+      const home = f.rand() < 0.4;
       f.gx.t = home ? f.home.gx + (f.rand() - 0.5) * 0.2 : (f.rand() * 2 - 1);
       f.gy.t = home ? f.home.gy + (f.rand() - 0.5) * 0.15 : (f.rand() * 1.3 - 0.7);
-      f.glanceAt = f.t + 1.2 + f.rand() * 2.8;
+      f.glanceAt = f.t + 1.5 + f.rand() * 2.9;
     }
     gx = f.gx.t;
     gy = f.gy.t;
   }
   f.gx.t = gx;
   f.gy.t = gy;
-  stepSpring(f.gx, omega, 0.55, dt);
-  stepSpring(f.gy, omega, 0.55, dt);
+  stepSpring(f.gx, omega * 0.88, 0.64, dt);
+  stepSpring(f.gy, omega * 0.88, 0.64, dt);
   // A blink now and then while idle, working or thinking; sometimes two.
   let open = 1;
   if (x === 'idle' || x === 'work' || x === 'think') {
     if (f.t >= f.blinkAt) {
       f.blinks = [f.t];
-      if (f.rand() < 0.14) f.blinks.push(f.t + 0.37);
-      f.blinkAt = f.t + 2.8 + f.rand() * 4.2;
+      if (f.rand() < 0.1) f.blinks.push(f.t + 0.46);
+      f.blinkAt = f.t + 3.2 + f.rand() * 4.3;
     }
     for (const b of f.blinks) open = Math.min(open, blinkOpen((f.t - b) * 1000));
   }
   const lx = Math.max(-1.2, Math.min(1.2, f.gx.x));
   const ly = Math.max(-1.2, Math.min(1.2, f.gy.x));
-  // The whole face turns toward the look (the outline, the marker and the eyes), Grok Bot's way.
+  // The whole face turns toward the look: the outline, the marker and the eyes, on a domed plate in perspective.
   f.ln.setAttribute('d', dPath(drawn.map((p) => { const q = turned(p, lx, ly); return [q[0], q[1]] as Pt; })));
   if (tail && target) {
     const m = turned(target, lx, ly);
@@ -294,18 +296,15 @@ function frame(f: Live, dt: number): void {
  * one on the side the face turns to narrows (it goes round the head). `open`
  * below 1 is a blink; `k` is each eye's own scale.
  */
-function placeEyes(g: FigureGeometry, eyes: SVGGElement[], pus: SVGRectElement[], lx: number, ly: number, open: number, k: readonly number[]): void {
+function placeEyes(g: FigureGeometry, eyes: SVGGElement[], pus: SVGGraphicsElement[], lx: number, ly: number, open: number, k: readonly number[]): void {
   eyes.forEach((node, i) => {
     const e = g.eyes[i as 0 | 1];
     const a = eyeAt(e, i ? 1 : -1, lx, ly, k[i] ?? e.scale, open);
     node.setAttribute('transform', `translate(${a.x.toFixed(2)} ${a.y.toFixed(2)}) rotate(${a.lean.toFixed(2)})`);
     const pu = pus[i];
     if (pu && !e.square) {
-      pu.setAttribute('x', (-a.w).toFixed(2));
-      pu.setAttribute('y', (-a.h).toFixed(2));
-      pu.setAttribute('width', (2 * a.w).toFixed(2));
-      pu.setAttribute('height', (2 * a.h).toFixed(2));
-      pu.setAttribute('rx', Math.min(a.w, a.h).toFixed(2));
+      pu.setAttribute('rx', a.w.toFixed(2));
+      pu.setAttribute('ry', a.h.toFixed(2));
     }
   });
 }
@@ -419,7 +418,8 @@ export class BotFace {
     g.eyes.forEach((e, i) => {
       const eye = el('g', { class: 'aic-face__eye', transform: `translate(${e.x} ${e.y}) scale(${e.scale})` }, this.fig);
       if (e.square) el('rect', { class: 'aic-face__pu', x: -e.r * 0.9, y: -e.r * 0.9, width: e.r * 1.8, height: e.r * 1.8 }, eye);
-      else el('rect', { class: 'aic-face__pu', x: -e.rx, y: -e.ry, width: 2 * e.rx, height: 2 * e.ry, rx: Math.min(e.rx, e.ry) }, eye);
+      // Upright ellipses (Tom: "vertical elipses"), no pupils.
+      else el('ellipse', { class: 'aic-face__pu', rx: e.rx, ry: e.ry }, eye);
       el('path', { class: 'aic-face__arc', d: `M${-e.r * 1.2} ${e.r * 0.5} Q0 ${-e.r * 1.5} ${e.r * 1.2} ${e.r * 0.5}` }, eye);
       el('path', { class: 'aic-face__lid', d: `M${-e.r * 1.15} ${-e.r * 0.1} Q0 ${e.r * 1.1} ${e.r * 1.15} ${-e.r * 0.1}` }, eye);
       if (roomy) {
@@ -457,7 +457,7 @@ export class BotFace {
     const line = this.subjectPts ?? this.g.pts;
     this.fig.setAttribute('transform', `rotate(${roll.toFixed(2)} 50 50)`);
     this.fig.querySelector<SVGPathElement>('.aic-face__ln')?.setAttribute('d', dPath(line.map((p) => { const q = turned(p, gx, gy); return [q[0], q[1]] as Pt; })));
-    placeEyes(this.g, Array.from(this.fig.querySelectorAll<SVGGElement>('.aic-face__eye')), Array.from(this.fig.querySelectorAll<SVGRectElement>('.aic-face__pu')), gx, gy, 1, this.g.eyes.map((e) => e.scale));
+    placeEyes(this.g, Array.from(this.fig.querySelectorAll<SVGGElement>('.aic-face__eye')), Array.from(this.fig.querySelectorAll<SVGGraphicsElement>('.aic-face__pu')), gx, gy, 1, this.g.eyes.map((e) => e.scale));
   }
 
   /** What the bot is doing. A small face shows only rest and needs-you. */
@@ -479,7 +479,7 @@ export class BotFace {
       mk: q<SVGCircleElement>('.aic-face__mk'),
       tail: q<SVGPathElement>('.aic-face__tail'),
       eyes: Array.from(this.fig.querySelectorAll<SVGGElement>('.aic-face__eye')),
-      pus: Array.from(this.fig.querySelectorAll<SVGRectElement>('.aic-face__pu')),
+      pus: Array.from(this.fig.querySelectorAll<SVGGraphicsElement>('.aic-face__pu')),
       g: this.g,
       state: shown,
       px: this.size,
