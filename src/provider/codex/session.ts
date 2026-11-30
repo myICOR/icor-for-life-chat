@@ -17,6 +17,8 @@
  * reached. The first signed-in turn is the first live measurement of that
  * path, and `hooks.onRawMessage` records it. */
 
+import { serveObsidianTools } from './toolServer';
+import { codexKey, codexServerConfig } from './mcpConfig';
 import { CodexRpc, RpcError } from './rpc';
 import type { RpcLaunch } from './rpc';
 import { CodexNormalizer, codexToolInput } from './normalize';
@@ -153,6 +155,22 @@ export class CodexSession implements ProviderSession {
       approvalPolicy: this.mode.approvalPolicy,
       sandbox: this.mode.sandbox,
     };
+    /* A BOT ON CODEX (0.44.0) gets what it gets on Claude Code: its role,
+       memory and skills as developer instructions, the Obsidian tools (served
+       to Codex on this computer, toolServer.ts), and every connector added in
+       AI Chat with its key, as overrides for this thread only. Codex's own
+       connectors from its config stay as they are. */
+    if (this.config.instructions) params.developerInstructions = this.config.instructions;
+    const servers: Record<string, unknown> = {};
+    if (this.config.obsidian) {
+      const tools = await serveObsidianTools(this.config.obsidian);
+      this.closeTools = tools.close;
+      servers.obsidian = { url: tools.url };
+    }
+    for (const [name, c] of Object.entries(this.config.connectors ?? {})) servers[name] = codexServerConfig(c);
+    if (Object.keys(servers).length) {
+      params.config = Object.fromEntries(Object.entries(servers).map(([name, cfg]) => [`mcp_servers.${codexKey(name)}`, cfg]));
+    }
     if (this.model) params.model = this.model;
     const result = this.config.resumeSessionId
       ? await this.rpc.request('thread/resume', { ...params, threadId: this.config.resumeSessionId })
@@ -259,7 +277,34 @@ export class CodexSession implements ProviderSession {
       });
       return;
     }
-    // Anything else the server asks for (attestation, MCP elicitation) is
+    /* A CONNECTOR'S TOOL CALL (0.44.0): Codex asks through an MCP elicitation.
+       The Obsidian tools are allowed without asking, as on Claude Code; any
+       other connector's call asks the person on the usual card. A sign-in
+       page (url mode) is declined in words: the person signs in in Codex. */
+    if (method === 'mcpServer/elicitation/request') {
+      const server = str(p.serverName) ?? 'a connector';
+      const message = str(p.message) ?? `${server} wants to run a tool`;
+      if (p.mode === 'url') {
+        this.rpc.respond(id, { action: 'decline', content: null, _meta: null });
+        return;
+      }
+      if (server === 'obsidian') {
+        this.rpc.respond(id, { action: 'accept', content: {}, _meta: null });
+        return;
+      }
+      const request: Omit<PendingApproval, 'resolve'> = {
+        toolUseId: itemId,
+        toolName: `mcp__${server}`,
+        target: message,
+        purpose: message,
+        title: `${server}: ${message}`,
+      };
+      this.request(request, (choice) => {
+        this.rpc.respond(id, choice === 'deny' ? { action: 'decline', content: null, _meta: null } : { action: 'accept', content: {}, _meta: null });
+      });
+      return;
+    }
+    // Anything else the server asks for (attestation) is
     // declined in words rather than left hanging.
     this.rpc.respondError(id, -32601, `${method} is not supported by this client`);
   }
@@ -342,7 +387,12 @@ export class CodexSession implements ProviderSession {
     this.abortedFlag = true;
     this.closeApprovals();
     this.rpc.kill();
+    void this.closeTools?.();
+    this.closeTools = null;
   }
+
+  /** Takes the Obsidian tools' endpoint down when the chat ends. */
+  private closeTools: (() => Promise<void>) | null = null;
 
   async drain(): Promise<void> {
     await this.starting?.catch(() => undefined);

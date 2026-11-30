@@ -67,7 +67,9 @@ export default defineConfig([
        (Flint finding 2): its `spawnDetached` reaches `node:child_process`
        and is on `ChatView.ts`'s static import graph. `web/openers.ts` joined it with the browser
        setting (0.44.0): `node:fs` and `node:os` for the Chrome helper check, reached only on
-       the desktop, inside the function.
+       the desktop, inside the function. `provider/codex/toolServer.ts` joined at 0.45.0: it
+       serves the Obsidian tools to a Codex chat over `node:http`, only once a Codex chat
+       starts (Obsidian's window cannot `import()` a node: module).
 
        The fix in every case is the same shape: keep the call, drop the
        static `import`, and reach for the module with a plain `require()`
@@ -78,7 +80,7 @@ export default defineConfig([
        opposite of what a static `import` gives it: a `require()` that does
        NOT run until asked. `test/mobile-load.test.mjs` measures the outcome
        against the built bundle, proven to fail before this fix landed. */
-    files: ['src/main.ts', 'src/provider/cli.ts', 'src/provider/registry.ts', 'src/remoteControl/adapters.ts', 'src/web/openers.ts'],
+    files: ['src/main.ts', 'src/provider/cli.ts', 'src/provider/registry.ts', 'src/remoteControl/adapters.ts', 'src/web/openers.ts', 'src/provider/codex/toolServer.ts'],
     rules: {
       '@typescript-eslint/no-require-imports': 'off',
     },
