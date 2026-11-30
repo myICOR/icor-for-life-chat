@@ -3006,8 +3006,15 @@ body.theme-light:not(.aic-faces-outline) .aic-ico.is-pale .aic-ico-shape { strok
 .aic-keybox.is-done .aic-keybox__status { color: var(--aic-paper); }
 .aic-conn__intro { margin-bottom: 8px; }
 .aic-conn__list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
-.aic-conn__row { display: grid; grid-template-columns: 18px 1fr auto auto; align-items: center; gap: 8px; padding: 4px 0; font-size: var(--ik-t-ui, 13.5px); }
-.aic-conn__icon svg { width: 14px; height: 14px; color: var(--aic-dim); }
+.aic-conn__row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto auto minmax(88px, auto); align-items: center; gap: 10px; padding: 5px 0; font-size: var(--ik-t-ui, 13.5px); border-bottom: 1px solid var(--aic-hairline); }
+.aic-conn__row:last-child { border-bottom: 0; }
+.aic-conn__logo { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; overflow: hidden; background-color: var(--aic-wash); }
+.aic-conn__logo img { width: 18px; height: 18px; object-fit: contain; border-radius: 4px; }
+.aic-conn__logo svg { width: 14px; height: 14px; color: var(--aic-dim); }
+.aic-conn__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aic-conn__engines { display: flex; gap: 4px; }
+.aic-conn__status { text-align: right; }
+.aic-keybox__icon img { width: 16px; height: 16px; border-radius: 4px; display: block; }
 .aic-conn__from, .aic-conn__status { font-size: var(--ik-t-meta, 12px); color: var(--aic-dim); }
 .aic-conn__row.is-failed .aic-conn__status, .aic-conn__row.is-needs-auth .aic-conn__status { color: var(--aic-warning, var(--aic-paper)); }
 .aic-conn__empty { margin: 4px 0 8px; }

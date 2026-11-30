@@ -90,6 +90,7 @@ import { shapeOfTool } from '../bots/work';
 import type { CallLine, CallRecord } from '../voice/protocol';
 import { CallIsland } from '../voice/island';
 import { connectorProblem, connectorWhere } from '../connectors/connectors';
+import { domainFor } from '../connectors/logos';
 import type { Connector } from '../connectors/connectors';
 import type { ConnectorRequest } from '../provider/types';
 import { usageRow } from '../usage/usage';
@@ -2804,7 +2805,14 @@ export class ChatView extends ItemView {
       }
       const card = this.stream?.block('aic-keybox') ?? this.contentEl.createDiv({ cls: 'aic-keybox' });
       const head = card.createDiv({ cls: 'aic-keybox__head' });
-      setIcon(head.createSpan({ cls: 'aic-keybox__icon' }), 'plug');
+      const icon = head.createSpan({ cls: 'aic-keybox__icon' });
+      setIcon(icon, 'plug');
+      // Its logo, from the service's own address (0.43.0).
+      void this.plugin.logos.logo(domainFor(connector.name, connector.url)).then((src) => {
+        if (!src) return;
+        icon.empty();
+        icon.createEl('img', { attr: { src, alt: '', width: 16, height: 16 } });
+      });
       head.createSpan({ cls: 'aic-keybox__title', text: `Connect ${connector.name}` });
       card.createDiv({ cls: 'aic-keybox__where', text: connectorWhere(connector) });
       const needsKey = connector.key.place !== 'none';

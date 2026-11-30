@@ -3,6 +3,14 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.43.0
+
+Connectors you can recognise, and the engine they come through (Tom, 2026-11-30: "pull the tool logos to make it visually more representative and also through what LLM it was connected").
+
+- **Logos.** Each connector in the Connectors section, and in the key box in the chat, shows its service's own icon. It is fetched once from the service's own website (never through a third-party icon service) and kept in the plugin's folder; a connector whose service is not known shows a plain plug, never a guessed site.
+- **Which engine.** Each row says which engine brings it to your bots: Claude Code (your own, those from your Claude account, and the ones added here) or Codex (from its own setup). A bot uses the connectors of the engine it runs on; a bot on your own key has only the vault.
+- **Where it comes from**, now naming your Claude account for the ones you connected there, with their plain names (Notion, Slack, Granola).
+
 ## 0.42.0
 
 Connectors for every bot, and a safe way to add one (Tom, 2026-11-30: "all bots should have access to all connectors, but their skills and purpose will tell them what they should use. and we need a settings page to see all the available connectors and to easily add new connectors ... a box appears where I can simply and safely paste my API key ... without ever seeing it").
