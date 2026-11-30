@@ -2837,7 +2837,7 @@
 
 .aic-face { display: inline-block; flex: none; overflow: visible; vertical-align: middle; color: inherit; --aic-face-thin: 0.9; --aic-face-need: 0%; --aic-face-fill: var(--text-normal); --aic-face-ink: color-mix(in srgb, #090A0C 84%, var(--aic-face-fill)); }
 /* Filled faces (0.28.0): the shape in the bot's colour, the eyes and their marks in ink; a marker ring only when it needs you. */
-.aic-face__ln { fill: var(--aic-face-fill); stroke: color-mix(in srgb, var(--aic-marker) var(--aic-face-need), transparent); stroke-width: calc(var(--aic-face-sw, 1px) * 0.8); vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
+.aic-face__ln { fill: var(--aic-face-fill); stroke: color-mix(in srgb, var(--aic-face-accent, var(--aic-marker)) var(--aic-face-need), transparent); stroke-width: calc(var(--aic-face-sw, 1px) * 0.8); vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
 .aic-face__pu { fill: var(--aic-face-ink); transform-box: fill-box; transform-origin: center; transition: transform 240ms var(--aic-ease); }
 .aic-face__arc, .aic-face__lid { fill: none; stroke: var(--aic-face-ink); stroke-width: calc(var(--aic-face-sw, 1px) * var(--aic-face-thin)); vector-effect: non-scaling-stroke; stroke-linecap: round; opacity: 0; transition: opacity 160ms var(--aic-ease); }
 .aic-face__fig.is-rest .aic-face__pu, .aic-face__fig.is-happy .aic-face__pu { transform: scaleY(0.001); }
@@ -2850,8 +2850,8 @@
 .aic-face__fig.deep .aic-face__bubble { opacity: 1; }
 .aic-face__fig.deep .aic-face__cl { transform-origin: 12% 88%; animation: aic-face-grow 1.6s var(--aic-ease) 120ms both; }
 @keyframes aic-face-grow { from { opacity: 0; transform: scale(0.15); } 12% { opacity: 1; } to { opacity: 1; transform: scale(1); } }
-.aic-face__mk { fill: var(--aic-marker); }
-.aic-face__tail { fill: none; stroke: var(--aic-marker); stroke-width: calc(var(--aic-face-sw, 1px) * 0.9); vector-effect: non-scaling-stroke; stroke-linecap: round; }
+.aic-face__mk { fill: var(--aic-face-accent, var(--aic-marker)); }
+.aic-face__tail { fill: none; stroke: var(--aic-face-accent, var(--aic-marker)); stroke-width: calc(var(--aic-face-sw, 1px) * 0.9); vector-effect: non-scaling-stroke; stroke-linecap: round; }
 .aic-face__fig:not(.is-work) .aic-face__mk, .aic-face__fig:not(.is-work) .aic-face__tail { display: none; }
 .aic-face__brow, .aic-face__tear { fill: none; stroke: var(--aic-face-ink); stroke-width: calc(var(--aic-face-sw, 1px) * var(--aic-face-thin) * 0.9); vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; opacity: 0; transition: opacity 160ms var(--aic-ease); }
 .aic-face__fig.is-angry .is-angry, .aic-face__fig.is-sad .is-sad, .aic-face__fig.is-confused .is-confused { opacity: 1; }
@@ -2992,6 +2992,6 @@
 
 /* The colour swatches on a bot's page (0.28.0). */
 /* button.…:not(.clickable-icon) outranks Obsidian's own `button:not(.clickable-icon)`, which painted every swatch grey and square (Tom, 2026-11-30). */
-.aic-bot-details__swatches { display: grid; grid-template-columns: repeat(6, 20px); gap: 8px; justify-content: end; }
+.aic-bot-details__swatches { display: grid; grid-template-columns: repeat(7, 20px); gap: 8px; justify-content: end; }
 button.aic-bot-details__swatch:not(.clickable-icon), button.aic-bot-details__swatch:not(.clickable-icon):hover { width: 20px; height: 20px; min-height: 0; padding: 0; border-radius: 50%; background-color: var(--aic-swatch); border: 1px solid color-mix(in srgb, var(--text-normal) 14%, transparent); box-shadow: none; cursor: pointer; }
 button.aic-bot-details__swatch.is-on:not(.clickable-icon) { outline: 2px solid var(--text-normal); outline-offset: 2px; }

@@ -236,6 +236,10 @@ test('a bot has a colour: its own hex, a palette name, or one its name picks; ey
   assert.equal(botColour('Quill', null), botColour('Quill', null));
   assert.ok(BOT_COLOURS.some(([, hex]) => hex === botColour('Moss', 'not-a-colour')));
   assert.equal(botColour('Holista', null, 'holista'), '#F2EFE8');
+  // The lead wears the marker unless it chose a colour; nobody else gets it by name.
+  assert.equal(botColour('Holista', null, 'holista', true), '#FF5A2D');
+  assert.equal(botColour('Ada', 'teal', 'blob', true), BOT_COLOURS.find(([n]) => n === 'teal')[1]);
+  for (const n of ['Quill', 'Moss', 'Pebble', 'Rook', 'Nova', 'Iris', 'Juno', 'Orla', 'Pip', 'Ada']) assert.notEqual(botColour(n, null), '#FF5A2D', n);
   assert.match(inkOn('#F29B38'), /^#[0-9a-f]{6}$/);
   assert.ok(parseInt(inkOn('#F2EFE8').slice(1, 3), 16) < 60, 'ink stays dark on paper');
 });

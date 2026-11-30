@@ -21,16 +21,16 @@ function stored(app: App): Record<string, string> {
 }
 
 /** The icon id for a bot's look: it changes when the face does, so a tab draws the new one. Null for a bot with a picture. */
-export function botTabIconId(bot: Pick<Bot, 'name' | 'face' | 'color' | 'eyes' | 'avatar'>): string | null {
+export function botTabIconId(bot: Pick<Bot, 'name' | 'face' | 'color' | 'eyes' | 'avatar' | 'lead'>): string | null {
   if (bot.avatar) return null;
-  return `aic-bot-face-${hash([bot.name, bot.face ?? '', bot.color ?? '', bot.eyes ?? ''].join('|')).toString(36)}`;
+  return `aic-bot-face-${hash([bot.name, bot.face ?? '', bot.color ?? '', bot.eyes ?? '', bot.lead ? 'lead' : ''].join('|')).toString(36)}`;
 }
 
 /** Registers the bot's face as an icon (and keeps it for the next start); returns its id, or null for a bot with a picture. */
 export function registerBotTabIcon(app: App, bot: Bot): string | null {
   const id = botTabIconId(bot);
   if (!id) return null;
-  const svg = faceIconSvg(bot.name, bot.face, bot.color, bot.eyes);
+  const svg = faceIconSvg(bot.name, bot.face, bot.color, bot.eyes, bot.lead);
   addIcon(id, svg);
   const all = stored(app);
   if (all[id] !== svg) {
