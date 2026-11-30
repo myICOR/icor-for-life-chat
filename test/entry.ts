@@ -110,3 +110,4 @@ export * from '../src/bots/journal';
 
 export * from '../src/usage/usage';
 export * from '../src/connectors/connectors';
+export { serviceKey, domainFor, codexConnectorNames } from '../src/connectors/logos';

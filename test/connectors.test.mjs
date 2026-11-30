@@ -34,3 +34,18 @@ test('a connector that cannot work is refused in words', () => {
   assert.match(connectorProblem({ ...local, key: { place: 'bearer' } }), /online/);
   assert.match(connectorProblem({ ...http, key: { place: 'header' } }), /Name the header/);
 });
+
+import { serviceKey, domainFor, codexConnectorNames } from './build/pure.mjs';
+
+test('a connector logo comes only from the service itself, never from a guess', () => {
+  assert.equal(serviceKey('plugin:vercel:vercel'), 'vercel');
+  assert.equal(serviceKey('claude_ai_Gmail'), 'gmail');
+  assert.equal(domainFor('Todoist'), 'todoist.com');
+  assert.equal(domainFor('plugin:data:hex'), 'hex.tech');
+  assert.equal(domainFor('Anything', 'https://mcp.notes.example.org/mcp'), 'notes.example.org');
+  assert.equal(domainFor('Some Unknown Tool'), null);
+  assert.equal(serviceKey('claude.ai Notion'), 'notion');
+  assert.equal(domainFor('claude.ai Todoist Automations'), 'todoist.com');
+  assert.equal(domainFor('Local', 'http://localhost:3000/mcp'), null);
+  assert.deepEqual(codexConnectorNames('[model]\nx=1\n[mcp_servers.node_repl]\ncommand="node"\n[mcp_servers.node_repl.env]\nA="b"\n[mcp_servers."computer-use"]\n'), ['node_repl', 'computer-use']);
+});

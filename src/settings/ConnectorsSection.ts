@@ -5,6 +5,7 @@
 import { Modal, Notice, Setting, setIcon } from 'obsidian';
 import type IcorChatPlugin from '../main';
 import { connectorProblem, connectorWhere } from '../connectors/connectors';
+import { codexConnectorNames, domainFor, fromClaudeAccount } from '../connectors/logos';
 import type { Connector, ConnectorKind, KeyPlace } from '../connectors/connectors';
 import { INK_PLUGIN_ATTR, INK_PLUGIN_NAME } from '../constants';
 
@@ -19,6 +20,19 @@ const STATUS_WORDS: Record<string, string> = {
 export class ConnectorsSection {
   constructor(private readonly plugin: IcorChatPlugin) {}
 
+  /** The names of Codex's own connectors, read from its config (desktop only; nothing but the names). */
+  private codexNames(): string[] {
+    try {
+      const req = (window as unknown as { require?: (id: string) => unknown }).require;
+      const fs = req?.('fs') as { readFileSync(p: string, enc: string): string; existsSync(p: string): boolean } | undefined;
+      const file = `${this.plugin.homeDir}/.codex/config.toml`;
+      if (!fs?.existsSync(file)) return [];
+      return codexConnectorNames(fs.readFileSync(file, 'utf8'));
+    } catch {
+      return [];
+    }
+  }
+
   render(container: HTMLElement): void {
     container.empty();
     const store = this.plugin.connectors;
@@ -27,19 +41,59 @@ export class ConnectorsSection {
       text: 'Connectors give your bots tools for other services. Every bot can use every connector; its role and skills tell it which to use. A bot can also ask you for a key in its chat, with a box you paste it into.',
     });
 
-    // What the bots have: everything the last chat's Claude Code loaded.
+    /* WHAT THE BOTS HAVE (0.43.0): one row per connector with its logo, the
+       engine it reaches the bots through, where it comes from and how it
+       stands. Claude Code's come from the last chat's start; Codex's from its
+       own config (names only); the ones added here reach the bots on Claude
+       Code. A bot on your own key has none: that engine has only the vault. */
     const seen = store.lastSeen;
-    const mine = new Set(store.all.map((c) => c.name));
-    new Setting(container).setName('What your bots have').setDesc(seen.list.length
-      ? `As your last chat started (${new Date(seen.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}): your own from Claude Code and your Claude account, the ones added here, and Obsidian's own tools.`
+    const mine = new Map(store.all.map((c) => [c.name, c]));
+    type Row = { name: string; engines: Set<string>; from: string; status: string; url?: string };
+    const rows = new Map<string, Row>();
+    const row = (name: string): Row => {
+      const r = rows.get(name) ?? { name, engines: new Set<string>(), from: '', status: '' };
+      rows.set(name, r);
+      return r;
+    };
+    for (const s of seen.list) {
+      const r = row(s.name);
+      r.engines.add('Claude Code');
+      r.from = s.name === 'obsidian' ? 'this plugin' : mine.has(s.name) ? 'added here' : fromClaudeAccount(s.name) ? 'your Claude account' : 'Claude Code';
+      r.status = STATUS_WORDS[s.status] ?? s.status;
+    }
+    for (const c of store.all) {
+      const r = row(c.name);
+      r.engines.add('Claude Code');
+      r.from = 'added here';
+      r.url = c.url;
+      if (!r.status) r.status = 'From the next chat';
+    }
+    for (const name of this.codexNames()) {
+      const r = row(name);
+      r.engines.add('Codex');
+      if (!r.from) r.from = 'Codex';
+      if (!r.status) r.status = 'In Codex chats';
+    }
+    new Setting(container).setName('What your bots have').setDesc(rows.size
+      ? `${seen.list.length ? `As your last chat started (${new Date(seen.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}). ` : ''}A bot uses the connectors of the engine it runs on; a bot on your own key has only the vault.`
       : 'Shown after your next chat with a bot on Claude Code starts.').setHeading();
     const list = container.createDiv({ cls: 'aic-conn__list' });
-    for (const s of seen.list) {
-      const row = list.createDiv({ cls: `aic-conn__row is-${s.status}` });
-      setIcon(row.createSpan({ cls: 'aic-conn__icon' }), s.name === 'obsidian' ? 'gem' : 'plug');
-      row.createSpan({ cls: 'aic-conn__name', text: s.name === 'obsidian' ? 'Obsidian (built in)' : s.name });
-      row.createSpan({ cls: 'aic-conn__from', text: s.name === 'obsidian' ? 'this plugin' : mine.has(s.name) ? 'added here' : 'Claude Code' });
-      row.createSpan({ cls: 'aic-conn__status', text: STATUS_WORDS[s.status] ?? s.status });
+    for (const r of [...rows.values()].sort((a, b) => (a.name === 'obsidian' ? -1 : b.name === 'obsidian' ? 1 : a.name.localeCompare(b.name)))) {
+      const el = list.createDiv({ cls: `aic-conn__row is-${r.status.toLowerCase().replace(/[^a-z]+/g, '-')}` });
+      const logo = el.createSpan({ cls: 'aic-conn__logo' });
+      setIcon(logo, r.name === 'obsidian' ? 'gem' : 'plug');
+      {
+        void this.plugin.logos.logo(r.name === 'obsidian' ? 'obsidian.md' : domainFor(r.name, r.url)).then((src) => {
+          if (!src) return;
+          logo.empty();
+          logo.createEl('img', { attr: { src, alt: '', width: 18, height: 18 } });
+        });
+      }
+      el.createSpan({ cls: 'aic-conn__name', text: r.name === 'obsidian' ? 'Obsidian (built in)' : r.name.replace(/^plugin:[^:]+:/, '').replace(/^claude[._ -]?ai[._ ]+/i, '') });
+      const engines = el.createSpan({ cls: 'aic-conn__engines' });
+      for (const e of r.engines) engines.createSpan({ cls: 'ik-chip aic-conn__engine', text: e });
+      el.createSpan({ cls: 'aic-conn__from', text: r.from });
+      el.createSpan({ cls: 'aic-conn__status', text: r.status });
     }
 
     // The ones added here: what they reach, whether a key is kept, and remove.
