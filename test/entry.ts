@@ -106,3 +106,4 @@ export { applyBotMention } from '../src/view/composer/mention';
 export { shapeOfTool } from '../src/bots/work';
 export { alignShape, blinkOpen } from '../src/bots/faceView';
 export * from '../src/obsidian/canvasData';
+export * from '../src/bots/journal';

@@ -12,6 +12,7 @@
 import { spawnSync } from 'node:child_process';
 import { installRendererCompat } from './renderer-compat';
 import { ChatSession } from './session';
+import { reflectOnce } from './reflect';
 import { claudeStore, resolvedDefaultModel } from './store';
 import { CLAUDE_DISPLAY_NAME, CLAUDE_ID, CLAUDE_INSTALLATION } from './meta';
 import { CliNotFoundError, buildChildEnv, candidatePaths, resolveCliPath, isRunnableFile } from '../cli';
@@ -94,5 +95,12 @@ export const claudeProvider: Provider = {
     const cliPath = resolveCliPath(config.cliPath, pathEnv, isRunnableFile);
     const env = buildChildEnv(process.env, pathEnv, { allowEnvApiKey: config.allowEnvApiKey === true });
     return new ChatSession(config, { cliPath, env }, hooks);
+  },
+
+  reflect(config, system, prompt): Promise<string> {
+    const pathEnv = pathEnvironment(config.detect);
+    const cliPath = resolveCliPath(config.cliPath, pathEnv, isRunnableFile);
+    const env = buildChildEnv(process.env, pathEnv, { allowEnvApiKey: config.allowEnvApiKey === true });
+    return reflectOnce({ cliPath, env, cwd: config.cwd, model: config.model || undefined }, system, prompt);
   },
 };
