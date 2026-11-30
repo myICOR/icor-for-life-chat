@@ -21,6 +21,7 @@ import type { ActionDefinition, ControlSpec, DefinitionInput, GroupDefinition, I
 import { offerInstall } from '../provider/install';
 import { EngineSettingsSection } from './EngineSection';
 import { VoiceSettingsSection } from './VoiceSection';
+import { ConnectorsSection } from './ConnectorsSection';
 import { addFolderPicker } from './folderPicker';
 
 /* The 1.13 shapes, derived from the class rather than imported by name.
@@ -48,11 +49,13 @@ export class ChatSettingsTab extends PluginSettingTab {
   private readonly engineSection: EngineSettingsSection;
   /** Voice calls (0.19): the switch, the ElevenLabs key, the agent, the voices. Kept in voice.json and the keychain, not in a ChatSettings row. */
   private readonly voiceSection: VoiceSettingsSection;
+  private readonly connectorsSection: ConnectorsSection;
 
   constructor(app: App, private readonly plugin: IcorChatPlugin) {
     super(app, plugin);
     this.engineSection = new EngineSettingsSection(app);
     this.voiceSection = new VoiceSettingsSection(plugin);
+    this.connectorsSection = new ConnectorsSection(plugin);
   }
 
   private input(): DefinitionInput {
@@ -78,7 +81,7 @@ export class ChatSettingsTab extends PluginSettingTab {
   /* ------------------------------------------------ 1.13: declarative */
 
   override getSettingDefinitions(): Definitions {
-    return [this.engineGroup(), ...settingDefinitions(this.input()).map((group) => this.toGroup(group)), this.voiceGroup()];
+    return [this.engineGroup(), ...settingDefinitions(this.input()).map((group) => this.toGroup(group)), this.voiceGroup(), this.connectorsGroup()];
   }
 
   /**
@@ -101,6 +104,25 @@ export class ChatSettingsTab extends PluginSettingTab {
             setting.setName('');
             setting.settingEl.addClass('aic-settings-engine-host');
             this.engineSection.render(setting.settingEl);
+          },
+        },
+      ],
+    };
+  }
+
+  /** Connectors (0.42.0): what the bots have, and adding one with its key. */
+  private connectorsGroup(): Group {
+    return {
+      type: 'group',
+      heading: '05 · Connectors',
+      cls: 'aic-settings-group',
+      items: [
+        {
+          name: '',
+          render: (setting: Setting) => {
+            setting.setName('');
+            setting.settingEl.addClass('aic-settings-engine-host', 'aic-settings-voice-host');
+            this.connectorsSection.render(setting.settingEl);
           },
         },
       ],
@@ -226,6 +248,10 @@ export class ChatSettingsTab extends PluginSettingTab {
     voiceHead.createSpan({ cls: 'aic-settings-index', text: '04' });
     voiceHead.createSpan({ cls: 'aic-settings-name', text: 'VOICE CALLS' });
     this.voiceSection.render(containerEl.createDiv({ cls: 'aic-settings-engine-host' }));
+    const connHead = containerEl.createDiv({ cls: 'aic-settings-section' });
+    connHead.createSpan({ cls: 'aic-settings-index', text: '05' });
+    connHead.createSpan({ cls: 'aic-settings-name', text: 'CONNECTORS' });
+    this.connectorsSection.render(containerEl.createDiv({ cls: 'aic-settings-engine-host' }));
   }
 
   private renderItem(parent: HTMLElement, item: ItemDefinition): void {

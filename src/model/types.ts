@@ -97,6 +97,8 @@ export type ChatEventBody =
       permissionMode: PermissionModeName;
       slashCommands: string[];
       contextWindow: number | null;
+      /** The connectors (MCP servers) the runtime loaded, with how each stands; absent where it does not say. */
+      mcpServers?: Array<{ name: string; status: string }>;
     }
   /* The turn as the user sent it, PICTURES INCLUDED.
    *

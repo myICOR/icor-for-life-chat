@@ -89,6 +89,9 @@ import { answerNote, botMentionsIn, botRef, handOverText } from '../bots/mention
 import { shapeOfTool } from '../bots/work';
 import type { CallLine, CallRecord } from '../voice/protocol';
 import { CallIsland } from '../voice/island';
+import { connectorProblem, connectorWhere } from '../connectors/connectors';
+import type { Connector } from '../connectors/connectors';
+import type { ConnectorRequest } from '../provider/types';
 import { usageRow } from '../usage/usage';
 import type { UsageBilling } from '../usage/usage';
 import { botColour, botShape, faceIconSvg } from '../bots/face';
@@ -2049,7 +2052,14 @@ export class ChatView extends ItemView {
       ...(this.botContext ? { instructions: this.botContext.instructions } : {}),
       ...(this.botContext?.agents ? { agents: this.botContext.agents } : {}),
       // The lead also reaches the other bots' own chats (ask_bot, 0.30.0); only the lead, so bots never ask each other in circles.
-      obsidian: this.bot?.lead ? { ...obsidianBridge(this.app), askBot: (name: string, request: string) => this.askOtherBot(name, request) } : obsidianBridge(this.app),
+      // Every chat may ask for a connector's key with a box (0.42.0).
+      obsidian: {
+        ...obsidianBridge(this.app),
+        ...(this.bot?.lead ? { askBot: (name: string, request: string) => this.askOtherBot(name, request) } : {}),
+        addConnector: (spec: ConnectorRequest) => this.askForConnector(spec),
+      },
+      // Every bot gets every connector (Tom: "their skills and purpose will tell them what they should use").
+      connectors: this.plugin.connectors.servers(),
     };
     const hooks: SessionHooks = {
         onEvent: (event) => this.store.apply(event),
@@ -2396,6 +2406,7 @@ export class ChatView extends ItemView {
     }
     if (event.stream === null) this.stream?.apply(event);
     if (event.kind === 'user-turn') this.composer?.setStreaming(true);
+    if (event.kind === 'session' && event.stream === null && event.mcpServers?.length) this.plugin.connectors.noteSeen(event.mcpServers);
     if (event.kind === 'turn-end' && event.stream === null) this.recordUsage(event.usage.inputTokens, event.usage.outputTokens, event.usage.cacheReadTokens, event.usage.costUsd);
     /* A TURN END IS IDLE, whatever was queued. The CLI either answered the
        follow-up inside this turn (measured under a tool loop) or is about to
@@ -2766,6 +2777,72 @@ export class ChatView extends ItemView {
     card.createDiv({ cls: 'aic-mention__answer is-pending', text: `${bot.name} is on it…` });
     this.scrollToBottom();
     return card;
+  }
+
+  /**
+   * A KEY BOX IN THE CHAT (0.42.0). A bot asked for a connector: the card
+   * says what it is and where it reaches, and has a password field the person
+   * pastes the key into. Save keeps it in Obsidian's keychain and adds the
+   * connector to this chat at once (and to every chat that starts); the bot
+   * gets back only whether it worked. The key is never put into the
+   * conversation, a note or a log, and the field is emptied right away.
+   */
+  private askForConnector(spec: ConnectorRequest): Promise<string> {
+    return new Promise((resolve) => {
+      const connector: Connector = {
+        name: spec.name.trim(),
+        kind: spec.kind,
+        ...(spec.kind === 'http' ? { url: (spec.url ?? '').trim() } : { command: (spec.command ?? '').trim(), args: spec.args ?? [] }),
+        key: { place: spec.keyPlace, ...(spec.keyName ? { name: spec.keyName.trim() } : {}) },
+        ...(spec.hint ? { hint: spec.hint.trim() } : {}),
+        addedAt: Date.now(),
+      };
+      const problem = connectorProblem(connector, this.plugin.connectors.all.filter((c) => c.name !== connector.name).map((c) => c.name));
+      if (problem) {
+        resolve(`The connector cannot be added: ${problem}`);
+        return;
+      }
+      const card = this.stream?.block('aic-keybox') ?? this.contentEl.createDiv({ cls: 'aic-keybox' });
+      const head = card.createDiv({ cls: 'aic-keybox__head' });
+      setIcon(head.createSpan({ cls: 'aic-keybox__icon' }), 'plug');
+      head.createSpan({ cls: 'aic-keybox__title', text: `Connect ${connector.name}` });
+      card.createDiv({ cls: 'aic-keybox__where', text: connectorWhere(connector) });
+      const needsKey = connector.key.place !== 'none';
+      let input: HTMLInputElement | null = null;
+      if (needsKey) {
+        if (connector.hint) card.createDiv({ cls: 'aic-keybox__hint', text: connector.hint });
+        input = card.createEl('input', { cls: 'aic-keybox__input', attr: { type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: 'Paste the key here', 'aria-label': `Key for ${connector.name}` } });
+        card.createDiv({ cls: 'aic-keybox__note', text: "It goes straight into Obsidian's keychain. No bot sees it, and it is never written into the chat or a note." });
+      } else {
+        card.createDiv({ cls: 'aic-keybox__note', text: 'It needs no key.' });
+      }
+      const row = card.createDiv({ cls: 'aic-keybox__row' });
+      const save = row.createEl('button', { cls: 'ik-btn ik-btn--sm ik-btn--marker', text: needsKey ? 'Save key and connect' : 'Connect' });
+      const cancel = row.createEl('button', { cls: 'ik-btn ik-btn--sm', text: 'Not now' });
+      const status = card.createDiv({ cls: 'aic-keybox__status' });
+      const finish = (text: string, answer: string) => {
+        if (input) input.value = '';
+        input?.remove();
+        row.remove();
+        status.setText(text);
+        card.addClass('is-done');
+        resolve(answer);
+      };
+      cancel.addEventListener('click', () => finish('Not connected.', `The person chose not to connect ${connector.name} now.`));
+      save.addEventListener('click', () => void (async () => {
+        const key = input?.value ?? '';
+        const problem = await this.plugin.connectors.add(connector, key);
+        if (problem) {
+          status.setText(problem);
+          return;
+        }
+        const failed = (await this.session?.setConnectors?.(this.plugin.connectors.servers())) ?? null;
+        finish(failed ? `Saved. It did not connect yet: ${failed}` : `Connected. Every bot can use ${connector.name} now.`,
+          failed ? `${connector.name} was saved, but it did not connect: ${failed}` : `${connector.name} is connected and its tools can be used now. The key is kept in Obsidian's keychain; you never see it.`);
+      })());
+      input?.focus();
+      this.scrollToBottom();
+    });
   }
 
   /** Each open ask_bot card: whether it was stopped, and how to stop listening for its bot's state. */

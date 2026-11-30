@@ -148,6 +148,9 @@ export class Normalizer {
             ? raw.slash_commands.filter((c): c is string => typeof c === 'string')
             : [],
           contextWindow: null,
+          mcpServers: Array.isArray(raw.mcp_servers)
+            ? raw.mcp_servers.flatMap((m) => (isRecord(m) && typeof m.name === 'string' ? [{ name: m.name, status: str(m.status) ?? 'unknown' }] : []))
+            : [],
           stream: null,
         },
       ];

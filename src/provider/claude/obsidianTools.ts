@@ -19,6 +19,8 @@ const name = (t: string) => `mcp__${OBSIDIAN_SERVER}__${t}`;
 export const OBSIDIAN_TOOLS: readonly string[] = ['on_screen', 'open_note', 'read_open', 'show', 'links', 'plugins', 'notify', 'commands', 'close_tab'].map(name);
 /** The lead's way to the other bots' own chats; allowed without asking (it only asks the person's own bots). */
 export const ASK_BOT_TOOL = name('ask_bot');
+/** Every bot's way to ask for a new connector's key: it only shows the person a box, so it is allowed without asking. */
+export const ADD_CONNECTOR_TOOL = name('add_connector');
 
 const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
 // Loaded with the session, not found through a tool search first: the first open in a call took 20 s that way (0.23.1).
@@ -99,6 +101,7 @@ export function toCanvasActions(raw: readonly RawAction[]): CanvasAction[] | str
 
 export function obsidianServer(bridge: ObsidianBridge): ReturnType<typeof createSdkMcpServer> {
   const askBot = bridge.askBot?.bind(bridge);
+  const addConnector = bridge.addConnector?.bind(bridge);
   return createSdkMcpServer({
     name: OBSIDIAN_SERVER,
     version: '2.0.0',
@@ -180,6 +183,26 @@ export function obsidianServer(bridge: ObsidianBridge): ReturnType<typeof create
               'Ask another of the person\'s bots, in its own chat: it works on the request with its own memory, skills, journal and tools, and its answer comes back here. The person sees the request and the answer in both chats. Write the request so it stands on its own (what is needed, for whom, what to send back). Several bots can be asked one after another.',
               { bot: z.string(), request: z.string() },
               async (args) => text(await askBot(args.bot, args.request)),
+              now,
+            ),
+          ]
+        : []),
+      ...(addConnector
+        ? [
+            tool(
+              'add_connector',
+              'Add a connector (an MCP server) so every bot can use it, when the person wants a service connected and it needs their key. A box appears in the chat where the person pastes the key themselves; it goes straight into Obsidian\'s keychain and you never see it, so never ask them to write a key in the chat, and never write one yourself. Give what you know from the service\'s own docs: kind "http" with its https address, or "stdio" with the command that starts it; where the key goes (key_place "bearer" for an Authorization: Bearer header, "header" with key_name for a header of its own, "env" with key_name for a variable of the command, "none" when it needs no key); and in hint where the person gets the key. You get back only whether it was saved and connected.',
+              {
+                name: z.string(),
+                kind: z.enum(['http', 'stdio']),
+                url: z.optional(z.string()),
+                command: z.optional(z.string()),
+                args: z.optional(z.array(z.string())),
+                key_place: z.enum(['bearer', 'header', 'env', 'none']),
+                key_name: z.optional(z.string()),
+                hint: z.optional(z.string()),
+              },
+              async (args) => text(await addConnector({ name: args.name, kind: args.kind, url: args.url, command: args.command, args: args.args, keyPlace: args.key_place, keyName: args.key_name, hint: args.hint })),
               now,
             ),
           ]

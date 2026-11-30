@@ -51,8 +51,8 @@
  * Not yet measured against a live session; the guard is the measurement. */
 
 import { query, AbortError } from '@anthropic-ai/claude-agent-sdk';
-import type { Options, Query, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import { ASK_BOT_TOOL, OBSIDIAN_SERVER, OBSIDIAN_TOOLS, obsidianServer } from './obsidianTools';
+import type { McpServerConfig, Options, Query, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import { ADD_CONNECTOR_TOOL, ASK_BOT_TOOL, OBSIDIAN_SERVER, OBSIDIAN_TOOLS, obsidianServer } from './obsidianTools';
 import { Normalizer } from './normalize';
 import { toolPurpose, toolTarget } from '../tooling';
 import { launchPermissions } from './launch';
@@ -153,6 +153,21 @@ export class ChatSession implements ProviderSession {
   private readonly normalizer = new Normalizer();
   private readonly broker: ApprovalBroker;
   private handle: Query | null = null;
+  /** The Obsidian tools' server as started, kept so a connector added later never drops it. */
+  private obsidianInstance: ReturnType<typeof obsidianServer> | null = null;
+
+  /** A connector just added, into this running session: the dynamic set is the connectors plus the Obsidian tools. */
+  async setConnectors(servers: Record<string, McpServerConfig>): Promise<string | null> {
+    const handle = this.handle;
+    if (!handle) return null;
+    try {
+      const result = await handle.setMcpServers({ ...servers, ...(this.obsidianInstance ? { [OBSIDIAN_SERVER]: this.obsidianInstance } : {}) });
+      const errors = Object.entries(result.errors ?? {});
+      return errors.length ? errors.map(([n, e]) => `${n}: ${e}`).join('; ') : null;
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+  }
   private pump: Promise<void> | null = null;
   private disposed = false;
   /** The status word the wire last gave each window; the usage report carries none. */
@@ -456,8 +471,15 @@ export class ChatSession implements ProviderSession {
     if (config.agents && Object.keys(config.agents).length) options.agents = config.agents;
     /* Obsidian itself: what is open, and opening a note. Allowed without asking, because they only look and open. */
     if (config.obsidian) {
-      options.mcpServers = { ...(options.mcpServers ?? {}), [OBSIDIAN_SERVER]: obsidianServer(config.obsidian) };
-      options.allowedTools = [...(options.allowedTools ?? []), ...OBSIDIAN_TOOLS, ...(config.obsidian.askBot ? [ASK_BOT_TOOL] : [])];
+      this.obsidianInstance = obsidianServer(config.obsidian);
+      options.mcpServers = { ...(options.mcpServers ?? {}), [OBSIDIAN_SERVER]: this.obsidianInstance };
+      options.allowedTools = [...(options.allowedTools ?? []), ...OBSIDIAN_TOOLS, ...(config.obsidian.askBot ? [ASK_BOT_TOOL] : []), ...(config.obsidian.addConnector ? [ADD_CONNECTOR_TOOL] : [])];
+    }
+    /* THE PLUGIN'S CONNECTORS (0.42.0), keys filled in, beside the person's
+       own from Claude Code's settings and their Claude account. Their tools
+       ask first like any other, as the mode says. */
+    if (config.connectors && Object.keys(config.connectors).length) {
+      options.mcpServers = { ...config.connectors, ...(options.mcpServers ?? {}) };
     }
     if (config.model) options.model = config.model;
     if (config.effort) options.effort = config.effort;

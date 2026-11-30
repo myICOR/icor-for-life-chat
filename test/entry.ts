@@ -109,3 +109,4 @@ export * from '../src/obsidian/canvasData';
 export * from '../src/bots/journal';
 
 export * from '../src/usage/usage';
+export * from '../src/connectors/connectors';
