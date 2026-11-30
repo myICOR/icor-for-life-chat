@@ -311,7 +311,7 @@ export function resample(input: Float32Array, from: number, to: number): Float32
  * What the voice says of a bot's answer. A bot in a call answers with one to
  * three spoken sentences, then a line `---`, then the details for the screen
  * (AYNIC's format); the voice gets the part above the line. An answer without
- * the line is spoken as it is up to about 600 characters (OpenBot's cut-off),
+ * the line is spoken as it is up to about 600 characters,
  * else its start, with "the rest is in the chat".
  */
 export function spokenPart(answer: string, max = 600): string {

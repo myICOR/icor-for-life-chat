@@ -129,7 +129,7 @@ Colour and a turning head (Tom, 2026-11-30: "let me also pick colors and switch 
 
 ## 0.27.0
 
-Shapes (Tom, 2026-11-30, on a four-lobed Holista from the INKLINE × Raycast work: "I like better than the venn diagram version. for all the others, I'd like similar shapes").
+Shapes (Tom, 2026-11-30, on a four-lobed Holista from the INKLINE work: "I like better than the venn diagram version. for all the others, I'd like similar shapes").
 
 - **Holista is four round lobes** with soft notches between them, a bold outline and two capsule eyes, replacing the Venn knot.
 - **Every bot wears a soft shape** from one family: blob, pebble, squircle, pill, tablet, wedge, hexagon, gem, cloud, flower, trefoil, peanut, puff, teardrop, bean, ghost and chat. The shape picker on a bot's page shows these. A bot with no shape set gets one picked by its name, as the page says.
@@ -246,7 +246,7 @@ Voice calls (Tom, 2026-11-29): call a bot and talk to it, through your own Eleve
 - **Settings, Voice calls:** switch it on, save your ElevenLabs API key (kept in the keychain or the env file, never in data.json), and **Set up** makes one agent in your ElevenLabs account. Your voices show as cards, each with a preview and the faces of the bots that speak with it; click one to make it the default.
 - **Per bot**, on its details page: voice, speed (0.7 to 1.2) and language (Auto-detect or a fixed one), kept as `voice:` in its `BOT.md`.
 - **The call:** a phone button in the bot's chat (and **Call this bot** in the command palette). A call bar shows the bot's face listening, thinking and speaking, the last words said, mute and hang up. The Bots tab says who is on a call.
-- **One brain:** the voice model only relays. Each request goes word for word into the bot's chat as a message marked 🎙, the bot answers with one to three spoken sentences, `---`, then the details for the screen, and the voice says the first part. After 45 seconds the voice says the bot is still working and speaks the answer when it comes; an approval the bot needs is asked on the screen. The rules come from AYNIC's call post-mortem and OpenBot's relay.
+- **One brain:** the voice model only relays. Each request goes word for word into the bot's chat as a message marked 🎙, the bot answers with one to three spoken sentences, `---`, then the details for the screen, and the voice says the first part. After 45 seconds the voice says the bot is still working and speaks the answer when it comes; an approval the bot needs is asked on the screen. The rules come from AYNIC's call post-mortem.
 - **Kept:** the whole call goes into the day's conversation note when it ends.
 - **No new dependency.** ElevenLabs' WebSocket protocol is spoken directly (`src/voice/`), so voice adds about 25 KB, not the 650 KB their client library with WebRTC would.
 
