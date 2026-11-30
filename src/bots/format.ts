@@ -38,6 +38,25 @@ export interface BotModels {
   gemini?: string;
 }
 
+/* WHAT A BOT MAY DO AND WHEN IT CALLS YOU (0.40.0, findings items 4 and 8).
+   `permission` is the mode its chats start in; `notify` says when it sends a
+   system notice while Obsidian is in the background. */
+export type BotPermission = 'ask' | 'edits' | 'plan' | 'full';
+export const BOT_PERMISSIONS: ReadonlyArray<readonly [BotPermission, string, 'default' | 'acceptEdits' | 'plan' | 'bypassPermissions']> = [
+  ['ask', 'Ask first', 'default'],
+  ['edits', 'Edit on its own', 'acceptEdits'],
+  ['plan', 'Plan only', 'plan'],
+  ['full', 'Full access', 'bypassPermissions'],
+];
+export type BotNotify = 'always' | 'need' | 'never';
+export const BOT_NOTIFY: ReadonlyArray<readonly [BotNotify, string]> = [
+  ['always', 'Always'],
+  ['need', 'Only when it needs me'],
+  ['never', 'Never'],
+];
+const asPermission = (v: unknown): BotPermission | null => (BOT_PERMISSIONS.some(([k]) => k === v) ? (v as BotPermission) : null);
+const asNotify = (v: unknown): BotNotify => (BOT_NOTIFY.some(([k]) => k === v) ? (v as BotNotify) : 'need');
+
 export interface Bot {
   /** The folder's name, unique in the Bots folder. */
   id: string;
@@ -69,6 +88,10 @@ export interface Bot {
   hidden: boolean;
   /** Its voice in calls: voice, speed, language. Null: the default voice. */
   voice: BotVoice | null;
+  /** The mode its chats start in; null: the plugin's default. */
+  permission: BotPermission | null;
+  /** When it sends a system notice while Obsidian is in the background (default: only when it needs you). */
+  notify: BotNotify;
 }
 
 /** Where the bots live: `NN AI/Bots` in a vault that has an `NN AI` folder at the top, else `AI/Bots`. */
@@ -155,6 +178,8 @@ export function botFrom(id: string, folder: string, fm: Record<string, unknown> 
     lead: bool(f.lead),
     hidden: bool(f.hidden),
     voice: voiceFrom(f),
+    permission: asPermission(f.permission),
+    notify: asNotify(f.notify),
   };
 }
 
