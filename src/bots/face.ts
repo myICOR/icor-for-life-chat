@@ -319,30 +319,6 @@ export function turned(p: Pt, lx: number, ly: number): [number, number, number] 
   return [50 + x1 * k, 50 + y2 * k, k];
 }
 
-/**
- * THE LIGHT IS IN THE ROOM, NOT ON THE FACE (Tom, 2026-11-30: "one stationary
- * top left light source in 3D space"). A lamp above and to the left lights a
- * round body at the same place against its outline however the body turns:
- * the face turns under the light, the light does not turn with it. So a spot
- * of light set at `p` on the face at rest (its outline's box `rest`: centre
- * x, y, width, height) keeps that place against the outline's box now
- * (`box`), and keeps its place on screen when the face rolls `roll` degrees.
- * Returned in the face's own drawing space, inside the roll.
- */
-export function lightOnOutline(p: Pt, rest: readonly [number, number, number, number], box: readonly [number, number, number, number], roll = 0): [number, number] {
-  const ox = ((p[0] - rest[0]) / (rest[2] || 1)) * box[2];
-  const oy = ((p[1] - rest[1]) / (rest[3] || 1)) * box[3];
-  const r = (-roll * Math.PI) / 180;
-  return [box[0] + ox * Math.cos(r) - oy * Math.sin(r), box[1] + ox * Math.sin(r) + oy * Math.cos(r)];
-}
-
-/** The box round an outline: centre x, y, width, height. */
-export function outlineBox(pts: readonly Pt[]): [number, number, number, number] {
-  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
-  for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
-  return [(x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0];
-}
-
 /** Where an eye sits on a face turned toward (`lx`, `ly`), and its half width and height; `k` is its own scale, `open` below 1 a blink. */
 export function eyeAt(e: FigureEye, side: -1 | 1, lx: number, ly: number, k: number, open = 1): { x: number; y: number; w: number; h: number; lean: number } {
   const away = Math.max(0, side * lx);
