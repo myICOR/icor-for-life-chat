@@ -17,6 +17,8 @@ export const OBSIDIAN_SERVER = 'obsidian';
 const name = (t: string) => `mcp__${OBSIDIAN_SERVER}__${t}`;
 /** Allowed without asking: they look, open, show or tell, and change nothing. */
 export const OBSIDIAN_TOOLS: readonly string[] = ['on_screen', 'open_note', 'read_open', 'show', 'links', 'plugins', 'notify', 'commands', 'close_tab'].map(name);
+/** The lead's way to the other bots' own chats; allowed without asking (it only asks the person's own bots). */
+export const ASK_BOT_TOOL = name('ask_bot');
 
 const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
 // Loaded with the session, not found through a tool search first: the first open in a call took 20 s that way (0.23.1).
@@ -96,6 +98,7 @@ export function toCanvasActions(raw: readonly RawAction[]): CanvasAction[] | str
 }
 
 export function obsidianServer(bridge: ObsidianBridge): ReturnType<typeof createSdkMcpServer> {
+  const askBot = bridge.askBot?.bind(bridge);
   return createSdkMcpServer({
     name: OBSIDIAN_SERVER,
     version: '2.0.0',
@@ -170,6 +173,17 @@ export function obsidianServer(bridge: ObsidianBridge): ReturnType<typeof create
         now,
       ),
       tool('close_tab', 'Close the tabs that show a note or file. The file itself is not touched.', { path: z.string() }, async (args) => text(bridge.closeTab(args.path)), now),
+      ...(askBot
+        ? [
+            tool(
+              'ask_bot',
+              'Ask another of the person\'s bots, in its own chat: it works on the request with its own memory, skills, journal and tools, and its answer comes back here. The person sees the request and the answer in both chats. Write the request so it stands on its own (what is needed, for whom, what to send back). Several bots can be asked one after another.',
+              { bot: z.string(), request: z.string() },
+              async (args) => text(await askBot(args.bot, args.request)),
+              now,
+            ),
+          ]
+        : []),
     ],
   });
 }

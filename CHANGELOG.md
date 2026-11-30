@@ -3,6 +3,10 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.30.0
+
+- **The lead asks the other bots in their own chats** (Tom, 2026-11-30: "could the main session Holista have the other bot sessions as nested sessions? ... or at least Holista could send requests to the nested sessions related to my requests"). The lead bot has a new Obsidian tool, `ask_bot`. When a request is in another bot's field, it sends a request into that bot's own chat, which opens in the background if it is not open. The bot works on it with its own memory, skills, journal and tools, and its answer comes back to the lead. You see the request and the answer as a card in the lead's chat, the exchange in the other bot's chat, and a line in both conversation notes. A bot still busy after four minutes finishes in its own chat, and the card fills in when it does. Only the lead can ask, so bots never ask each other in circles. The quick helpers (subagents) stay for small pieces that need none of that.
+
 ## 0.29.1
 
 - **The journal is written.** The chats reach Claude Code through a wrapper that loads it only when needed, and that wrapper did not pass on the look back, so no bot could write its journal. It does now; a test guards it.
