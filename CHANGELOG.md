@@ -3,6 +3,15 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.41.0
+
+A new bot from one sentence, a clear Claude Code check, and a request to another bot you can follow and stop (Tom: "build the missing features").
+
+- **Describe it, draft its role.** New bot (the + in the Bots tab) now offers two ways: describe the bot in a sentence and let it draft its role, which you read and change before you create it; or let your lead ask you in its chat, as before. The draft is written to the bot ("You ..."), short, asks before anything that sends, deletes, publishes or pays, and invents nothing about you. The face is picked from the role.
+- **Is Claude Code here?** The New bot dialog says plainly whether Claude Code is found (and its version). When it is not, the Bots tab says so at the top, with How to install.
+- **A request to another bot shows where it is.** The card in the lead's chat shows Waiting, Working, Needs you, then Answered, Stopped or Failed, and has a Stop that ends the other bot's turn in its own chat; what it wrote so far stays there.
+- A new bot's role starts right after its properties, with no blank line first.
+
 ## 0.40.0
 
 Each bot says what it may do and when it calls you (Tom: "build the missing features").

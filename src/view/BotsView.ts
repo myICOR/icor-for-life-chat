@@ -15,7 +15,7 @@ import { ItemView, Menu, Modal, Setting, TFile, setIcon, setTooltip } from 'obsi
 import type { WorkspaceLeaf } from 'obsidian';
 import { INK_PLUGIN_ATTR, INK_PLUGIN_NAME, VIEW_TYPE_BOTS } from '../constants';
 import type IcorChatPlugin from '../main';
-import { LEAD_NAME, groupBots, reorder, reorderSections } from '../bots/format';
+import { LEAD_NAME, parseRoleDraft, roleDraftPrompt, groupBots, reorder, reorderSections } from '../bots/format';
 import type { Bot } from '../bots/format';
 import { BotFace } from '../bots/faceView';
 
@@ -79,10 +79,19 @@ export class TextPrompt extends Modal {
   }
 }
 
-/** A new bot: a name and one line on what it does. Its role comes from the interview in its chat. */
+/**
+ * A new bot, described in a sentence (0.41.0, findings item 13): its name,
+ * what it should do in your words, and a role drafted from that which you read
+ * and change before it is saved. Without a draft, the bot interviews you in its
+ * chat as before. The dialog says plainly whether Claude Code is found.
+ */
 export class NewBotModal extends Modal {
   private name = '';
   private description = '';
+  private sentence = '';
+  private role = '';
+  private roleArea: HTMLTextAreaElement | null = null;
+  private descInput: HTMLInputElement | null = null;
   constructor(private readonly plugin: IcorChatPlugin, private readonly section: string | null = null) {
     super(plugin.app);
   }
@@ -92,6 +101,15 @@ export class NewBotModal extends Modal {
     this.titleEl.setText(first ? 'Your lead bot' : 'New bot');
     this.modalEl.setAttr(INK_PLUGIN_ATTR, INK_PLUGIN_NAME);
     this.modalEl.addClass('aic-modal');
+    this.modalEl.addClass('aic-newbot');
+    const status = this.plugin.claudeStatus();
+    const check = this.contentEl.createDiv({ cls: `aic-newbot__check is-${status.found === true ? 'ok' : status.found === false ? 'missing' : 'unknown'}` });
+    setIcon(check.createSpan({ cls: 'aic-newbot__check-icon' }), status.found === true ? 'check-circle' : status.found === false ? 'alert-triangle' : 'loader');
+    check.createSpan({ text: status.line });
+    if (status.found === false) {
+      const how = check.createEl('button', { cls: 'ik-btn ik-btn--sm', text: 'How to install' });
+      how.addEventListener('click', () => void this.plugin.installRuntime('claude'));
+    }
     if (first) {
       this.contentEl.createEl('p', {
         cls: 'setting-item-description',
@@ -104,22 +122,65 @@ export class NewBotModal extends Modal {
     });
     name.settingEl.addClass('aic-setting-stack');
     const what = new Setting(this.contentEl)
-      .setName('What it does')
-      .setDesc('A sentence or two. Its full role comes from a short interview in its chat.')
+      .setName('Describe it in a sentence')
+      .setDesc('What should it take off your plate? Then let it draft its role, and change what you like.')
       .addTextArea((t) => {
-        t.setPlaceholder(first ? 'Runs my day and hands work to the others' : 'Researches with public sources').onChange((v) => (this.description = v));
+        t.setPlaceholder(first ? 'Runs my day and hands work to the others' : 'Reads my inbox every morning and drafts replies I can send').onChange((v) => (this.sentence = v));
         t.inputEl.rows = 3;
       });
     what.settingEl.addClass('aic-setting-stack');
+    const draftRow = this.contentEl.createDiv({ cls: 'aic-newbot__draft' });
+    const draftBtn = draftRow.createEl('button', { cls: 'ik-btn ik-btn--sm', text: 'Draft its role' });
+    const draftNote = draftRow.createSpan({ cls: 'aic-newbot__note' });
+    draftBtn.disabled = status.found === false;
+    draftBtn.addEventListener('click', () => void this.draft(draftBtn, draftNote));
+    const desc = new Setting(this.contentEl).setName('One line').setDesc('Shown under its name.').addText((t) => {
+      this.descInput = t.inputEl;
+      t.onChange((v) => (this.description = v));
+    });
+    desc.settingEl.addClass('aic-setting-stack');
+    const role = new Setting(this.contentEl).setName('Its role').setDesc('The body of its note: who it is and how it works. Leave it empty and it interviews you in its chat instead.').addTextArea((t) => {
+      this.roleArea = t.inputEl;
+      t.inputEl.rows = 9;
+      t.onChange((v) => (this.role = v));
+    });
+    role.settingEl.addClass('aic-setting-stack');
     const buttons = this.contentEl.createDiv({ cls: 'modal-button-container' });
     buttons.createEl('button', { cls: 'mod-cta', text: 'Create' }).addEventListener('click', () => void this.create());
+  }
+
+  private async draft(btn: HTMLButtonElement, note: HTMLElement): Promise<void> {
+    const sentence = this.sentence.trim();
+    if (!sentence) {
+      note.setText('Describe it in a sentence first.');
+      return;
+    }
+    btn.disabled = true;
+    note.setText('Drafting…');
+    try {
+      const { system, prompt } = roleDraftPrompt(this.name, sentence);
+      const draft = parseRoleDraft(await this.plugin.oneShot(system, prompt));
+      if (!draft) throw new Error('The draft came back empty.');
+      this.role = draft.role;
+      if (this.roleArea) this.roleArea.value = draft.role;
+      if (draft.description && !this.description.trim()) {
+        this.description = draft.description;
+        if (this.descInput) this.descInput.value = draft.description;
+      }
+      note.setText('Drafted. Read it and change what you like.');
+    } catch (error) {
+      note.setText(error instanceof Error ? error.message : String(error));
+    } finally {
+      btn.disabled = false;
+    }
   }
 
   private async create(): Promise<void> {
     const name = this.name.trim();
     if (!name) return;
     this.close();
-    const id = await this.plugin.bots.create({ name, description: this.description, section: this.section });
+    const description = this.description.trim() || this.sentence.trim();
+    const id = await this.plugin.bots.create({ name, description, section: this.section, role: this.role.trim() || undefined });
     await this.plugin.openBot(id);
   }
 
@@ -191,14 +252,34 @@ export class BotsView extends ItemView {
     bar.createDiv({ cls: 'aic-bots__title', text: 'Bots' });
     const add = bar.createEl('button', { cls: 'clickable-icon aic-bots__add', attr: { 'aria-label': 'New bot' } });
     setIcon(add, 'plus');
-    // A new bot is made by the lead, in its chat: it asks, then writes the files.
-    setTooltip(add, registry.lead ? `New bot: ask ${registry.lead.name}` : 'New bot');
-    add.addEventListener('click', () => void this.plugin.newBotViaLead());
+    /* A new bot two ways (0.41.0): describe it yourself and get its role
+       drafted, or let the lead interview you in its chat and write the files. */
+    setTooltip(add, 'New bot');
+    add.addEventListener('click', (e) => {
+      const lead = registry.lead;
+      if (!lead) {
+        new NewBotModal(this.plugin).open();
+        return;
+      }
+      const menu = new Menu();
+      menu.addItem((i) => i.setTitle('Describe it, draft its role').setIcon('pencil-line').onClick(() => new NewBotModal(this.plugin).open()));
+      menu.addItem((i) => i.setTitle(`Let ${lead.name} ask you`).setIcon('messages-square').onClick(() => void this.plugin.newBotViaLead()));
+      menu.showAtMouseEvent(e);
+    });
     const usage = bar.createEl('button', { cls: 'clickable-icon aic-bots__usage', attr: { 'aria-label': 'Usage this week' } });
     setIcon(usage, 'bar-chart-3');
     usage.addEventListener('click', () => this.plugin.showUsage());
 
     if (!registry.isLoaded) return;
+    // THE FIRST-RUN CHECK (0.41.0): when Claude Code is not found, say so plainly, with the way to install it.
+    const claude = this.plugin.claudeStatus();
+    if (claude.found === false && this.plugin.settings.defaultProvider === 'claude') {
+      const warn = root.createDiv({ cls: 'aic-bots__check' });
+      setIcon(warn.createSpan({ cls: 'aic-bots__check-icon' }), 'alert-triangle');
+      warn.createSpan({ text: claude.line });
+      const how = warn.createEl('button', { cls: 'ik-btn ik-btn--sm', text: 'How to install' });
+      how.addEventListener('click', () => void this.plugin.installRuntime('claude'));
+    }
     const groups = groupBots(registry.bots, registry.sections);
     if (!groups.lead && registry.bots.length === 0) {
       const empty = root.createDiv({ cls: 'aic-bots__empty' });

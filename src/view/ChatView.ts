@@ -2318,6 +2318,11 @@ export class ChatView extends ItemView {
     }
   }
 
+  /** Stop the turn that runs here (a Stop on an ask_bot card in the lead's chat). */
+  stopTurn(): void {
+    void this.stop();
+  }
+
   private async stop(): Promise<void> {
     if (this.engine === 'own-key') {
       this.ownKeyAbort?.abort();
@@ -2736,17 +2741,51 @@ export class ChatView extends ItemView {
     const open = head.createEl('button', { cls: 'clickable-icon aic-mention__open', attr: { 'aria-label': `Open ${bot.name}'s chat` } });
     setIcon(open, 'arrow-up-right');
     open.addEventListener('click', () => void this.plugin.openBot(bot.id));
+    /* ITS STATE AND A STOP (0.41.0, findings item 7): Waiting until the
+       bot starts, then Working or Needs you as its own chat shows, then
+       Answered, Stopped or Failed. Stop ends its turn in its own chat. */
+    const state = head.createSpan({ cls: 'aic-mention__state ik-chip', text: 'Waiting' });
+    const stop = head.createEl('button', { cls: 'ik-btn ik-btn--sm aic-mention__stop', text: 'Stop' });
+    const registry = this.plugin.bots;
+    const ref = registry.on('activity', (id: unknown) => {
+      if (id !== bot.id || !card.hasClass('is-open')) return;
+      const s = registry.activity.get(bot.id)?.state;
+      if (s === 'work' || s === 'think') state.setText('Working');
+      else if (s === 'need') state.setText('Needs you');
+    });
+    this.mentionCards.set(card, { stopped: false, done: () => registry.offref(ref) });
+    card.addClass('is-open');
+    stop.addEventListener('click', () => {
+      const m = this.mentionCards.get(card);
+      if (m) m.stopped = true;
+      stop.disabled = true;
+      state.setText('Stopping…');
+      this.plugin.stopBot(bot.id);
+    });
     card.createDiv({ cls: 'aic-mention__asked', text: text.trim() });
     card.createDiv({ cls: 'aic-mention__answer is-pending', text: `${bot.name} is on it…` });
     this.scrollToBottom();
     return card;
   }
 
+  /** Each open ask_bot card: whether it was stopped, and how to stop listening for its bot's state. */
+  private readonly mentionCards = new WeakMap<HTMLElement, { stopped: boolean; done: () => void }>();
+
   private paintMentionAnswer(card: HTMLElement, bot: Bot, answer: string | null, error?: string): void {
     const el = card.querySelector('.aic-mention__answer');
     if (!(el instanceof HTMLElement)) return;
+    const m = this.mentionCards.get(card);
+    m?.done();
+    card.removeClass('is-open');
+    card.querySelector('.aic-mention__stop')?.remove();
+    card.querySelector('.aic-mention__state')?.setText(m?.stopped ? 'Stopped' : answer === null ? 'Failed' : 'Answered');
+    card.toggleClass('is-stopped', m?.stopped === true);
     el.removeClass('is-pending');
     el.empty();
+    if (m?.stopped && (!answer || answer === 'Done.')) {
+      el.setText(`You stopped ${bot.name}. What it did so far is in its own chat.`);
+      return;
+    }
     if (answer === null) {
       el.addClass('is-error');
       el.setText(`${bot.name} could not be asked: ${error ?? 'unknown reason'}`);
