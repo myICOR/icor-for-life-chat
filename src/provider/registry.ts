@@ -161,6 +161,12 @@ const codexProviderLazy: Provider = {
   open(config: SessionConfig, hooks: SessionHooks) {
     return codexModule().codexProvider.open(config, hooks);
   },
+  // A run without tools on Codex (0.44.0): the journal, a call's recap, a drafted role. Passed on, as for Claude.
+  reflect(config, system, prompt): Promise<string> {
+    const provider = codexModule().codexProvider;
+    if (!provider.reflect) return Promise.reject(new Error('This runtime cannot run without tools.'));
+    return provider.reflect(config, system, prompt);
+  },
   dispose(): void {
     codexReal?.codexProvider.dispose?.();
   },

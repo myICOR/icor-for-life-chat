@@ -12,6 +12,7 @@
  * "signed in" or "not signed in, run `codex login`"), sets no credential or
  * identity variable for the child, and ships no binary. */
 
+import { reflectOnCodex } from './reflect';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -149,6 +150,13 @@ export const codexProvider: Provider = {
 
   modeLabel(mode: PermissionModeName): string {
     return codexModeLabel(mode);
+  },
+
+  /* A run without tools (the journal, a call's recap, a drafted role), as on Claude Code (0.44.0). */
+  reflect(config, system, prompt): Promise<string> {
+    const pathEnv = pathEnvironment(config.detect);
+    const cliPath = resolveExecutable('codex', config.cliPath, pathEnv, isRunnableFile, CODEX_INSTALL_HINT);
+    return reflectOnCodex({ cliPath, cwd: config.cwd, env: buildChildEnv(process.env, pathEnv) }, config.model || undefined, system, prompt);
   },
 
   open(config: SessionConfig, hooks: SessionHooks): CodexSession {

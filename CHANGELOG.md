@@ -3,6 +3,16 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.45.0
+
+Bots on Codex can do what bots on Claude Code do (Tom, 2026-11-30: "Yes, do it", to bringing Codex up to Claude Code's level for bots).
+
+- **Its role, memory and skills as real instructions.** A bot on Codex gets them as Codex's developer instructions, no longer pasted in front of your first message.
+- **The Obsidian tools on Codex.** Seeing what is in front, opening and showing notes, working on a canvas, and for the lead `ask_bot`; any bot can also ask for a connector's key with the box. The same tools as on Claude Code, served to Codex on this computer only, at a private address no web page can reach. They run without asking, as on Claude Code.
+- **Connectors added in AI Chat on Codex**, with their keys from Obsidian's keychain, for that chat only; Codex's own connectors stay as they are. A connector's tool call asks you on the usual card (Deny, Allow once, Always allow). The Connectors section shows the Codex chip on them.
+- **Journal, call recaps and drafted roles on Codex.** The runs without tools now work there too, in a throwaway read-only thread.
+- A connector added from a Codex chat is saved and comes with the next chat (Claude Code takes it into the running one).
+
 ## 0.44.0
 
 Choose where a web link opens, and open an artifact's page (Tom, 2026-11-30: "add settings to let the user choose internal or external browser and to see if a chrome extension is available").
@@ -11,6 +21,7 @@ Choose where a web link opens, and open an artifact's page (Tom, 2026-11-30: "ad
 - **What was found**, in a line under it: whether the Web viewer is on, and whether the helper for the Chrome extension is installed. "Installed" means the helper's file is in Chrome's usual folder; it does not show that the extension is added to Chrome or signed in. On a Mac and on Linux the folder is checked; on Windows and for other browsers it says not checked. A choice that cannot open the link (the Web viewer is off, no helper) falls back to your system browser and says so.
 - **Open artifact**, a new command: with an artifact note (a note of type `artifact`) in front, it opens the page named in the note's `entry`, `index.html` by default, in your system browser. The page has to be an HTML file inside the note's own folder. The Web viewer cannot show it: its address bar turns a `file://` address into a web search.
 
+## 0.43.0
 
 Connectors you can recognise, and the engine they come through (Tom, 2026-11-30: "pull the tool logos to make it visually more representative and also through what LLM it was connected").
 
