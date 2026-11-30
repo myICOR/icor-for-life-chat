@@ -57,3 +57,10 @@ test('a bot carries its assigned skills in full; names, links and folders all ma
   assert.match(text, /### capture \(09 AI\/Skills\/capture\/SKILL.md\)\n\nDecide where a thing goes\./);
   assert.doesNotMatch(botInstructions({ bot, memory: '', recent: '', others: [], conversations: 'C' }), /Your skills/);
 });
+
+test('the Claude runtime the chats use can look back for a journal (the lazy wrapper passes it on)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../src/provider/registry.ts', import.meta.url), 'utf8');
+  const lazy = src.slice(src.indexOf('const claudeProviderLazy'), src.indexOf('const codexProviderLazy'));
+  assert.match(lazy, /reflect\(config, system, prompt\)/);
+});

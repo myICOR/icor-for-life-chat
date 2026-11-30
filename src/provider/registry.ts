@@ -125,6 +125,12 @@ const claudeProviderLazy: Provider = {
   open(config: SessionConfig, hooks: SessionHooks) {
     return claudeModule().claudeProvider.open(config, hooks);
   },
+  // A bot's look back for its journal (0.29.0); the lazy wrapper must pass it on, or no bot ever writes one (0.29.1).
+  reflect(config, system, prompt): Promise<string> {
+    const provider = claudeModule().claudeProvider;
+    if (!provider.reflect) return Promise.reject(new Error('This runtime cannot write a journal.'));
+    return provider.reflect(config, system, prompt);
+  },
   dispose(): void {
     // Never load the module just to dispose of nothing: a Claude session
     // was never opened here if the module was never required.

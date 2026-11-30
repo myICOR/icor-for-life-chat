@@ -3,6 +3,10 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.29.1
+
+- **The journal is written.** The chats reach Claude Code through a wrapper that loads it only when needed, and that wrapper did not pass on the look back, so no bot could write its journal. It does now; a test guards it.
+
 ## 0.29.0
 
 A journal and a field of work for every bot (Tom, 2026-11-30: "does each bot has it's own journal too? so they pro actively note down insights from within their area of expertise" ... "after each conversation", and "those bots should also have a assigned set of skills from within the vault front loaded").
