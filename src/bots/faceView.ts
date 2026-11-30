@@ -23,7 +23,7 @@
  * with reduced motion nothing moves. One animation loop serves every face; it
  * draws nothing for a face that is not on screen and sleeps when none is. */
 
-import { LEAD_COLOUR, botColour, botShape, eyeAt, figureGeometry, homePose, turned, trembled, tearPath, dPath, type Pt, type FigureGeometry } from './face';
+import { LEAD_COLOUR, isPale, botColour, botShape, eyeAt, figureGeometry, homePose, turned, trembled, tearPath, dPath, type Pt, type FigureGeometry } from './face';
 
 export type FaceState = 'idle' | 'rest' | 'work' | 'think' | 'need' | 'happy' | 'confused' | 'angry' | 'sad';
 
@@ -403,8 +403,8 @@ export class BotFace {
     this.home = homePose(spec.name);
     const g = this.g;
     const roomy = size >= 40 && !this.still;
-    this.root = el('svg', { class: `aic-face${this.still ? ' is-still' : ''}`, viewBox: '0 0 100 100', width: size, height: size });
     const fill = botColour(spec.name, spec.color, shape, spec.lead === true);
+    this.root = el('svg', { class: `aic-face${this.still ? ' is-still' : ''}${isPale(fill) ? ' is-pale' : ''}`, viewBox: '0 0 100 100', width: size, height: size });
     // On a face in the marker's own colour, its trail, cloud and needs-you ring are paper.
     this.root.setCssProps({ '--aic-face-sw': `${g.sw}px`, '--aic-face-fill': fill, '--aic-face-accent': fill.toUpperCase() === LEAD_COLOUR ? '#F6F3EC' : 'var(--aic-marker)' });
     if (title) {

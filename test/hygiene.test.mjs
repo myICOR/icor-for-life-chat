@@ -114,13 +114,14 @@ test('Bypass is offered as a default mode, and Ask is still what ships', () => {
   assert.equal(DEFAULT_SETTINGS.defaultPermissionMode, 'default');
 });
 
-test('the settings stay few: four groups, sixteen settings, no team or card switches', () => {
+test('the settings stay few: four groups, seventeen settings, no team or card switches', () => {
   const groups = settingDefinitions(INPUT);
   assert.deepEqual(groups.map((g) => g.heading), ['Providers', 'Conversations', 'Saved conversations'],
     'a settings group came back');
   /* 16 since 0.18.4: where a bot's chat opens (Tom asked for the choice,
-     2026-11-29; CHANGELOG 0.18.4). */
-  assert.equal(Object.keys(DEFAULT_SETTINGS).length, 16, 'the setting count grew; say why in the changelog');
+     2026-11-29; CHANGELOG 0.18.4). 17 since 0.33.0: filled or outline bot
+     faces (Tom asked for the switch, 2026-11-30; CHANGELOG 0.33.0). */
+  assert.equal(Object.keys(DEFAULT_SETTINGS).length, 17, 'the setting count grew; say why in the changelog');
   for (const gone of ['structuredReplies', 'vaultMode', 'factTeamStrip', 'factContext']) {
     assert.ok(!(gone in DEFAULT_SETTINGS), `${gone} is back`);
   }

@@ -248,6 +248,11 @@ export function settingDefinitions(input: DefinitionInput): GroupDefinition[] {
           desc: 'Where a bot\'s chat opens when you click it in the Bots tab.',
           control: { type: 'dropdown', key: 'botsOpenIn', options: { main: 'A tab in the main window', sidebar: 'The right sidebar' } },
         },
+        {
+          name: 'Bot faces',
+          desc: 'Filled: each bot is a shape in its colour with dark eyes. Outline: a line in its colour, eyes in the same colour.',
+          control: { type: 'dropdown', key: 'botFaceLook', options: { filled: 'Filled', outline: 'Outline' } },
+        },
       ],
     },
     {

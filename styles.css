@@ -2925,6 +2925,19 @@
 @keyframes aic-face-tear { 0% { opacity: 0; transform: translateY(0) scale(0.6); } 18% { opacity: 1; transform: translateY(0) scale(1); } 70% { opacity: 1; } 100% { opacity: 0; transform: translateY(240%) scale(1); } }
 /* A small face that needs you: the line in the marker (no room to pulse). */
 .aic-face__fig.is-need .aic-face__ln { --aic-face-need: 100%; }
+/* Outline faces (the Bot faces setting): the shape is a line in the bot's
+   colour and the eyes are that colour too; a paper-pale bot draws in the text
+   colour on a light theme. The tab icons carry both looks and switch here. */
+/* A paper-pale filled face on a light theme keeps a faint edge, so it does not vanish into the page. */
+body.theme-light:not(.aic-faces-outline) .aic-face.is-pale .aic-face__ln { stroke: color-mix(in srgb, var(--text-normal) 22%, transparent); stroke-width: 1px; }
+body.theme-light:not(.aic-faces-outline) .aic-ico.is-pale .aic-ico-shape { stroke: color-mix(in srgb, var(--text-normal) 30%, transparent); stroke-width: 3; }
+.aic-faces-outline .aic-face { --aic-face-line: var(--aic-face-fill); --aic-face-ink: var(--aic-face-line); }
+.theme-light.aic-faces-outline .aic-face.is-pale { --aic-face-line: var(--text-normal); }
+.aic-faces-outline .aic-face__ln { fill: none; stroke: var(--aic-face-line); stroke-width: var(--aic-face-sw, 1px); }
+.aic-faces-outline .aic-face__fig.is-need .aic-face__ln { stroke: var(--aic-warning, var(--aic-face-line)); }
+.aic-faces-outline .aic-ico-shape { fill: none; stroke: currentcolor; stroke-width: 7; stroke-linejoin: round; }
+.aic-faces-outline .aic-ico-eye { fill: currentcolor; }
+.theme-light.aic-faces-outline .aic-ico.is-pale { color: var(--text-normal); }
 @media (prefers-reduced-motion: reduce) {
   .aic-face__fig.deep .aic-face__cl, .aic-face__fig.is-sad .aic-face__tear { animation: none; opacity: 1; }
 }

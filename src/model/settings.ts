@@ -46,6 +46,8 @@ export interface ChatSettings {
   finishChime: boolean;
   /** Where a bot's chat opens from the Bots tab: a tab in the main window, or the right sidebar (Tom, 2026-11-29). */
   botsOpenIn: 'main' | 'sidebar';
+  /** How the bots' faces are drawn: a filled shape with ink eyes, or a line in the bot's colour (Tom, 2026-11-30). */
+  botFaceLook: 'filled' | 'outline';
 }
 
 export const DEFAULT_SETTINGS: ChatSettings = {
@@ -67,6 +69,7 @@ export const DEFAULT_SETTINGS: ChatSettings = {
   finishBadge: true,
   finishChime: false,
   botsOpenIn: 'main',
+  botFaceLook: 'filled',
 };
 
 /* THE STATUSLINE'S READOUTS, fixed (0.17.0; they were eight switches before).
@@ -132,6 +135,7 @@ export function settingsFrom(stored: unknown): ChatSettings {
   }
   if (!isProviderId(merged.defaultProvider)) merged.defaultProvider = DEFAULT_SETTINGS.defaultProvider;
   if (merged.botsOpenIn !== 'main' && merged.botsOpenIn !== 'sidebar') merged.botsOpenIn = DEFAULT_SETTINGS.botsOpenIn;
+  if (merged.botFaceLook !== 'filled' && merged.botFaceLook !== 'outline') merged.botFaceLook = DEFAULT_SETTINGS.botFaceLook;
   return merged;
 }
 

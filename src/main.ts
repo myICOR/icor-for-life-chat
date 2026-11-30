@@ -190,6 +190,7 @@ export default class IcorChatPlugin extends Plugin {
     // first, so the settings reader never sees a key at all.
     await this.migrateOwnKeyPlaintext();
     await this.loadSettings();
+    this.applyFaceLook();
     await this.loadCatalogCache();
     await this.loadCommandCache();
     await this.loadRemoteControlHeld();
@@ -370,6 +371,12 @@ export default class IcorChatPlugin extends Plugin {
     for (const provider of availableProviders()) provider.dispose?.();
     this.sweepRetiredLauncher();
     this.subagents.clear();
+    document.body.removeClass('aic-faces-outline');
+  }
+
+  /** Filled or outline faces, everywhere at once (faces, tab icons, settings): one class on the body the styles read. */
+  applyFaceLook(): void {
+    document.body.toggleClass('aic-faces-outline', this.settings.botFaceLook === 'outline');
   }
 
   private sweepRetiredLauncher(): void {
@@ -1123,6 +1130,7 @@ export default class IcorChatPlugin extends Plugin {
 
   async saveSettings(): Promise<void> {
     await this.saveData(this.settings);
+    this.applyFaceLook();
     // A changed path or PATH entry changes what detection finds.
     void this.refreshDetections();
     /* The readout strip is repainted only on an event and on the one-second

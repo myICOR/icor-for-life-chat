@@ -284,6 +284,13 @@ export function inkOn(hex: string): string {
   return '#' + c.map((v, i) => Math.round(ink[i]! * 0.84 + v * 0.16).toString(16).padStart(2, '0')).join('');
 }
 
+/** A colour too pale to draw as a line on paper (the paper swatch): its outline falls back to the text colour in the light theme. */
+export function isPale(hex: string): boolean {
+  const full = hex.length === 4 ? '#' + [...hex.slice(1)].map((c) => c + c).join('') : hex;
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(full.slice(i, i + 2), 16) / 255);
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! > 0.82;
+}
+
 /** A bot's still face as the inside of an icon (`addIcon`, a 100 box): its shape in its colour, its eyes in ink, in its own pose. */
 export function faceIconSvg(name: string, face: string | null | undefined, color: string | null | undefined, eyes?: string | null, lead = false): string {
   const shape = botShape(name, face, lead);
@@ -293,12 +300,14 @@ export function faceIconSvg(name: string, face: string | null | undefined, color
   const d = dPath(g.pts.map((p) => { const q = turned(p, gx, gy); return [q[0], q[1]] as Pt; }));
   const eyeEls = g.eyes.map((e, i) => {
     const a = eyeAt(e, i ? 1 : -1, gx, gy, e.scale);
-    const at = `fill="${ink}" stroke="none" transform="translate(${a.x.toFixed(2)} ${a.y.toFixed(2)}) rotate(${a.lean.toFixed(2)})"`;
+    const at = `class="aic-ico-eye" fill="${ink}" stroke="none" transform="translate(${a.x.toFixed(2)} ${a.y.toFixed(2)}) rotate(${a.lean.toFixed(2)})"`;
     return e.square
       ? `<rect x="${(-a.w).toFixed(2)}" y="${(-a.h).toFixed(2)}" width="${(2 * a.w).toFixed(2)}" height="${(2 * a.h).toFixed(2)}" rx="0.6" ${at}/>`
       : `<ellipse rx="${a.w.toFixed(2)}" ry="${a.h.toFixed(2)}" ${at}/>`;
   }).join('');
-  return `<g transform="rotate(${roll.toFixed(2)} 50 50)"><path d="${d}" fill="${fill}" stroke="none"/>${eyeEls}</g>`;
+  /* Both looks are in the icon: the body class for outline faces turns the
+     fill off and the line on, in the colour the group carries. */
+  return `<g class="aic-ico${isPale(fill) ? ' is-pale' : ''}" color="${fill}" transform="rotate(${roll.toFixed(2)} 50 50)"><path class="aic-ico-shape" d="${d}" fill="${fill}" stroke="none"/>${eyeEls}</g>`;
 }
 
 /** The shapes a bot can wear, in the order the picker shows them (holista and squiggle are Holista's and Jev's). */

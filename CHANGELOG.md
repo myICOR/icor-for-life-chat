@@ -3,6 +3,13 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.33.0
+
+Filled or outline faces (Tom, 2026-11-30: "could we get the option to switch from filled to outline versions?").
+
+- **Bot faces: Filled or Outline**, a new setting under the chat settings. Filled is how faces look today: a shape in the bot's colour with dark eyes. Outline draws each bot as a line in its colour with its eyes in the same colour. It switches everywhere at once: the Bots tab, the chats, the voice cards and the faces on the chat tabs.
+- **A paper-coloured bot stays visible on a light theme**: filled, it keeps a faint edge; as an outline, it draws in the text colour.
+
 ## 0.32.0
 
 The bots' faces become ICOR's own (Tom, 2026-11-30, on whether the faces sat too close to another product's: "redesign it according to your recommendations").

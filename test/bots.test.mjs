@@ -9,7 +9,7 @@ import {
   botInstructions, leadAgents, agentKey, firstMessagePreamble,
   conversationNotePath, conversationNoteHead, renderTurns, byDay, lastLine, dayOf, chatNotePath, linkMentions, touchedPaths,
   legacyBotFields, legacyMemoryLine, voiceFields, modelFields, newMemoryFile, renderChatNote, handoverText,
-  LEAD_NAME, LEAD_ROLE, figureGeometry, FIGURE_SHAPES, BOT_SHAPES, botShape, BOT_COLOURS, botColour, homePose, turned, inkOn, faceIconSvg, blinkOpen, archiveRoot, DEFAULT_SETTINGS, aiFolder,
+  LEAD_NAME, LEAD_ROLE, figureGeometry, FIGURE_SHAPES, BOT_SHAPES, botShape, BOT_COLOURS, botColour, homePose, turned, inkOn, isPale, faceIconSvg, blinkOpen, archiveRoot, DEFAULT_SETTINGS, aiFolder,
 } from './build/pure.mjs';
 
 const bot = (id, fm = {}, body = '') => botFrom(id, `09 AI/Bots/${id}`, fm, body);
@@ -273,6 +273,17 @@ test('a face turns toward its look in 3D and is drawn exactly as it is when it l
   const svg = faceIconSvg('Quill', 'arc', 'blue');
   assert.match(svg, /fill="#3F7FEE"/);
   assert.equal((svg.match(/<ellipse /g) ?? []).length, 2);
+  // Both looks live in the icon: the outline setting turns the fill off and the line on, in the colour the group carries.
+  assert.match(svg, /class="aic-ico" color="#3F7FEE"/);
+  assert.match(svg, /class="aic-ico-shape"/);
+  assert.equal((svg.match(/class="aic-ico-eye"/g) ?? []).length, 2);
+  // Paper is pale (a faint edge on light, the text colour as a line); the marker and the palette are not.
+  assert.match(faceIconSvg('Moss', 'arc', 'paper'), /class="aic-ico is-pale"/);
+  assert.ok(isPale('#F2EFE8') && !isPale('#FF5A2D') && !isPale('#EEC04F'));
+});
+
+test('the bot faces look is filled unless the settings say outline', () => {
+  assert.equal(DEFAULT_SETTINGS.botFaceLook, 'filled');
 });
 
 test('a blink shuts, rests, lifts a hair past open and settles', () => {
