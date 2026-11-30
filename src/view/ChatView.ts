@@ -2,9 +2,9 @@
  * else; it never imports a provider SDK, only the Provider seam that wraps
  * whichever runtime answers. */
 
-import { FileView, ItemView, MarkdownView, Menu, Notice, Platform, TFile, addIcon, normalizePath, setIcon, setTooltip } from 'obsidian';
+import { FileView, ItemView, MarkdownView, Menu, Notice, Platform, TFile, normalizePath, setIcon, setTooltip } from 'obsidian';
 import type { WorkspaceLeaf } from 'obsidian';
-import { faceIconSvg, hash } from '../bots/face';
+import { registerBotTabIcon } from '../bots/tabIcon';
 import { VIEW_TYPE_CHAT } from '../constants';
 import { TERMINAL_VIEW_TYPE, handoffUnavailableReason, terminalHoldsSession, terminalInstalled, terminalLeafFor, terminalState } from './handoff';
 import { remoteControlDisplayName } from '../remoteControl/displayName';
@@ -397,12 +397,7 @@ export class ChatView extends ItemView {
    */
   private paintTabIcon(): void {
     const bot = this.bot;
-    let id: string | null = null;
-    if (bot && !bot.avatar) {
-      const key = [bot.name, bot.face ?? '', bot.color ?? '', bot.eyes ?? ''].join('|');
-      id = `aic-bot-face-${hash(key).toString(36)}`;
-      addIcon(id, faceIconSvg(bot.name, bot.face, bot.color, bot.eyes));
-    }
+    const id = bot ? registerBotTabIcon(this.app, bot) : null;
     if (id === this.tabIcon) return;
     this.tabIcon = id;
     const leaf = this.leaf as unknown as { updateHeader?: () => void; tabHeaderInnerIconEl?: HTMLElement };
