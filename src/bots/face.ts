@@ -149,7 +149,7 @@ S.squiggle = () => [radial((t) => 0.8 + 0.11 * Math.sin(5 * t + 0.4) + 0.07 * Ma
 S.holista = holistaKnot;
 
 /* ---------- the bots' own shapes (0.27.0) ----------
- * Tom, 2026-11-30, on a four-lobed Holista drawn in the INKLINE × Raycast
+ * Tom, 2026-11-30, on a four-lobed Holista drawn in the INKLINE
  * work: "I like better than the venn diagram version. for all the others,
  * I'd like similar shapes". So a bot is a soft shape made of ICOR's circles
  * (since 0.32.0): few parts, round, no pictures. The pictures above (a crown, a megaphone) stay only for the moments
