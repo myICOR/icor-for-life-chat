@@ -574,8 +574,7 @@ export class StreamRenderer {
        moment it renders, carrying whatever the URL holds. Neutralised before
        the renderer sees it, stripped again after (src/safety/untrusted.ts).
        The action bar copies the reply as it was written. */
-    await MarkdownRenderer.render(this.app, neutraliseUntrustedMarkdown(source), el, this.sourcePath, this.owner);
-    stripRemoteMedia(el);
+    await this.renderMarkdown(el, source);
     this.renderActionBar(el, { blockId, text: source, el, role: 'assistant', key: null });
   }
 
@@ -1353,6 +1352,13 @@ export class StreamRenderer {
   block(cls: string): HTMLElement {
     this.clearEmptyState();
     return this.column.createDiv({ cls });
+  }
+
+  /** Model-written markdown into an element of the view's own (a call's recap), with the same care as a reply. */
+  async renderMarkdown(el: HTMLElement, source: string): Promise<void> {
+    el.empty();
+    await MarkdownRenderer.render(this.app, neutraliseUntrustedMarkdown(source), el, this.sourcePath, this.owner);
+    stripRemoteMedia(el);
   }
 
   note(text: string): void {

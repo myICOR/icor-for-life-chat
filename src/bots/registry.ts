@@ -26,6 +26,7 @@ import { byDay, conversationNoteHead, conversationNotePath, dayOf, lastLine, lin
 import type { LoggedTurn } from './conversation';
 import { maskSecrets } from '../safety/secrets';
 import type { FaceState } from './faceView';
+import type { CallRecord } from '../voice/protocol';
 
 /** What a bot is doing right now, as its open chat reports it. */
 export interface BotActivity {
@@ -98,6 +99,7 @@ export class BotRegistry extends Events {
   /** Read every bot and start following changes under the Bots folder. */
   async start(register: (ref: ReturnType<App['vault']['on']>) => void): Promise<void> {
     await this.loadSessions();
+    await this.loadCalls();
     const touched = (path: string, old?: string) => {
       const root = this.root;
       if (path.startsWith(`${root}/`) || path === root || (old && old.startsWith(`${root}/`))) this.scheduleReload();
@@ -608,6 +610,60 @@ export class BotRegistry extends Events {
 
   markRead(id: string): void {
     if (this.unread.delete(id)) this.trigger('activity', id);
+  }
+
+  /* ---------------------------------------------------------------- calls */
+
+  /** Calls that ended since the person last wrote to the bot, by bot id: drawn in the feed, and sent along with the next message. */
+  private calls: Record<string, CallRecord[]> = {};
+  private get callsPath(): string {
+    return this.sessionsPath.replace(/[^/]+$/, 'bot-calls.json');
+  }
+
+  private async loadCalls(): Promise<void> {
+    try {
+      const adapter = this.app.vault.adapter;
+      if (!(await adapter.exists(this.callsPath))) return;
+      const raw = JSON.parse(await adapter.read(this.callsPath)) as unknown;
+      if (!raw || typeof raw !== 'object') return;
+      const out: Record<string, CallRecord[]> = {};
+      for (const [id, v] of Object.entries(raw as Record<string, unknown>)) {
+        if (!Array.isArray(v)) continue;
+        out[id] = v.filter((c): c is CallRecord => !!c && typeof c === 'object' && typeof (c as CallRecord).startedAt === 'number' && Array.isArray((c as CallRecord).lines));
+      }
+      this.calls = out;
+    } catch {
+      this.calls = {};
+    }
+  }
+
+  private async saveCalls(): Promise<void> {
+    try {
+      await this.app.vault.adapter.write(this.callsPath, JSON.stringify(this.calls));
+    } catch {
+      // Kept for this run; the call itself is in the conversation note either way.
+    }
+  }
+
+  /** A call that just ended, kept until the next message to the bot (at most the last ten, each at most 200 lines). */
+  async addCall(id: string, call: CallRecord): Promise<void> {
+    const list = [...(this.calls[id] ?? []), { ...call, lines: call.lines.slice(-200) }].slice(-10);
+    this.calls[id] = list;
+    await this.saveCalls();
+  }
+
+  /** The calls still waiting to go along with a message. */
+  callsFor(id: string): readonly CallRecord[] {
+    return this.calls[id] ?? [];
+  }
+
+  /** The waiting calls, handed over and forgotten: they travel with the message now. */
+  async takeCalls(id: string): Promise<CallRecord[]> {
+    const list = this.calls[id] ?? [];
+    if (!list.length) return [];
+    delete this.calls[id];
+    await this.saveCalls();
+    return list;
   }
 
   /* ------------------------------------------------------------- sessions */

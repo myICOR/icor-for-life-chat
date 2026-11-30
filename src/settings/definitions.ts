@@ -254,6 +254,7 @@ export function settingDefinitions(input: DefinitionInput): GroupDefinition[] {
           control: { type: 'dropdown', key: 'botFaceLook', options: { filled: 'Filled', outline: 'Outline' } },
         },
         { name: 'Light on filled faces', desc: 'Soft light from the top left, shade at the bottom right and a small shine that turns with the face, so a filled face looks round.', control: { type: 'toggle', key: 'botFaceLight' } },
+        { name: 'Call at the top of the screen', desc: 'During a voice call, a small black island at the top of the screen (round the notch on a Mac) shows the bot, what it is doing, the words being spoken, mute and hang up, above every app. Desktop only.', control: { type: 'toggle', key: 'callIsland' } },
         { name: 'Shadow under faces', desc: 'A soft shadow under each face, so it sits on the page.', control: { type: 'toggle', key: 'botFaceShadow' } },
       ],
     },

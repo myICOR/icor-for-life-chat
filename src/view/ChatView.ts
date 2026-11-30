@@ -85,7 +85,10 @@ import { obsidianBridge } from '../obsidian/bridge';
 import { ASK_BOT_WAIT_MS, renderCall, spokenPart, spokenRequest, voiceReply } from '../voice/protocol';
 import { answerNote, botMentionsIn, botRef, handOverText } from '../bots/mentions';
 import { shapeOfTool } from '../bots/work';
-import type { CallLine } from '../voice/protocol';
+import type { CallLine, CallRecord } from '../voice/protocol';
+import { CallIsland } from '../voice/island';
+import { botColour, botShape, faceIconSvg } from '../bots/face';
+import { callContext, callLength, callRecapPrompt, cleanRecap, splitCallContext } from '../voice/protocol';
 import type { ReplyAction, ReplyActionContext } from './actions';
 
 /** The newest slice of a stored conversation painted on resume. */
@@ -276,6 +279,8 @@ export class ChatView extends ItemView {
   private callActionInPane: HTMLElement | null = null;
   private callBar: HTMLElement | null = null;
   private callFace: BotFace | null = null;
+  /** The call at the top of the screen, while one is on (the Call at the top of the screen setting). */
+  private island: CallIsland | null = null;
   private callTimer: number | null = null;
   private voiceWait: { before: number; resolve: (spoken: string) => void; timer: number; late: boolean } | null = null;
   /* MENTIONS (0.20). `relayWaiters`: messages handed to this tab's bot from
@@ -1749,7 +1754,9 @@ export class ChatView extends ItemView {
       this.stream?.note(`Showing the last ${entries.length} messages. ${omitted} earlier ones are in the session file.`);
     }
     for (const entry of entries) {
-      const spoken = entry.spoken;
+      const said = entry.spoken !== null ? splitCallContext(entry.spoken) : null;
+      for (const call of said?.calls ?? []) this.paintCallCard(call);
+      const spoken = said && said.rest ? said.rest : null;
       if (spoken !== null) {
         const key = String(this.turnCounter);
         this.stream?.appendUserWell(spoken, null, [], null, [], key);
@@ -1779,6 +1786,8 @@ export class ChatView extends ItemView {
     this.renderChips();
     // The wells exist now, so the stored pins can light their controls.
     this.renderPins();
+    // Calls since the last message, not yet sent along with one, come last.
+    if (this.botId) for (const call of this.plugin.bots.callsFor(this.botId)) this.paintCallCard(call);
     this.stream?.sealReplay();
     this.scrollToEnd();
   }
@@ -2040,7 +2049,15 @@ export class ChatView extends ItemView {
     this.pins = pinFirstPrompt(this.pins, { key: String(index), text, index });
     this.renderPins();
     this.refreshContext();
-    const outgoing = this.takeMentionNotes(withContext(text, ctx, refs));
+    let outgoing = this.takeMentionNotes(withContext(text, ctx, refs));
+    // Calls since the last message go along with this one: the bot learns of them, and a replay draws them here.
+    if (this.botId) {
+      const calls = this.plugin.bots.callsFor(this.botId);
+      if (calls.length) {
+        outgoing = `${calls.map(callContext).join('\n')}\n\n${outgoing}`;
+        void this.plugin.bots.takeCalls(this.botId);
+      }
+    }
     if (this.botPreambleOwed && this.botContext) {
       this.botPreambleOwed = false;
       session.send(firstMessagePreamble(this.botContext.instructions, outgoing), images);
@@ -2436,20 +2453,7 @@ export class ChatView extends ItemView {
     const turns = this.transcript.slice(this.reflected).map((t) => ({ role: t.role, text: t.text }));
     this.reflected = this.transcript.length;
     if (!bot || !runtime?.reflect || !worthReflecting(turns)) return;
-    const settings = this.plugin.settings;
-    const config = {
-      cliPath: this.plugin.pathFor(this.provider),
-      cwd: this.plugin.vaultPath,
-      detect: {
-        platform: Platform.isWin ? 'win32' as const : Platform.isMacOS ? 'darwin' as const : 'linux' as const,
-        home: this.plugin.homeDir,
-        path: process.env.PATH ?? '',
-        extra: splitExtraPath(settings.extraPath),
-        configured: this.plugin.pathFor(this.provider),
-      },
-      model: launchModelFor(this.chosenModel, this.plugin.modelFor(this.provider)),
-      allowEnvApiKey: settings.allowEnvApiKey,
-    };
+    const config = this.oneShotConfig();
     const registry = this.plugin.bots;
     try {
       const { system, prompt } = reflectionPrompt(bot, turns, await registry.recentJournal(bot));
@@ -2460,6 +2464,24 @@ export class ChatView extends ItemView {
     } catch (error) {
       console.warn(`[icor-for-life-chat] ${bot.name} could not write its journal`, error);
     }
+  }
+
+  /** What a one-shot run without tools needs (the journal, a call's recap); `model` overrides the chat's. */
+  private oneShotConfig(model?: string) {
+    const settings = this.plugin.settings;
+    return {
+      cliPath: this.plugin.pathFor(this.provider),
+      cwd: this.plugin.vaultPath,
+      detect: {
+        platform: Platform.isWin ? 'win32' as const : Platform.isMacOS ? 'darwin' as const : 'linux' as const,
+        home: this.plugin.homeDir,
+        path: process.env.PATH ?? '',
+        extra: splitExtraPath(settings.extraPath),
+        configured: this.plugin.pathFor(this.provider),
+      },
+      model: model ?? launchModelFor(this.chosenModel, this.plugin.modelFor(this.provider)),
+      allowEnvApiKey: settings.allowEnvApiKey,
+    };
   }
 
   /** New turns into the bot's conversation notes, one note per day, appended. */
@@ -2656,6 +2678,8 @@ export class ChatView extends ItemView {
     const call = new VoiceCall(url, { botName: bot.name, botLine: bot.description, voice: botVoice, firstMessage: `Hi, it's ${bot.name}.` }, {
       phase: (phase) => this.paintCallPhase(phase),
       line: (line) => this.paintCallLine(line),
+      draft: (who, text) => this.paintCallDraft(who, text),
+      changed: (line) => this.paintCallLine(line),
       askBot: (request) => this.askFromCall(request),
       error: (message) => new Notice(message),
       ended: (lines, startedAt, endedAt) => void this.callEnded(lines, startedAt, endedAt),
@@ -2663,6 +2687,15 @@ export class ChatView extends ItemView {
     this.call = call;
     this.plugin.bots.setOnCall(bot.id, true);
     this.renderCallBar();
+    if (this.plugin.settings.callIsland && Platform.isDesktopApp) {
+      this.island = CallIsland.open({
+        botName: bot.name,
+        faceSvg: faceIconSvg(bot.name, bot.face, bot.color, bot.eyes, bot.lead),
+        colour: botColour(bot.name, bot.color, botShape(bot.name, bot.face, bot.lead), bot.lead),
+        onMute: () => this.toggleCallMute(),
+        onHangUp: () => this.call?.hangUp(),
+      });
+    }
     this.paintCallButton();
     await call.connect();
   }
@@ -2708,33 +2741,56 @@ export class ChatView extends ItemView {
     this.callFace?.destroy();
     const bot = this.bot;
     if (!bot) return;
-    const bar = createDiv({ cls: 'aic-call-bar' });
-    this.contentEl.prepend(bar);
-    this.callBar = bar;
+    /* The call: its bar (face, name, status, mute, hang up) and under it the
+       live transcript, both sides, each line as it is spoken (0.36.0, Tom:
+       "during a call I'd like to see the ongoing live transcript between me
+       and the bot"). */
+    const box = createDiv({ cls: 'aic-call' });
+    this.contentEl.prepend(box);
+    this.callBar = box;
+    const bar = box.createDiv({ cls: 'aic-call-bar' });
     const faceEl = bar.createDiv({ cls: 'aic-call-bar__face' });
     this.callFace = new BotFace(faceEl, { name: bot.name, shape: bot.face, eyes: bot.eyes, color: bot.color, lead: bot.lead }, 40, 'rest', undefined, { still: true });
     const text = bar.createDiv({ cls: 'aic-call-bar__text' });
     text.createDiv({ cls: 'aic-call-bar__name', text: bot.name });
     text.createDiv({ cls: 'aic-call-bar__status', text: 'Connecting…' });
-    text.createDiv({ cls: 'aic-call-bar__line' });
     const mute = bar.createEl('button', { cls: 'clickable-icon aic-call-bar__mute', attr: { 'aria-label': 'Mute' } });
     setIcon(mute, 'mic');
-    mute.addEventListener('click', () => {
-      if (!this.call) return;
-      this.call.setMuted(!this.call.isMuted);
-      setIcon(mute, this.call.isMuted ? 'mic-off' : 'mic');
-      mute.setAttr('aria-label', this.call.isMuted ? 'Unmute' : 'Mute');
-      mute.toggleClass('is-on', this.call.isMuted);
-    });
+    mute.addEventListener('click', () => this.toggleCallMute());
     const end = bar.createEl('button', { cls: 'aic-call-bar__end', attr: { 'aria-label': 'Hang up' } });
     setIcon(end, 'phone-off');
     end.addEventListener('click', () => this.call?.hangUp());
+    const live = box.createDiv({ cls: 'aic-call-live' });
+    const toggle = live.createEl('button', { cls: 'aic-call-live__toggle', attr: { 'aria-expanded': 'true' } });
+    setIcon(toggle.createSpan({ cls: 'aic-call-live__chev' }), 'chevron-down');
+    toggle.createSpan({ text: 'Transcript' });
+    const list = live.createDiv({ cls: 'aic-call-live__list', attr: { role: 'log', 'aria-live': 'polite', 'aria-label': 'Live transcript' } });
+    list.createDiv({ cls: 'aic-call-live__empty', text: 'What you and the bot say shows here as it is spoken.' });
+    toggle.addEventListener('click', () => {
+      const open = !live.hasClass('is-closed');
+      live.toggleClass('is-closed', open);
+      toggle.setAttr('aria-expanded', String(!open));
+    });
+    this.callLines = new WeakMap();
     const started = Date.now();
     this.callTimer = window.setInterval(() => {
       const s = Math.floor((Date.now() - started) / 1000);
-      bar.setAttr('data-time', `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
+      box.setAttr('data-time', `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
       this.paintCallPhase(null);
     }, 1000);
+  }
+
+  /** Mute or unmute, from the bar or the island: both show it. */
+  private toggleCallMute(): void {
+    if (!this.call) return;
+    this.call.setMuted(!this.call.isMuted);
+    const mute = this.callBar?.querySelector<HTMLElement>('.aic-call-bar__mute');
+    if (mute) {
+      setIcon(mute, this.call.isMuted ? 'mic-off' : 'mic');
+      mute.setAttr('aria-label', this.call.isMuted ? 'Unmute' : 'Mute');
+      mute.toggleClass('is-on', this.call.isMuted);
+    }
+    this.paintCallPhase(null);
   }
 
   private callPhase: CallPhase = 'connecting';
@@ -2745,15 +2801,72 @@ export class ChatView extends ItemView {
     const words: Record<CallPhase, string> = { connecting: 'Connecting…', listening: 'Listening', thinking: 'Working on it', speaking: 'Speaking', ended: 'Call ended' };
     const time = bar.getAttr('data-time');
     bar.querySelector('.aic-call-bar__status')?.setText(time ? `${words[this.callPhase]} · ${time}` : words[this.callPhase]);
+    this.island?.phase(this.callPhase, time ?? '', this.call?.isMuted ?? false);
     const face: Record<CallPhase, FaceState> = { connecting: 'rest', listening: 'idle', thinking: 'think', speaking: 'work', ended: 'rest' };
     this.callFace?.setState(face[this.callPhase]);
   }
 
+  /** Each line of the transcript and its row, so a corrected line repaints where it is. */
+  private callLines = new WeakMap<CallLine, HTMLElement>();
+
+  /** A final line: its own row (the draft of that side goes), or, when it was corrected, its row repainted. */
   private paintCallLine(line: CallLine): void {
-    this.callBar?.querySelector('.aic-call-bar__line')?.setText(`${line.who === 'you' ? 'You' : (this.bot?.name ?? 'Bot')}: ${line.text}`);
+    const list = this.callBar?.querySelector<HTMLElement>('.aic-call-live__list');
+    if (!list) return;
+    const known = this.callLines.get(line);
+    if (known) {
+      known.querySelector('.aic-call-live__text')?.setText(line.text);
+      return;
+    }
+    list.querySelector(`.aic-call-live__row.is-draft[data-who="${line.who}"]`)?.remove();
+    const row = this.callRow(list, line.who);
+    row.querySelector('.aic-call-live__text')?.setText(line.text);
+    this.callLines.set(line, row);
+    this.island?.words(line.who, line.text, false);
   }
 
-  /** The call is over: the bar goes, and the call's words go into the bot's conversation note. */
+  /** Words still being spoken: one lighter row per side at the end, replaced by the final line. */
+  private paintCallDraft(who: CallLine['who'], text: string | null): void {
+    const list = this.callBar?.querySelector<HTMLElement>('.aic-call-live__list');
+    if (!list) return;
+    let row = list.querySelector<HTMLElement>(`.aic-call-live__row.is-draft[data-who="${who}"]`);
+    if (text === null) {
+      row?.remove();
+      return;
+    }
+    row ??= this.callRow(list, who, true);
+    row.querySelector('.aic-call-live__text')?.setText(text);
+    this.island?.words(who, text, true);
+    if (row !== list.lastElementChild && row.nextElementSibling?.hasClass('is-draft') !== true) list.appendChild(row);
+    this.stickCallList(list);
+  }
+
+  private callRow(list: HTMLElement, who: CallLine['who'], draft = false): HTMLElement {
+    list.querySelector('.aic-call-live__empty')?.remove();
+    // A final line goes before any draft still being spoken, so the live words stay last.
+    const firstDraft = list.querySelector('.aic-call-live__row.is-draft');
+    const row = createDiv({ cls: `aic-call-live__row is-${who}${draft ? ' is-draft' : ''}`, attr: { 'data-who': who } });
+    row.createDiv({ cls: 'aic-call-live__who', text: who === 'you' ? 'You' : (this.bot?.name ?? 'Bot') });
+    row.createDiv({ cls: 'aic-call-live__text' });
+    const near = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+    if (!draft && firstDraft) list.insertBefore(row, firstDraft);
+    else list.appendChild(row);
+    if (near) this.stickCallList(list);
+    return row;
+  }
+
+  /** Keep the newest words in view, unless the person scrolled up to read. */
+  private stickCallList(list: HTMLElement): void {
+    if (list.scrollHeight - list.scrollTop - list.clientHeight < 80) list.scrollTop = list.scrollHeight;
+  }
+
+  /**
+   * The call is over: the bar goes, a card for the call lands in the feed,
+   * the bot writes its recap (one run, no tools, from the call's words and
+   * what its chat did meanwhile), and the call with its recap goes into the
+   * day's conversation note. It is kept until the next message, which takes
+   * it along to the bot.
+   */
   private async callEnded(lines: CallLine[], startedAt: number, endedAt: number): Promise<void> {
     const bot = this.bot;
     this.call = null;
@@ -2763,14 +2876,73 @@ export class ChatView extends ItemView {
     this.callFace = null;
     this.callBar?.remove();
     this.callBar = null;
+    this.island?.close();
+    this.island = null;
     this.paintCallButton();
     if (!bot) return;
     this.plugin.bots.setOnCall(bot.id, false);
     if (!lines.some((l) => l.text.trim())) return;
+    const record: CallRecord = { startedAt, endedAt, recap: null, lines: lines.map((l) => ({ ...l })) };
+    const card = this.paintCallCard(record, true);
+    this.scrollToBottom();
+    record.recap = await this.writeCallRecap(bot, record);
+    if (card) this.fillCallCard(card, record);
     try {
-      await this.plugin.bots.appendBlock(bot, renderCall(bot.name, lines, startedAt, endedAt), startedAt, this.engine === 'own-key' ? 'own-key' : this.provider);
+      await this.plugin.bots.addCall(bot.id, record);
+      await this.plugin.bots.appendBlock(bot, renderCall(bot.name, lines, startedAt, endedAt, record.recap), startedAt, this.engine === 'own-key' ? 'own-key' : this.provider);
     } catch (error) {
       new Notice(`Could not save the call: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /** The bot's recap of a call, or null when it could not be written (no engine that runs one-shots, or it failed). */
+  private async writeCallRecap(bot: Bot, call: CallRecord): Promise<string | null> {
+    const runtime = this.runtime;
+    if (!runtime?.reflect) return null;
+    const worked = this.transcript.filter((t) => t.at >= call.startedAt).map((t) => ({ role: t.role, text: t.text }));
+    const { system, prompt } = callRecapPrompt(bot.name, call.lines, call.startedAt, call.endedAt, worked);
+    try {
+      // A recap is short work: the quick model when the engine is Claude.
+      return cleanRecap(await runtime.reflect(this.oneShotConfig(this.provider === 'claude' ? 'haiku' : undefined), system, prompt));
+    } catch (error) {
+      console.warn(`[icor-for-life-chat] ${bot.name} could not write the recap of the call`, error);
+      return null;
+    }
+  }
+
+  /** A call in the feed: when and how long, the recap (or that it is being written), and the words, folded. */
+  private paintCallCard(call: CallRecord, writing = false): HTMLElement | null {
+    const stream = this.stream;
+    if (!stream) return null;
+    const card = stream.block('aic-call-card');
+    const head = card.createDiv({ cls: 'aic-call-card__head' });
+    setIcon(head.createSpan({ cls: 'aic-call-card__icon' }), 'phone');
+    head.createSpan({ cls: 'aic-call-card__title', text: 'Voice call' });
+    const d = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    head.createSpan({ cls: 'aic-call-card__meta', text: `${d(call.startedAt)}–${d(call.endedAt)} · ${callLength(call.startedAt, call.endedAt)}` });
+    card.createDiv({ cls: 'aic-call-card__recap' });
+    if (writing) card.addClass('is-writing');
+    this.fillCallCard(card, call, writing);
+    return card;
+  }
+
+  private fillCallCard(card: HTMLElement, call: CallRecord, writing = false): void {
+    card.toggleClass('is-writing', writing);
+    const recap = card.querySelector<HTMLElement>('.aic-call-card__recap');
+    if (recap) {
+      if (writing) recap.setText(`${this.bot?.name ?? 'The bot'} is writing the recap…`);
+      else if (call.recap) void this.stream?.renderMarkdown(recap, call.recap);
+      else recap.setText(call.lines.some((l) => l.text.trim()) ? 'No recap this time. The words are below and in the conversation note.' : 'No recap this time. The words are in the conversation note.');
+    }
+    card.querySelector('.aic-call-card__words')?.remove();
+    const said = call.lines.filter((l) => l.text.trim());
+    if (!said.length) return;
+    const words = card.createEl('details', { cls: 'aic-call-card__words' });
+    words.createEl('summary', { text: `Transcript · ${said.length} ${said.length === 1 ? 'line' : 'lines'}` });
+    for (const l of said) {
+      const row = words.createDiv({ cls: `aic-call-live__row is-${l.who}` });
+      row.createDiv({ cls: 'aic-call-live__who', text: l.who === 'you' ? 'You' : (this.bot?.name ?? 'Bot') });
+      row.createDiv({ cls: 'aic-call-live__text', text: l.text });
     }
   }
 
@@ -2798,6 +2970,10 @@ export class ChatView extends ItemView {
         callBtn.addEventListener('click', () => void this.toggleCall());
       }
     });
+    // A chat with no stored session is not replayed: calls since the last message are drawn here instead, once.
+    if (!this.plugin.bots.sessions[bot.id] && this.transcript.length === 0 && !this.contentEl.querySelector('.aic-call-card')) {
+      for (const call of this.plugin.bots.callsFor(bot.id)) this.paintCallCard(call);
+    }
     (this.leaf as unknown as { updateHeader?: () => void }).updateHeader?.();
     // The view's own title row, which reads getDisplayText only when it is drawn.
     (this as unknown as { titleEl?: HTMLElement }).titleEl?.setText(bot.name);

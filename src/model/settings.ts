@@ -52,6 +52,8 @@ export interface ChatSettings {
   botFaceLight: boolean;
   /** A soft shadow under each face, so it sits (0.34.0). */
   botFaceShadow: boolean;
+  /** During a call, a small island at the top of the screen (round the notch on a Mac) with the bot, the words and the controls (0.36.0). */
+  callIsland: boolean;
 }
 
 export const DEFAULT_SETTINGS: ChatSettings = {
@@ -76,6 +78,7 @@ export const DEFAULT_SETTINGS: ChatSettings = {
   botFaceLook: 'filled',
   botFaceLight: true,
   botFaceShadow: true,
+  callIsland: true,
 };
 
 /* THE STATUSLINE'S READOUTS, fixed (0.17.0; they were eight switches before).

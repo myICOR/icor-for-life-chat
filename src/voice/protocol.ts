@@ -12,7 +12,8 @@
  * client and its WebRTC library would add some 650 KB to main.js. */
 
 /** Bump when the agent's config or tool below changes: the plugin then updates the agent in place. */
-export const VOICE_AGENT_VERSION = 2;
+/** Raised when the agent's config changes, so the next call patches the person's agent (3: interim text for the live transcript, 0.36.0). */
+export const VOICE_AGENT_VERSION = 3;
 export const VOICE_AGENT_NAME = 'ICOR AI Chat voice';
 export const ASK_BOT_TOOL = 'ask_bot';
 /**
@@ -126,7 +127,8 @@ export function voiceAgentConfig(toolId: string, defaultVoiceId: string): Record
       conversation: {
         text_only: false,
         max_duration_seconds: 1800,
-        client_events: ['audio', 'interruption', 'agent_response', 'user_transcript', 'agent_response_correction', 'agent_tool_response'],
+        // The interim events feed the live transcript: the person's words and the voice's as they are spoken.
+        client_events: ['audio', 'interruption', 'agent_response', 'user_transcript', 'agent_response_correction', 'agent_tool_response', 'tentative_user_transcript', 'internal_tentative_agent_response'],
       },
     },
     platform_settings: {
@@ -142,7 +144,7 @@ export function voiceAgentConfig(toolId: string, defaultVoiceId: string): Record
 }
 
 /**
- * THE RELAY PROMPT. The rules come from two real products: OpenBot's ("call
+ * THE RELAY PROMPT. The rules come from what worked in voice relays ("call
  * the one tool with the user's words word for word, speak as the agent") and
  * AYNIC's call post-mortem of 6 October 2026 (never refuse before handing
  * over, never announce before the tool answered, short answers, quiet while
@@ -194,6 +196,10 @@ export type IncomingEvent =
   | { kind: 'metadata'; conversationId: string; outputFormat: string; inputFormat: string }
   | { kind: 'audio'; base64: string; eventId: number }
   | { kind: 'user'; text: string }
+  /** The person's words so far, while they are still speaking. */
+  | { kind: 'userDraft'; text: string }
+  /** The voice's words so far, while it is still forming them. */
+  | { kind: 'agentDraft'; text: string }
   | { kind: 'agent'; text: string; eventId: number }
   | { kind: 'correction'; text: string }
   | { kind: 'interruption'; eventId: number }
@@ -221,6 +227,10 @@ export function parseIncoming(raw: unknown): IncomingEvent {
     }
     case 'user_transcript':
       return { kind: 'user', text: txt(rec(m.user_transcription_event).user_transcript) };
+    case 'tentative_user_transcript':
+      return { kind: 'userDraft', text: txt(rec(m.tentative_user_transcription_event).user_transcript) };
+    case 'internal_tentative_agent_response':
+      return { kind: 'agentDraft', text: txt(rec(m.tentative_agent_response_internal_event).tentative_agent_response) };
     case 'agent_response': {
       const e = rec(m.agent_response_event);
       return { kind: 'agent', text: txt(e.agent_response), eventId: num(e.event_id) };
@@ -366,17 +376,93 @@ export interface CallLine {
 }
 
 /** A finished call as text for the bot's conversation note. */
-export function renderCall(botName: string, lines: readonly CallLine[], startedAt: number, endedAt: number): string {
-  const hhmm = (ms: number) => {
-    const d = new Date(ms);
-    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  };
-  const out = [`**Voice call** · ${hhmm(startedAt)}–${hhmm(endedAt)}`, ''];
-  for (const l of lines) {
-    const t = l.text.trim();
-    if (t) out.push(`> **${l.who === 'you' ? 'You' : botName}:** ${t}`, '>');
+const hhmm = (ms: number) => {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+
+/** How long a call took, in words: "40 s", "6 min". */
+export function callLength(startedAt: number, endedAt: number): string {
+  const s = Math.max(0, Math.round((endedAt - startedAt) / 1000));
+  return s < 60 ? `${s} s` : `${Math.round(s / 60)} min`;
+}
+
+/* THE RECAP OF A CALL (0.36.0, a fix: Tom, "a summary currently doesn't get
+ * created and added to the conversation feed"). When a call ends, the bot
+ * writes a short recap of it in its own voice, from the call's words and what
+ * its chat actually did during the call, with a one-shot run and no tools. The
+ * shape follows what worked in AYNIC: an opening line, a few bullets, what was
+ * decided and what is still open, nothing invented. */
+export interface CallRecapPrompt { system: string; prompt: string }
+
+export function callRecapPrompt(botName: string, lines: readonly CallLine[], startedAt: number, endedAt: number, worked: ReadonlyArray<{ role: string; text: string }>): CallRecapPrompt {
+  const system = [
+    `You are ${botName}, one of the person's bots in their notes app. You just finished a voice call with them and now write a short recap of it for your chat.`,
+    'Write in the first person, as yourself, calm and plain ("you asked", "I added"), in the language the call was held in. No exclamation marks, no emoji, no headings.',
+    'Open with one line: Here is what we covered on the call:',
+    'Then 2 to 6 bullets, each starting with "- " and its key phrase in **bold**, one short sentence each.',
+    'If the person decided something, add a bullet starting with **Decided:**. If something is still open, end with a bullet starting with **Still open:** that names the action and who holds it.',
+    'Use only what the call transcript says and what the chat shows was done. Never invent names, numbers, dates or actions. Something the chat does not show was not done; when something the person asked for did not work, say so under Still open.',
+    'If the call was only a greeting or a test, say so in one sentence instead of bullets.',
+    'Reply with the recap only.',
+  ].join('\n');
+  let transcript = lines.filter((l) => l.text.trim()).map((l) => `${l.who === 'you' ? 'Person' : botName}: ${l.text.trim()}`).join('\n');
+  if (transcript.length > 14000) transcript = `${transcript.slice(0, 3000)}\n[…]\n${transcript.slice(-10500)}`;
+  let done = worked.filter((t) => t.text.trim()).map((t) => `${t.role === 'user' ? 'Asked in the chat' : `${botName} in the chat`}: ${t.text.trim()}`).join('\n\n');
+  if (done.length > 6000) done = `${done.slice(0, 1500)}\n[…]\n${done.slice(-4500)}`;
+  const prompt = [
+    `The call: ${callLength(startedAt, endedAt)}, ${new Date(startedAt).toDateString()} ${hhmm(startedAt)}.`,
+    '',
+    'Transcript:',
+    transcript || '(nothing was said)',
+    '',
+    'What your chat shows was done during the call:',
+    done || '(nothing)',
+  ].join('\n');
+  return { system, prompt };
+}
+
+/** The recap as the model wrote it, or null when it is empty or too short to be one. */
+export function cleanRecap(text: string): string | null {
+  const t = text.replace(/^```(?:markdown)?\s*|\s*```$/g, '').trim();
+  return t.length >= 12 ? t.slice(0, 3000) : null;
+}
+
+/** The call in the bot's conversation note: when, the recap, and the words in a folded transcript. */
+export function renderCall(botName: string, lines: readonly CallLine[], startedAt: number, endedAt: number, recap: string | null = null): string {
+  const out = [`**Voice call** · ${hhmm(startedAt)}–${hhmm(endedAt)} · ${callLength(startedAt, endedAt)}`, ''];
+  if (recap) out.push(recap, '');
+  const said = lines.filter((l) => l.text.trim());
+  if (said.length) {
+    out.push('> [!quote]- Transcript');
+    said.forEach((l, i) => {
+      out.push(`> **${l.who === 'you' ? 'You' : botName}:** ${l.text.trim().replace(/\n+/g, ' ')}`);
+      if (i < said.length - 1) out.push('>');
+    });
+    out.push('');
   }
-  if (out[out.length - 1] === '>') out.pop();
-  out.push('');
   return out.join('\n');
+}
+
+/** A call kept for the feed and for the bot: when, how long, the recap, the words. */
+export interface CallRecord { startedAt: number; endedAt: number; recap: string | null; lines: CallLine[] }
+
+/* A call rides along with the next message to its bot, so the bot knows it
+ * happened and the feed can draw it in its place when the chat is replayed. */
+const CALL_OPEN = /<voice-call start="(\d+)" end="(\d+)">\n?([\s\S]*?)\n?<\/voice-call>\s*/g;
+
+export function callContext(call: CallRecord): string {
+  const said = call.lines.filter((l) => l.text.trim()).length;
+  const body = call.recap ?? `A voice call of ${callLength(call.startedAt, call.endedAt)} (${said} lines, no recap).`;
+  return `<voice-call start="${call.startedAt}" end="${call.endedAt}">\n${body.replace(/<\/voice-call>/g, '')}\n</voice-call>`;
+}
+
+/** A prompt's calls split off from what the person typed. */
+export function splitCallContext(text: string): { calls: CallRecord[]; rest: string } {
+  const calls: CallRecord[] = [];
+  const rest = text.replace(CALL_OPEN, (_m, a: string, b: string, body: string) => {
+    calls.push({ startedAt: Number(a), endedAt: Number(b), recap: body.trim() || null, lines: [] });
+    return '';
+  });
+  return { calls, rest: rest.trim() };
 }
