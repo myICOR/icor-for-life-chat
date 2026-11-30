@@ -19,6 +19,7 @@ import type { ApprovalChoice, QuestionAnswer } from '../../provider/types';
 import { isAnswered, joinChoices } from '../../provider/questions';
 import { Lightbox } from './Lightbox';
 import { neutraliseUntrustedMarkdown, stripRemoteMedia } from '../../safety/untrusted';
+import { webUrl } from '../../web/browser';
 
 const COLLAPSE_AFTER = 3;
 
@@ -124,6 +125,8 @@ export interface StreamCallbacks {
 /** What a rendered block can ask the view to do. */
 export interface RenderHost {
   openFile: (path: string) => void;
+  /** A web link (http or https) in a reply was clicked: open it where the person chose. Absent: Obsidian's own handling. */
+  openWebLink?: (url: string) => void;
 }
 
 export class StreamRenderer {
@@ -164,6 +167,23 @@ export class StreamRenderer {
     // Any element in the right document will do; the Lightbox mounts on that
     // document's body so a popout window gets its own overlay.
     this.lightbox = new Lightbox(this.column);
+    /* A web link in a reply opens where the "Browser for web pages" setting
+       says. Capture phase, so it runs before Obsidian's own handler for
+       external links; vault links and anything that is not http or https are
+       left to Obsidian. */
+    this.column.addEventListener('click', (ev) => this.onLinkClick(ev), true);
+  }
+
+  private onLinkClick(ev: MouseEvent): void {
+    const open = this.callbacks.renderHost.openWebLink;
+    if (!open || ev.defaultPrevented || ev.button !== 0) return;
+    const anchor = (ev.target as Element | null)?.closest?.('a');
+    const href = anchor && this.column.contains(anchor) ? anchor.getAttribute('href') : null;
+    const url = href ? webUrl(href) : null;
+    if (!url) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    open(url);
   }
 
   get isEmpty(): boolean {

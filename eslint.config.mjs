@@ -65,7 +65,9 @@ export default defineConfig([
        `provider/registry.ts`'s lazy loaders for `./claude` and `./codex`.
        `remoteControl/adapters.ts` joined the list at the 0.13.0 merge
        (Flint finding 2): its `spawnDetached` reaches `node:child_process`
-       and is on `ChatView.ts`'s static import graph.
+       and is on `ChatView.ts`'s static import graph. `web/openers.ts` joined it with the browser
+       setting (0.44.0): `node:fs` and `node:os` for the Chrome helper check, reached only on
+       the desktop, inside the function.
 
        The fix in every case is the same shape: keep the call, drop the
        static `import`, and reach for the module with a plain `require()`
@@ -76,7 +78,7 @@ export default defineConfig([
        opposite of what a static `import` gives it: a `require()` that does
        NOT run until asked. `test/mobile-load.test.mjs` measures the outcome
        against the built bundle, proven to fail before this fix landed. */
-    files: ['src/main.ts', 'src/provider/cli.ts', 'src/provider/registry.ts', 'src/remoteControl/adapters.ts'],
+    files: ['src/main.ts', 'src/provider/cli.ts', 'src/provider/registry.ts', 'src/remoteControl/adapters.ts', 'src/web/openers.ts'],
     rules: {
       '@typescript-eslint/no-require-imports': 'off',
     },

@@ -24,6 +24,8 @@ import type { ModelChoice } from '../model/types';
 import type { Detection, ProviderId } from '../provider/types';
 import { isProviderId } from '../provider/types';
 import { ALPHA_NOTE, providerMaturity } from '../provider/registry';
+import { browserNote, browserOptions } from '../web/browser';
+import type { BrowserFindings } from '../web/browser';
 
 export type SettingKey = keyof ChatSettings;
 
@@ -84,6 +86,8 @@ export interface DefinitionInput {
   providers?: ReadonlyArray<{ id: ProviderId; displayName: string }>;
   /** What detection found per runtime; absent while it has not run. */
   detections?: Partial<Record<ProviderId, Detection | null>>;
+  /** What was found for the browser setting: the core Web viewer and the Chrome extension helper; absent while it has not run. */
+  browser?: BrowserFindings;
   /** Each runtime's install line and page, for the rows of runtimes not found. */
   installations?: Partial<Record<ProviderId, { command: string; page: string }>>;
 }
@@ -248,6 +252,12 @@ export function settingDefinitions(input: DefinitionInput): GroupDefinition[] {
           desc: 'Where a bot\'s chat opens when you click it in the Bots tab.',
           control: { type: 'dropdown', key: 'botsOpenIn', options: { main: 'A tab in the main window', sidebar: 'The right sidebar' } },
         },
+        {
+          name: 'Browser for web pages',
+          desc: 'Where a web link in a chat reply opens. A choice that cannot open it falls back to your system browser, and says so.',
+          control: { type: 'dropdown', key: 'webBrowser', options: browserOptions(input.settings.webBrowser, input.browser) },
+        },
+        { name: 'Browsers found', desc: browserNote(input.browser), note: true },
         {
           name: 'Bot faces',
           desc: 'Filled: each bot is a shape in its colour with dark eyes. Outline: a line in its colour, eyes in the same colour.',

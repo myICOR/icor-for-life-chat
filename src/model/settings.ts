@@ -6,6 +6,8 @@ import type { EffortName, PermissionModeName } from './types';
 import type { ProviderId } from '../provider/types';
 import { isProviderId } from '../provider/types';
 import type { FactId } from './facts';
+import { isWebBrowser } from '../web/browser';
+import type { WebBrowser } from '../web/browser';
 import { ARCHIVE_FOLDER_DEFAULT, ARCHIVE_FOLDER_LEGACY, ARCHIVE_SUBFOLDER_AI, ARCHIVE_SUBFOLDER_DATABASES } from '../constants';
 
 export interface ChatSettings {
@@ -52,6 +54,8 @@ export interface ChatSettings {
   botFaceLight: boolean;
   /** A soft shadow under each face, so it sits (0.34.0). */
   botFaceShadow: boolean;
+  /** Where a web link in a chat reply opens: the system browser, Obsidian's Web viewer, or Chrome (0.44.0). A choice that cannot open falls back to the system browser. */
+  webBrowser: WebBrowser;
   /** During a call, a small island at the top of the screen (round the notch on a Mac) with the bot, the words and the controls (0.36.0). */
   callIsland: boolean;
 }
@@ -79,6 +83,7 @@ export const DEFAULT_SETTINGS: ChatSettings = {
   botFaceLight: true,
   botFaceShadow: true,
   callIsland: true,
+  webBrowser: 'system',
 };
 
 /* THE STATUSLINE'S READOUTS, fixed (0.17.0; they were eight switches before).
@@ -145,6 +150,7 @@ export function settingsFrom(stored: unknown): ChatSettings {
   if (!isProviderId(merged.defaultProvider)) merged.defaultProvider = DEFAULT_SETTINGS.defaultProvider;
   if (merged.botsOpenIn !== 'main' && merged.botsOpenIn !== 'sidebar') merged.botsOpenIn = DEFAULT_SETTINGS.botsOpenIn;
   if (merged.botFaceLook !== 'filled' && merged.botFaceLook !== 'outline') merged.botFaceLook = DEFAULT_SETTINGS.botFaceLook;
+  if (!isWebBrowser(merged.webBrowser)) merged.webBrowser = DEFAULT_SETTINGS.webBrowser;
   return merged;
 }
 

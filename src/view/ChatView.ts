@@ -612,6 +612,7 @@ export class ChatView extends ItemView {
       actionsFor: (target) => this.actionsFor(target),
       renderHost: {
         openFile: (path) => void this.openPath(path),
+        openWebLink: (url) => void this.plugin.openWebLink(url),
       },
     });
     this.registerBuiltInActions();

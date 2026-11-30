@@ -3,7 +3,14 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
-## 0.43.0
+## 0.44.0
+
+Choose where a web link opens, and open an artifact's page (Tom, 2026-11-30: "add settings to let the user choose internal or external browser and to see if a chrome extension is available").
+
+- **Browser for web pages**, in the settings under Conversations: where a web link in a chat reply opens. Your system browser (the default), Obsidian's Web viewer, or Chrome. Before this, a link went wherever Obsidian sent it. Only http and https links; anything else is left to Obsidian.
+- **What was found**, in a line under it: whether the Web viewer is on, and whether the helper for the Chrome extension is installed. "Installed" means the helper's file is in Chrome's usual folder; it does not show that the extension is added to Chrome or signed in. On a Mac and on Linux the folder is checked; on Windows and for other browsers it says not checked. A choice that cannot open the link (the Web viewer is off, no helper) falls back to your system browser and says so.
+- **Open artifact**, a new command: with an artifact note (a note of type `artifact`) in front, it opens the page named in the note's `entry`, `index.html` by default, in your system browser. The page has to be an HTML file inside the note's own folder. The Web viewer cannot show it: its address bar turns a `file://` address into a web search.
+
 
 Connectors you can recognise, and the engine they come through (Tom, 2026-11-30: "pull the tool logos to make it visually more representative and also through what LLM it was connected").
 
