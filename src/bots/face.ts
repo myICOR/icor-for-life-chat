@@ -50,7 +50,7 @@ export const dPath = (pts: Pt[], closed = true) => 'M' + pts.map(p => p[0].toFix
 
 // ---------- the shapes ----------
 // each: points, eyes [cx, cy, gap], optional eye size factor
-type ShapeDef = [Pt[], [number, number, number], number?];
+type ShapeDef = [Pt[], [number, number, number], number?, Pt[][]?];
 const S: Record<string, () => ShapeDef> = {
   crown: () => [poly(pts([[-1, 0.7], [-1, -0.55], [-0.5, -0.05], [0, -0.85], [0.5, -0.05], [1, -0.55], [1, 0.7]]), 0.1), [0, 0.32, 0.6]],
   person: () => [catmull(pts([[-1, 1], [-0.95, 0.45], [-0.55, 0.18], [-0.28, 0.1], [-0.45, -0.22], [-0.5, -0.6], [-0.3, -0.95], [0, -1.03], [0.3, -0.95], [0.5, -0.6], [0.45, -0.22], [0.28, 0.1], [0.55, 0.18], [0.95, 0.45], [1, 1], [0, 1.02]])), [0, -0.52, 0.36]],
@@ -209,6 +209,65 @@ const SOFT: Record<string, () => ShapeDef> = {
   chat: () => [poly(pts([[-1, -0.78], [1, -0.78], [1, 0.42], [-0.08, 0.42], [-0.5, 0.9], [-0.46, 0.42], [-1, 0.42]]), 0.36, 20), [0, -0.18, 0.46]],
 };
 Object.assign(S, SOFT);
+
+/* WORK SHAPES (0.35.0). Tom, 2026-11-30: "add 20 more shapes that represent
+ * different work areas like the speech buble does". Each is one soft
+ * silhouette you can read at a glance, with room for the eyes, and at most a
+ * couple of faint detail lines (an envelope's flap, a calendar's header, a
+ * camera's lens) that turn with the face. Names are new, so the pictures a
+ * working face turns into (work.ts) stay as they were. */
+const ringPts = (cx: number, cy: number, r: number, n = 48): Pt[] => arc(cx, cy, r, 0, TAU, n);
+const WORK: Record<string, () => ShapeDef> = {
+  // inbox, email
+  mail: () => [poly(pts([[-1, -0.66], [1, -0.66], [1, 0.66], [-1, 0.66]]), 0.24, 12), [0, 0.3, 0.52], 1, [pts([[-0.84, -0.52], [0, 0.04], [0.84, -0.52]])]],
+  // planning, schedule
+  day: () => [poly(pts([[-0.9, -0.72], [-0.6, -0.72], [-0.6, -1], [-0.32, -1], [-0.32, -0.72], [0.32, -0.72], [0.32, -1], [0.6, -1], [0.6, -0.72], [0.9, -0.72], [0.9, 0.9], [-0.9, 0.9]]), 0.16, 10), [0, 0.28, 0.5], 1, [pts([[-0.9, -0.3], [0.9, -0.3]])]],
+  // finance, money
+  coin: () => [radial(() => 1, 1, 1, 720), [0, -0.02, 0.44], 1, [ringPts(0, 0, 0.76)]],
+  // health, care
+  care: () => [polar((t) => [Math.sin(t) ** 3, -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) / 16]), [0, -0.1, 0.5]],
+  // home, family
+  home: () => [poly(pts([[-0.86, 0.9], [-0.86, -0.08], [0, -0.92], [0.86, -0.08], [0.86, 0.9]]), 0.24, 12), [0, 0.32, 0.5]],
+  // work, business, clients
+  case: () => [poly(pts([[-1, -0.5], [-0.34, -0.5], [-0.34, -0.86], [0.34, -0.86], [0.34, -0.5], [1, -0.5], [1, 0.8], [-1, 0.8]]), 0.2, 10), [0, 0.3, 0.56], 1, [pts([[-1, -0.04], [1, -0.04]])]],
+  // ideas, creativity
+  idea: () => [catmull(pts([[0, -1], [0.56, -0.86], [0.78, -0.36], [0.54, 0.16], [0.36, 0.44], [0.36, 0.74], [0.2, 0.94], [-0.2, 0.94], [-0.36, 0.74], [-0.36, 0.44], [-0.54, 0.16], [-0.78, -0.36], [-0.56, -0.86]])), [0, -0.34, 0.46], 1, [pts([[-0.34, 0.6], [0.34, 0.6]])]],
+  // research, search
+  loupe: () => {
+    const c: Pt = [-0.2, -0.2], r = 0.74, h = 3 * Math.PI / 4, g = Math.asin(0.2 / r), d: Pt = [Math.sin(h), -Math.cos(h)];
+    const ring = arc(c[0], c[1], r, h + g, h + TAU - g, 60), a = ring[ring.length - 1]!, b = ring[0]!;
+    return [poly([...ring, [a[0] + d[0] * 0.74, a[1] + d[1] * 0.74], [b[0] + d[0] * 0.74, b[1] + d[1] * 0.74]], 0.14), [c[0], c[1], 0.46], 1, [ringPts(c[0], c[1], 0.56)]];
+  },
+  // writing, editing
+  pen: () => {
+    const a = Math.PI / 5;
+    const body = poly(pts([[-0.36, -1], [0.36, -1], [0.36, 0.42], [0, 1], [-0.36, 0.42]]), 0.14, 10).map((p) => rot(p, a));
+    return [body, [rot([0, -0.42], a)[0], rot([0, -0.42], a)[1], 0.36], 0.9, [pts([[-0.36, 0.42], [0.36, 0.42]]).map((p) => rot(p, a))]];
+  },
+  // photos, video, media
+  camera: () => [poly(pts([[-1, -0.5], [-0.42, -0.5], [-0.28, -0.8], [0.28, -0.8], [0.42, -0.5], [1, -0.5], [1, 0.78], [-1, 0.78]]), 0.2, 10), [0, 0.14, 0.42], 1, [ringPts(0, 0.14, 0.5)]],
+  // goals, wins, achievements
+  cup: () => [poly(pts([[-0.62, -0.9], [0.62, -0.9], [0.62, -0.8], [0.94, -0.8], [0.9, -0.4], [0.54, -0.18], [0.24, 0.24], [0.16, 0.56], [0.46, 0.64], [0.46, 0.92], [-0.46, 0.92], [-0.46, 0.64], [-0.16, 0.56], [-0.24, 0.24], [-0.54, -0.18], [-0.9, -0.4], [-0.94, -0.8], [-0.62, -0.8]]), 0.14, 10), [0, -0.5, 0.42], 0.9],
+  // tech, automation, tools
+  cog: () => [radial((t) => 0.84 + 0.14 * Math.tanh(2 * Math.cos(8 * t)) / Math.tanh(2), 1, 1, 720), [0, 0, 0.44]],
+  // learning, courses
+  cap: () => [poly(pts([[-1, -0.36], [0, -0.86], [1, -0.36], [0.56, -0.14], [0.56, 0.56], [-0.56, 0.56], [-0.56, -0.14]]), 0.16, 10), [0, 0.18, 0.46]],
+  // nature, garden, growth
+  tree: () => [softUnion([[-0.46, -0.24, 0.42], [0.46, -0.24, 0.42], [0, -0.56, 0.46], [0, -0.12, 0.52], [0, 0.5, 0.2], [0, 0.72, 0.2], [0, 0.86, 0.2]], 12), [0, -0.26, 0.44]],
+  // fitness, sport
+  weight: () => [poly(pts([[-1, -0.6], [-0.5, -0.6], [-0.5, -0.17], [0.5, -0.17], [0.5, -0.6], [1, -0.6], [1, 0.6], [0.5, 0.6], [0.5, 0.17], [-0.5, 0.17], [-0.5, 0.6], [-1, 0.6]]), 0.18, 10), [0, 0, 1.5], 0.9],
+  // travel, trips
+  balloon: () => [softUnion([[0, -0.28, 0.72], [0, 0.42, 0.26], [0, 0.62, 0.16], [0, 0.84, 0.18]], 12), [0, -0.3, 0.46]],
+  // shopping, sales, prices
+  price: () => [poly(pts([[-1, 0], [-0.46, -0.62], [1, -0.62], [1, 0.62], [-0.46, 0.62]]), 0.22, 10), [0.3, 0, 0.5], 1, [ringPts(-0.5, 0, 0.12, 24)]],
+  // security, legal, privacy
+  guard: () => [catmull(pts([[0, -1], [0.5, -0.84], [0.86, -0.86], [0.86, 0], [0.52, 0.64], [0, 1], [-0.52, 0.64], [-0.86, 0], [-0.86, -0.86], [-0.5, -0.84]])), [0, -0.22, 0.48]],
+  // data, reports, analytics
+  chart: () => [poly(pts([[-1, 0.9], [-1, 0.04], [-0.36, 0.04], [-0.36, -0.4], [0.3, -0.4], [0.3, -0.95], [0.95, -0.95], [0.95, 0.9]]), 0.2, 10), [0, 0.5, 0.62]],
+  // code, development
+  laptop: () => [poly(pts([[-0.8, -0.86], [0.8, -0.86], [0.8, 0.4], [1, 0.52], [1, 0.74], [-1, 0.74], [-1, 0.52], [-0.8, 0.4]]), 0.12, 10), [0, -0.24, 0.5], 1, [pts([[-0.8, 0.44], [0.8, 0.44]])]],
+};
+Object.assign(S, WORK);
 /* Holista: four round lobes with soft notches between them (redrawn
  * 2026-11-30 from Tom's picture; the Venn knot was 0.25.0's). */
 S.holista = () => [softUnion(ring(4, 0.56, 0.6, Math.PI / 4), 40), [0, 0, 0.58], 1.2];
@@ -298,6 +357,7 @@ export function faceIconSvg(name: string, face: string | null | undefined, color
   const fill = botColour(name, color, shape, lead), ink = inkOn(fill);
   const { gx, gy, roll } = homePose(name);
   const d = dPath(g.pts.map((p) => { const q = turned(p, gx, gy); return [q[0], q[1]] as Pt; }));
+  const detailEls = g.details.map((l) => `<path class="aic-ico-detail" d="${dPath(l.map((p) => { const q = turned(p, gx, gy); return [q[0], q[1]] as Pt; }), false)}" fill="none" stroke="${ink}" stroke-opacity="0.35" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>`).join('');
   const eyeEls = g.eyes.map((e, i) => {
     const a = eyeAt(e, i ? 1 : -1, gx, gy, e.scale);
     const at = `class="aic-ico-eye" fill="${ink}" stroke="none" transform="translate(${a.x.toFixed(2)} ${a.y.toFixed(2)}) rotate(${a.lean.toFixed(2)})"`;
@@ -307,11 +367,13 @@ export function faceIconSvg(name: string, face: string | null | undefined, color
   }).join('');
   /* Both looks are in the icon: the body class for outline faces turns the
      fill off and the line on, in the colour the group carries. */
-  return `<g class="aic-ico${isPale(fill) ? ' is-pale' : ''}" color="${fill}" transform="rotate(${roll.toFixed(2)} 50 50)"><path class="aic-ico-shape" d="${d}" fill="${fill}" stroke="none"/>${eyeEls}</g>`;
+  return `<g class="aic-ico${isPale(fill) ? ' is-pale' : ''}" color="${fill}" transform="rotate(${roll.toFixed(2)} 50 50)"><path class="aic-ico-shape" d="${d}" fill="${fill}" stroke="none"/>${detailEls}${eyeEls}</g>`;
 }
 
 /** The shapes a bot can wear, in the order the picker shows them (holista and squiggle are Holista's and Jev's). */
-export const BOT_SHAPES: string[] = Object.keys(SOFT);
+export const BOT_SHAPES: string[] = [...Object.keys(SOFT), ...Object.keys(WORK)];
+/** The shapes a bot with none of its own gets by its name: the circle shapes, as before 0.35.0, so no bot changes its face. */
+const BY_NAME: string[] = Object.keys(SOFT);
 const RESERVED = new Set(['holista', 'squiggle']);
 /** Every shape a bot wore before 0.32.0 (the soft set of 0.27-0.31 and the pictures before it), each given the ICOR shape nearest in spirit. */
 const LEGACY: Record<string, string> = {
@@ -319,10 +381,10 @@ const LEGACY: Record<string, string> = {
   blob: 'blot', pebble: 'dot', squircle: 'dot', pill: 'row', tablet: 'stack', wedge: 'trio', hexagon: 'six', gem: 'lens',
   cloud: 'arc', flower: 'five', trefoil: 'trio', peanut: 'duo', puff: 'bloom', teardrop: 'lens', bean: 'blot', ghost: 'stack',
   // the pictures before 0.27
-  crown: 'five', magnifier: 'dot', piggy: 'duo', bolt: 'stroke', megaphone: 'chat', tray: 'row', nib: 'stroke',
-  stamp: 'six', cursor: 'lens', heart: 'duo', leaf: 'lens', calendar: 'stack', mortarboard: 'trio', bubble: 'chat',
-  house: 'arc', shield: 'lens', clapper: 'row', bulb: 'bloom', bars: 'stack', compass: 'five', rosette: 'six', star: 'five',
-  people: 'duo', book: 'duo', page: 'stack', phone: 'stack',
+  crown: 'five', magnifier: 'loupe', piggy: 'coin', bolt: 'stroke', megaphone: 'chat', tray: 'mail', nib: 'pen',
+  stamp: 'six', cursor: 'lens', heart: 'care', leaf: 'tree', calendar: 'day', mortarboard: 'cap', bubble: 'chat',
+  house: 'home', shield: 'guard', clapper: 'camera', bulb: 'idea', bars: 'chart', compass: 'five', rosette: 'six', star: 'five',
+  people: 'duo', book: 'cap', page: 'stack', phone: 'stack', monitor: 'laptop', gear: 'cog', hammer: 'case', rocket: 'balloon', tag: 'price',
 };
 /** The shape a bot wears: its own soft shape, the soft one for a picture shape it chose before, or one picked by its name. */
 export function botShape(name: string, face: string | null | undefined, lead = false): string {
@@ -332,7 +394,7 @@ export function botShape(name: string, face: string | null | undefined, lead = f
   if (lead && (!face || face === 'crown')) return 'holista';
   if (face && (RESERVED.has(face) || BOT_SHAPES.includes(face))) return face;
   if (face && LEGACY[face]) return LEGACY[face];
-  return BOT_SHAPES[hash((face || name || 'bot').toLowerCase(), 7) % BOT_SHAPES.length]!;
+  return BY_NAME[hash((face || name || 'bot').toLowerCase(), 7) % BY_NAME.length]!;
 }
 
 /** Every shape a figure can have. */
@@ -347,6 +409,8 @@ export interface FigureGeometry {
   /** the outline, resampled to an even line (192 points) */
   pts: Pt[];
   d: string;
+  /** faint lines inside a work shape (an envelope's flap), open polylines in the same box */
+  details: Pt[][];
   eyes: [FigureEye, FigureEye];
   /** stroke width in css px */
   sw: number;
@@ -366,7 +430,7 @@ export function figureGeometry(name: string, shape: string | null | undefined, p
   const hit = cache.get(key);
   if (hit) return hit;
   const sh = shape && S[shape] ? shape : 'rosette';
-  const [raw, [ex, ey, gap], ef = 1] = S[sh]!();
+  const [raw, [ex, ey, gap], ef = 1, rawDetails = []] = S[sh]!();
   const r = rng(name || sh, 2);
   /* Tall eyes for every bot unless it chose others (Tom, 2026-11-30:
      "vertical elipses"): two upright ellipses about twice as tall as wide,
@@ -387,7 +451,7 @@ export function figureGeometry(name: string, shape: string | null | undefined, p
   const smallGap = Math.max(gap * s, er * (small ? 3.0 : 2.9));
   const uneven = sh === 'squiggle';
   const eye = (side: number): FigureEye => ({ x: ex * s + 50 - cx * s + side * smallGap / 2, y: (ey - cy) * s + 50, r: er, rx, ry, square: style === 'square', scale: uneven ? (side < 0 ? 1.18 : 0.82) : 1 });
-  const g: FigureGeometry = { shape: sh, pts: line, d: dPath(line), eyes: [eye(-1), eye(1)], sw, small, cloud: small ? null : cloudPath(85, 7, 16, 10.5), phase: (hash(name || sh) % 1000) / 1000, restless: sh === 'squiggle' };
+  const g: FigureGeometry = { shape: sh, pts: line, d: dPath(line), details: rawDetails.map((l) => l.map(T)), eyes: [eye(-1), eye(1)], sw, small, cloud: small ? null : cloudPath(85, 7, 16, 10.5), phase: (hash(name || sh) % 1000) / 1000, restless: sh === 'squiggle' };
   cache.set(key, g);
   return g;
 }
