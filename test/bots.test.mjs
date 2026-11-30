@@ -282,11 +282,10 @@ test('a face turns toward its look in 3D and is drawn exactly as it is when it l
   assert.ok(isPale('#F2EFE8') && !isPale('#FF5A2D') && !isPale('#EEC04F'));
 });
 
-test('the bot faces look is filled unless the settings say outline, with light, shadow and cheeks on', () => {
+test('the bot faces look is filled unless the settings say outline, with light and shadow on', () => {
   assert.equal(DEFAULT_SETTINGS.botFaceLook, 'filled');
   assert.equal(DEFAULT_SETTINGS.botFaceLight, true);
   assert.equal(DEFAULT_SETTINGS.botFaceShadow, true);
-  assert.equal(DEFAULT_SETTINGS.botFaceCheeks, true);
 });
 
 test('a blink shuts, rests, lifts a hair past open and settles', () => {

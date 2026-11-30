@@ -5,12 +5,11 @@ messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
 ## 0.34.0
 
-Faces with depth (Tom, 2026-11-30, choosing from three mock-ups: "C: B + cheeks. but provide the option to choose any combination if not overengineered").
+Faces with depth (Tom, 2026-11-30, choosing from mock-ups: lit from above and a shadow; cheeks were tried and dropped as "too childish").
 
-- **Light on filled faces**: soft light from the top left, shade at the bottom right and a small shine, so a filled face reads as round. It is clipped to the face's own line, so it follows every turn and morph.
+- **Light on filled faces**: soft light from the top left, shade at the bottom right and a small shine. Both sit on the face's dome and travel round with it as it turns toward where it looks, and the shine narrows as the turn foreshortens it (Tom: "it should properly move based on the 3D shape of the face moving"). It is clipped to the face's own line, so it follows every morph too.
 - **A shadow under each face**, so it sits on the page (softer on a light theme).
-- **Cheeks**: a blush under the eyes, in pink mixed with the bot's colour; brighter on outline faces.
-- **Each is its own setting** (Light on filled faces, Shadow under faces, Cheeks), all on by default, in any combination with Filled or Outline. The faces on the chat tabs stay plain: at tab size the extras would only blur them.
+- **Each is its own setting** (Light on filled faces, Shadow under faces), both on by default, with Filled or Outline. The faces on the chat tabs stay plain: at tab size the extras would only blur them.
 
 ## 0.33.0
 

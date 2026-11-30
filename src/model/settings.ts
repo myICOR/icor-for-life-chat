@@ -52,8 +52,6 @@ export interface ChatSettings {
   botFaceLight: boolean;
   /** A soft shadow under each face, so it sits (0.34.0). */
   botFaceShadow: boolean;
-  /** A blush of cheeks under the eyes (0.34.0). */
-  botFaceCheeks: boolean;
 }
 
 export const DEFAULT_SETTINGS: ChatSettings = {
@@ -78,7 +76,6 @@ export const DEFAULT_SETTINGS: ChatSettings = {
   botFaceLook: 'filled',
   botFaceLight: true,
   botFaceShadow: true,
-  botFaceCheeks: true,
 };
 
 /* THE STATUSLINE'S READOUTS, fixed (0.17.0; they were eight switches before).
