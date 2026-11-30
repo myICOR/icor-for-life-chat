@@ -151,9 +151,8 @@ S.holista = holistaKnot;
 /* ---------- the bots' own shapes (0.27.0) ----------
  * Tom, 2026-11-30, on a four-lobed Holista drawn in the INKLINE × Raycast
  * work: "I like better than the venn diagram version. for all the others,
- * I'd like similar shapes". So a bot is a chunky, soft outline: few parts,
- * round corners, no pictures, after Grok Bot's simple shapes with expressive
- * eyes. The pictures above (a crown, a megaphone) stay only for the moments
+ * I'd like similar shapes". So a bot is a soft shape made of ICOR's circles
+ * (since 0.32.0): few parts, round, no pictures. The pictures above (a crown, a megaphone) stay only for the moments
  * a working face turns into what it works on (work.ts). */
 type Circle = [number, number, number];
 /** The outline of a union of circles, seen from the middle, with the joins
@@ -173,23 +172,40 @@ function softUnion(circles: Circle[], k = 16, n = 720): Pt[] {
   }, n);
 }
 const ring = (count: number, dist: number, r: number, turn = 0): Circle[] => Array.from({ length: count }, (_, i) => { const a = turn + (i * TAU) / count; return [Math.sin(a) * dist, -Math.cos(a) * dist, r]; });
+/** The inside of circles, seen from the middle, with the tips rounded (a soft minimum): a lens is two circles' overlap. */
+function softMeet(circles: Circle[], k = 18, n = 720): Pt[] {
+  return polar((t) => {
+    const ux = Math.sin(t), uy = -Math.cos(t);
+    let low = Infinity;
+    const ds = circles.map(([cx, cy, r]) => {
+      const b = ux * cx + uy * cy, disc = b * b - (cx * cx + cy * cy) + r * r;
+      const d = disc >= 0 ? b + Math.sqrt(disc) : 0;
+      low = Math.min(low, d);
+      return d;
+    });
+    const r = low - Math.log(ds.reduce((sum, d) => sum + Math.exp(-k * (d - low)), 0)) / k;
+    return [ux * r, uy * r];
+  }, n);
+}
+/* THE BOTS' SHAPES ARE ICOR'S CIRCLES (0.32.0). Every shape is made of the
+ * circles of the ICOR Venn that Holista wears: one circle, the lens where two
+ * meet, two, three or more lobes in a ring, a row or an arc, a bloom, an ink
+ * blot and a marker stroke from INKLINE, and the chat bubble. Holista's own
+ * four-lobed clover stays hers. */
 const SOFT: Record<string, () => ShapeDef> = {
-  blob: () => [radial((t) => 1 + 0.06 * Math.sin(3 * t + 0.5) + 0.035 * Math.sin(5 * t + 1.2), 1, 0.94, 720), [0, -0.04, 0.44]],
-  pebble: () => [radial((t) => 1 + 0.05 * Math.sin(2 * t + 0.8) + 0.025 * Math.sin(3 * t + 2), 1, 0.8, 720).map((p) => rot(p, -0.14)), [0, -0.02, 0.44]],
-  squircle: () => [radial((t) => (Math.abs(Math.cos(t)) ** 4 + Math.abs(Math.sin(t)) ** 4) ** -0.25, 1, 1, 720), [0, -0.04, 0.44]],
-  pill: () => [poly(pts([[-1, -0.56], [1, -0.56], [1, 0.56], [-1, 0.56]]), 0.56, 24), [0, 0, 0.46]],
-  tablet: () => [poly(pts([[-0.7, -1], [0.7, -1], [0.7, 1], [-0.7, 1]]), 0.4, 20), [0, -0.18, 0.44]],
-  wedge: () => [poly(pts([[0, -0.95], [1, 0.82], [-1, 0.82]]), 0.36, 24), [0, 0.32, 0.4]],
-  hexagon: () => [poly(Array.from({ length: 6 }, (_, i) => rot([0, -1], (i * TAU) / 6 + TAU / 12)), 0.3, 20), [0, -0.02, 0.44]],
-  gem: () => [poly(pts([[0, -1], [0.9, 0], [0, 1], [-0.9, 0]]), 0.32, 24), [0, -0.04, 0.42]],
-  cloud: () => [softUnion([[-0.56, 0.18, 0.42], [0.56, 0.18, 0.42], [-0.2, -0.22, 0.5], [0.26, -0.28, 0.46], [0, 0.26, 0.48]], 13), [0, 0.04, 0.46]],
-  flower: () => [softUnion(ring(5, 0.46, 0.5), 13), [0, 0, 0.42]],
-  trefoil: () => [softUnion(ring(3, 0.42, 0.62, Math.PI), 13), [0, -0.06, 0.44]],
-  peanut: () => [softUnion([[-0.42, 0, 0.6], [0.42, 0, 0.6]], 12), [0, -0.02, 0.5]],
-  puff: () => [softUnion([...ring(5, 0.56, 0.36), [0, 0, 0.62]], 9), [0, 0.02, 0.42]],
-  teardrop: () => [polar((t) => [Math.sin(t) * Math.sin(t / 2) ** 0.55 * 0.86, -Math.cos(t)]), [0, 0.3, 0.42]],
-  bean: () => [catmull(pts([[-0.62, -0.78], [-0.1, -0.86], [0.5, -0.82], [0.92, -0.38], [0.96, 0.22], [0.66, 0.72], [0.1, 0.86], [-0.5, 0.78], [-0.86, 0.36], [-0.7, 0.02], [-0.9, -0.36]])), [0.08, -0.04, 0.44]],
-  ghost: () => [catmull(pts([[0, -1], [0.62, -0.84], [0.86, -0.3], [0.86, 0.5], [0.8, 0.9], [0.48, 0.72], [0.22, 0.92], [0, 0.74], [-0.22, 0.92], [-0.48, 0.72], [-0.8, 0.9], [-0.86, 0.5], [-0.86, -0.3], [-0.62, -0.84]])), [0, -0.2, 0.44]],
+  dot: () => [radial(() => 1, 1, 1, 720), [0, -0.04, 0.46]],
+  lens: () => [softMeet([[-0.52, 0, 1.08], [0.52, 0, 1.08]], 16), [0, -0.06, 0.4]],
+  duo: () => [softUnion([[-0.36, 0.04, 0.64], [0.38, -0.04, 0.62]], 22), [0, -0.04, 0.5]],
+  stack: () => [softUnion([[0, -0.5, 0.5], [0, 0.32, 0.7]], 20), [0, -0.46, 0.4]],
+  trio: () => [softUnion(ring(3, 0.44, 0.6, 0), 16), [0, 0.02, 0.44]],
+  venn: () => [softUnion(ring(3, 0.52, 0.56, Math.PI), 44), [0, -0.1, 0.46]],
+  five: () => [softUnion(ring(5, 0.5, 0.46), 30), [0, 0, 0.42]],
+  six: () => [softUnion([...ring(6, 0.7, 0.3, Math.PI / 6), [0, 0, 0.62]], 34), [0, 0, 0.42]],
+  row: () => [softUnion([[-0.64, 0.06, 0.4], [0, -0.04, 0.48], [0.64, 0.06, 0.4]], 14), [0, -0.04, 0.46]],
+  arc: () => [softUnion([[-0.6, 0.22, 0.42], [0, -0.14, 0.52], [0.6, 0.22, 0.42]], 14), [0, -0.12, 0.46]],
+  bloom: () => [softUnion([[0, 0.16, 0.74], [-0.56, -0.5, 0.3], [0, -0.7, 0.3], [0.56, -0.5, 0.3]], 16), [0, 0.12, 0.46]],
+  blot: () => [softUnion([[0, 0, 0.7], [0.5, -0.38, 0.36], [-0.56, 0.3, 0.38], [0.36, 0.5, 0.3], [-0.42, -0.52, 0.28], [0.66, 0.16, 0.26]], 10), [0, -0.04, 0.44]],
+  stroke: () => [softUnion(Array.from({ length: 7 }, (_, i) => { const u = i / 6; return [-0.72 + 1.44 * u, 0.26 - 0.52 * u, 0.5 - 0.08 * u] as Circle; }), 8), [0, 0, 0.44]],
   chat: () => [poly(pts([[-1, -0.78], [1, -0.78], [1, 0.42], [-0.08, 0.42], [-0.5, 0.9], [-0.46, 0.42], [-1, 0.42]]), 0.36, 20), [0, -0.18, 0.46]],
 };
 Object.assign(S, SOFT);
@@ -200,8 +216,8 @@ S.holista = () => [softUnion(ring(4, 0.56, 0.6, Math.PI / 4), 40), [0, 0, 0.58],
 /* ---------- colour and pose (0.28.0) ----------
  * Tom, 2026-11-30: "let me also pick colors and switch from outline to
  * filled color, which would need different eye color, like black. And also
- * make the move in 3D in the directions the eyes are looking like Grok Bot
- * does it." A face is a filled shape in its bot's colour with ink eyes. */
+ * make the move in 3D in the directions the eyes are looking". A face is a
+ * filled shape in its bot's colour with ink eyes. */
 /** The colours a bot can pick, by name. Warm-leaning so they sit with INKLINE's ink and paper; the marker stays the one accent. */
 export const BOT_COLOURS: ReadonlyArray<readonly [string, string]> = [
   ['orange', '#F29B38'], ['red', '#E5484D'], ['pink', '#E2559E'], ['purple', '#8E62F0'],
@@ -251,7 +267,7 @@ export function eyeAt(e: FigureEye, side: -1 | 1, lx: number, ly: number, k: num
   let w = e.rx * k * s * (1 - 0.3 * away);
   let h = e.ry * k * s * (1 - 0.1 * Math.abs(ly));
   if (open < 1) {
-    // Shut: the capsule squashes to a short flat line and widens a little.
+    // Shut: the ellipse squashes to a short flat line and widens a little.
     h = Math.max(w * 0.42, h * open);
     w *= 1 + 0.15 * (1 - open);
   } else {
@@ -277,8 +293,10 @@ export function faceIconSvg(name: string, face: string | null | undefined, color
   const d = dPath(g.pts.map((p) => { const q = turned(p, gx, gy); return [q[0], q[1]] as Pt; }));
   const eyeEls = g.eyes.map((e, i) => {
     const a = eyeAt(e, i ? 1 : -1, gx, gy, e.scale);
-    const r = e.square ? 0.6 : Math.min(a.w, a.h);
-    return `<rect x="${(-a.w).toFixed(2)}" y="${(-a.h).toFixed(2)}" width="${(2 * a.w).toFixed(2)}" height="${(2 * a.h).toFixed(2)}" rx="${r.toFixed(2)}" fill="${ink}" stroke="none" transform="translate(${a.x.toFixed(2)} ${a.y.toFixed(2)}) rotate(${a.lean.toFixed(2)})"/>`;
+    const at = `fill="${ink}" stroke="none" transform="translate(${a.x.toFixed(2)} ${a.y.toFixed(2)}) rotate(${a.lean.toFixed(2)})"`;
+    return e.square
+      ? `<rect x="${(-a.w).toFixed(2)}" y="${(-a.h).toFixed(2)}" width="${(2 * a.w).toFixed(2)}" height="${(2 * a.h).toFixed(2)}" rx="0.6" ${at}/>`
+      : `<ellipse rx="${a.w.toFixed(2)}" ry="${a.h.toFixed(2)}" ${at}/>`;
   }).join('');
   return `<g transform="rotate(${roll.toFixed(2)} 50 50)"><path d="${d}" fill="${fill}" stroke="none"/>${eyeEls}</g>`;
 }
@@ -286,12 +304,16 @@ export function faceIconSvg(name: string, face: string | null | undefined, color
 /** The shapes a bot can wear, in the order the picker shows them (holista and squiggle are Holista's and Jev's). */
 export const BOT_SHAPES: string[] = Object.keys(SOFT);
 const RESERVED = new Set(['holista', 'squiggle']);
-/** The picture shapes bots wore before 0.27.0, each given the soft shape nearest in spirit. */
+/** Every shape a bot wore before 0.32.0 (the soft set of 0.27-0.31 and the pictures before it), each given the ICOR shape nearest in spirit. */
 const LEGACY: Record<string, string> = {
-  crown: 'flower', magnifier: 'pebble', piggy: 'bean', bolt: 'wedge', megaphone: 'chat', tray: 'pill', nib: 'teardrop',
-  stamp: 'hexagon', cursor: 'squircle', heart: 'puff', leaf: 'teardrop', calendar: 'tablet', mortarboard: 'trefoil',
-  bubble: 'chat', house: 'ghost', shield: 'gem', clapper: 'pill', bulb: 'blob', bars: 'tablet', compass: 'gem',
-  rosette: 'flower', star: 'puff', cloud: 'cloud', people: 'peanut', book: 'peanut', page: 'tablet', phone: 'tablet',
+  // the soft shapes of 0.27-0.31
+  blob: 'blot', pebble: 'dot', squircle: 'dot', pill: 'row', tablet: 'stack', wedge: 'trio', hexagon: 'six', gem: 'lens',
+  cloud: 'arc', flower: 'five', trefoil: 'trio', peanut: 'duo', puff: 'bloom', teardrop: 'lens', bean: 'blot', ghost: 'stack',
+  // the pictures before 0.27
+  crown: 'five', magnifier: 'dot', piggy: 'duo', bolt: 'stroke', megaphone: 'chat', tray: 'row', nib: 'stroke',
+  stamp: 'six', cursor: 'lens', heart: 'duo', leaf: 'lens', calendar: 'stack', mortarboard: 'trio', bubble: 'chat',
+  house: 'arc', shield: 'lens', clapper: 'row', bulb: 'bloom', bars: 'stack', compass: 'five', rosette: 'six', star: 'five',
+  people: 'duo', book: 'duo', page: 'stack', phone: 'stack',
 };
 /** The shape a bot wears: its own soft shape, the soft one for a picture shape it chose before, or one picked by its name. */
 export function botShape(name: string, face: string | null | undefined, lead = false): string {
@@ -309,7 +331,7 @@ export const FIGURE_SHAPES: string[] = Object.keys(S);
 export const EYE_STYLES = ['dot', 'tall', 'wide', 'small', 'square'] as const;
 export type EyeStyleName = (typeof EYE_STYLES)[number];
 
-/** One eye: its centre, its size `r`, half its width `rx` and half its height `ry` (drawn as a capsule), and its own scale. */
+/** One eye: its centre, its size `r`, half its width `rx` and half its height `ry` (drawn as an ellipse), and its own scale. */
 export interface FigureEye { x: number; y: number; r: number; rx: number; ry: number; square: boolean; scale: number }
 export interface FigureGeometry {
   shape: string;
@@ -337,9 +359,9 @@ export function figureGeometry(name: string, shape: string | null | undefined, p
   const sh = shape && S[shape] ? shape : 'rosette';
   const [raw, [ex, ey, gap], ef = 1] = S[sh]!();
   const r = rng(name || sh, 2);
-  /* Tall capsule eyes for every bot unless it chose others (Tom, 2026-11-30:
-     "vertical elipses", after xAI's Grok Bot faces: two upright capsules
-     about two and a half times as tall as wide, no pupils). */
+  /* Tall eyes for every bot unless it chose others (Tom, 2026-11-30:
+     "vertical elipses"): two upright ellipses about twice as tall as wide,
+     no pupils. */
   const style = (eyeStyle && (EYE_STYLES as readonly string[]).includes(eyeStyle) ? eyeStyle : sh === 'pixel' ? 'square' : 'tall') as EyeStyleName;
   const size = lerp(4.6, 5.4, r()) * ef;
   let b: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
@@ -350,8 +372,8 @@ export function figureGeometry(name: string, shape: string | null | undefined, p
   const small = px < 40, er = Math.max(size, (1.1 * 100) / px);
   // A bold outline, about 6.5% of the face (Tom's Holista picture, 2026-11-30); never thinner than 1.3px.
   const sw = Math.max(1.3, Math.round(px * 0.065 * 10) / 10);
-  // Half the width and half the height of each eye: a capsule (the ends are half circles).
-  const [rx, ry] = style === 'tall' ? [er * 0.68, er * 1.62] : style === 'wide' ? [er * 1.35, er * 0.72] : style === 'small' ? [er * 0.78, er * 0.78] : [er, er];
+  // Half the width and half the height of each eye, an ellipse.
+  const [rx, ry] = style === 'tall' ? [er * 0.76, er * 1.52] : style === 'wide' ? [er * 1.35, er * 0.72] : style === 'small' ? [er * 0.78, er * 0.78] : [er, er];
   // Larger eyes keep a clear space between them on every shape.
   const smallGap = Math.max(gap * s, er * (small ? 3.0 : 2.9));
   const uneven = sh === 'squiggle';
