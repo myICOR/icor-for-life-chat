@@ -161,7 +161,7 @@ export class VoiceSettingsSection {
       }
       card.createDiv({ cls: 'aic-voice-card__name', text: v.name });
       if (v.traits) card.createDiv({ cls: 'aic-voice-card__traits', text: v.traits });
-      if (v.id === state.defaultVoiceId) card.createDiv({ cls: 'aic-voice-card__tag', text: 'Default' });
+      if (v.id === state.defaultVoiceId) card.createDiv({ cls: 'aic-voice-card__tag ik-chip', text: 'Default' });
       const choose = async () => {
         state.defaultVoiceId = v.id;
         state.defaultVoiceName = v.name;

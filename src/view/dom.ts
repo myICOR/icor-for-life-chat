@@ -21,7 +21,7 @@ export function iconButton(
   onClick: (event: MouseEvent) => void,
   cls = '',
 ): HTMLButtonElement {
-  const btn = parent.createEl('button', { cls: `aic-icon-btn ${cls}`.trim(), type: 'button' });
+  const btn = parent.createEl('button', { cls: `aic-icon-btn ik-icon-btn ${cls}`.trim(), type: 'button' });
   setIcon(btn, name);
   btn.setAttr('aria-label', label);
   setTooltip(btn, label);

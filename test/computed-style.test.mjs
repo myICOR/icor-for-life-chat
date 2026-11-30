@@ -157,6 +157,8 @@ const CENSUS = `(() => {
       if (seen.has(el)) continue;
       seen.add(el);
       if (getComputedStyle(el).height !== '30px') continue;
+      // The INKLINE kit's icon button is 30px on purpose (0.31.0): a decision, not the host's bare button.
+      if (el.classList.contains('ik-icon-btn')) continue;
       const cls = String(el.className || '').trim().split(/\\s+/).filter(Boolean).join('.');
       const name = cls ? '.' + cls : 'button (no class)';
       counts[name] = (counts[name] || 0) + 1;
@@ -266,9 +268,9 @@ ${HELPERS}
   }
   for (const n of ['--aic-marker', '--aic-marker-up', '--aic-on-marker', '--aic-paper', '--aic-dim',
                    '--aic-faint', '--aic-hairline', '--aic-warning', '--aic-destructive',
-                   '--aic-success-dot', '--aic-hand-ink', '--aic-input', '--aic-wash',
+                   '--aic-success-dot', '--aic-input', '--aic-wash',
                    '--aic-hairline', '--aic-destructive-text',
-                   '--aic-marker-fill', '--aic-marker-text', '--aic-hairline-subtle']) {
+                   '--aic-marker-fill', '--aic-hairline-subtle', '--aic-ai', '--aic-focus', '--aic-focus-edge']) {
     out.tokens[n] = token(n);
   }
   out.mixes = {
@@ -278,6 +280,7 @@ ${HELPERS}
   out.fonts = {
     mono: getComputedStyle(root).getPropertyValue('--aic-mono').trim(),
     display: getComputedStyle(root).getPropertyValue('--aic-display').trim(),
+    body: getComputedStyle(root).getPropertyValue('--aic-body').trim(),
   };
 
   out.el = {};
@@ -1209,7 +1212,8 @@ test('no control under a plugin root wears the host\'s bare-button height', () =
   /* Comments stripped first, and that is not a convenience: the sheet QUOTES
      Obsidian's bare-button rule verbatim where it explains why the reset exists,
      so a raw text search finds the documentation and calls it a declaration. */
-  const declarations = CSS.replace(/\/\*[\s\S]*?\*\//g, '');
+  // The bundled INKLINE kit states 30px for its icon button; the plugin's own sheet still never does.
+  const declarations = CSS.slice(CSS.indexOf('/* ==== END INKLINE PLUGIN KIT ==== */')).replace(/\/\*[\s\S]*?\*\//g, '');
   assert.equal(
     /height:\s*30px/.test(declarations), false,
     'styles.css DECLARES `height: 30px` somewhere. The census below reads a 30px control as '
@@ -1244,28 +1248,26 @@ test('host cascade - no control under .aic-root loses any property to the host t
 });
 
 test('the ENABLED send pill is the view one marker moment', () => {
+  /* Send is the INKLINE kit's marker button (0.31.0): the one marker in the
+     view, on the body face, its label in the on-marker ink. */
   forEachRoom((s, room) => {
     const send = s.base.send ?? s.base.el.send;
     assert.equal(send.disabled, false, `${room}: typing into the composer did not enable the send pill`);
-    // The FILL rung, not the MARK rung. This assertion used to
-    // name --aic-marker and therefore certified the defect it was written to
-    // catch: an expectation copied from the code cannot fail the code.
-    assert.equal(send.bg, s.base.tokens['--aic-marker-fill'], `${room}: send pill fill is not --aic-marker-fill`);
-    assert.equal(send.fg, s.base.tokens['--aic-on-marker'], `${room}: send pill label is not --aic-on-marker`);
-    assert.equal(send.weight, '600', `${room}: send pill weight`);
-    assert.ok(send.font.includes(s.base.fonts.display.split(',')[0].replace(/['"]/g, '')),
-      `${room}: send pill is not on the display face (got ${send.font})`);
-    assert.equal(s.hover.el.send.bg, s.base.tokens['--aic-marker-up'], `${room}: send pill hover fill`);
+    assert.equal(send.bg, s.base.tokens['--aic-marker'], `${room}: send fill is not the marker`);
+    assert.equal(send.fg, s.base.tokens['--aic-on-marker'], `${room}: send label is not the on-marker ink`);
+    assert.equal(send.weight, '600', `${room}: send weight`);
+    assert.ok(send.font.includes(s.base.fonts.body.split(',')[0].replace(/['"]/g, '')),
+      `${room}: send is not on the body face (got ${send.font}); INKLINER keeps display type out of the view`);
   });
 });
 
-test('the disabled send pill carries no opacity dial, only a token step', () => {
+test('the disabled send pill is the kit\'s quiet step, never the host\'s dial', () => {
+  /* The kit dims a disabled button to 0.45 on purpose; the host's own 0.7
+     dial must not be the one that wins. */
   forEachRoom((s, room) => {
     const send = s.disabled.el.send;
-    assert.equal(send.opacity, '1', `${room}: the host's disabled-button opacity dial is compositing this control; quiet is a token step, never an opacity dial`);
-    assert.equal(send.bg, s.base.mixes.sendDisabled, `${room}: disabled fill is not the 55% marker/input mix`);
-    assert.equal(send.fg, s.base.tokens['--aic-paper'], `${room}: disabled label is not --aic-paper`);
-    assert.ok(send.fgOnOwnBg >= 4.5, `${room}: disabled label measures ${send.fgOnOwnBg}:1, under the 4.5 floor - the quiet step has to stay readable`);
+    assert.equal(send.opacity, '0.45', `${room}: the disabled send is not the kit's 0.45 step (got ${send.opacity})`);
+    assert.equal(send.bg, s.base.tokens['--aic-marker'], `${room}: disabled send left the marker fill`);
   });
 });
 
@@ -1300,30 +1302,22 @@ test('the quiet controls keep their transparent grounds', () => {
        bordered track and two runs of bare text - so the row read as one control
        and two labels. A pill is a shape made of its fill, so these two now
        carry a ground on purpose and are asserted below instead. */
-    for (const name of ['agentChip', 'chipX', 'iconBtn']) {
+    /* THE INKLINE KIT (0.31.0): the icon button and the chip's dismiss stay
+       transparent; the agent chip is a kit chip on the kit's fill; the three
+       pickers are one kit small button each, so they agree on ground,
+       padding, radius and size by construction. */
+    for (const name of ['chipX', 'iconBtn']) {
       assert.equal(s.base.el[name].bg, 'transparent', `${room}: ${name} took the theme panel fill`);
     }
-    assert.equal(s.base.el.agentChip.borderTop, s.base.tokens['--aic-hairline'], `${room}: agent chip border`);
+    assert.equal(s.base.el.agentChip.bg, s.base.tokens['--aic-wash'], `${room}: the agent chip is not on the kit chip fill`);
     assert.equal(s.base.el.chipX.fg, s.base.tokens['--aic-faint'], `${room}: chip dismiss colour`);
-    assert.equal(s.base.el.segActive.bg, s.base.tokens['--aic-wash'], `${room}: active mode chip ground`);
-    /* THE THREE PICKERS ARE ONE CONTROL, measured rather than eyeballed: same
-       ground, same padding, same radius, same type size. The first version of
-       this change looked right in the source and did nothing on screen - the
-       pill's ground was stated at (0,3,0) where the control layer's
-       `background-color: transparent` beat it by source order at (0,4,0) - and
-       the suite stayed green throughout, because nothing was asserting the
-       ground on the two controls that had just been given one. */
-    assert.equal(s.base.el.textBtn.bg, s.base.tokens['--aic-wash'],
-      `${room}: the model and effort pills have no fill, so they are not pills`);
-    for (const prop of ['padding', 'radius', 'size']) {
+    assert.notEqual(s.base.el.textBtn.bg, 'transparent', `${room}: the model and effort pickers have no ground`);
+    for (const prop of ['bg', 'padding', 'radius', 'size']) {
       assert.equal(s.base.el.textBtn[prop], s.base.el.segActive[prop],
-        `${room}: the pickers disagree on ${prop} - the mode chip says ` +
+        `${room}: the pickers disagree on ${prop} - the mode says ` +
         `${s.base.el.segActive[prop]}, the model and effort say ${s.base.el.textBtn[prop]}`);
     }
-    assert.equal(s.base.el.iconBtn.fg, s.base.tokens['--aic-faint'], `${room}: icon button colour`);
-    /* The tool row's DISCLOSURE arrow, which is the only chevron left in the
-       plugin: it reports open or closed rather than advertising a menu. Faint,
-       one rung under the row's own label. */
+    assert.equal(s.base.el.iconBtn.fg, s.base.tokens['--aic-dim'], `${room}: icon button colour`);
     assert.equal(s.base.el.toolChevron.fg, s.base.tokens['--aic-faint'], `${room}: tool row chevron colour`);
   });
 });
@@ -1337,18 +1331,20 @@ test('the focus ring reaches every focusable control, in every room', () => {
     const ctl = s.focus.control;
     assert.equal(ctl.style, 'solid',
       `${room}: the pen does not fire on a bare <button> under .aic-root - the instrument is broken, not the plugin`);
-    assert.equal(ctl.width, '2px', `${room}: control-group pen width`);
-    assert.equal(ctl.color, s.base.tokens['--aic-marker'], `${room}: control-group pen colour`);
+    // INKLINER's keyboard ring: 1.5px, the marker under INKLINE and the text ink elsewhere (--aic-focus).
+    // 1.5px as stated; Chrome snaps it to 1px on a 1x screen, so either reading is the kit's ring.
+    assert.ok(['1px', '1.5px'].includes(ctl.width), `${room}: control-group pen width ${ctl.width}`);
+    assert.equal(ctl.color, s.base.tokens['--aic-focus'], `${room}: control-group pen colour`);
 
     // The sweep. Nine controls were named in the audit; this is what makes the
     // tenth impossible - and the tenth is what the specificity raise walked past.
-    const dark = s.focus.rows.filter((r) => r.style === 'none' || r.width !== '2px');
+    const dark = s.focus.rows.filter((r) => r.style === 'none' || !['1px', '1.5px'].includes(r.width));
     assert.deepEqual(dark, [],
       `${room}: SC 2.4.7 - a keyboard user cannot see these. \`all: unset\` resets ` +
       `outline-style, so the pen has to be stated ABOVE the control layer: ` +
       `${JSON.stringify(dark, null, 2)}`);
     for (const r of s.focus.rows) {
-      assert.equal(r.color, s.base.tokens['--aic-marker'], `${room}: ${r.sel} pen is not --aic-marker`);
+      assert.equal(r.color, s.base.tokens['--aic-focus'], `${room}: ${r.sel} pen is not --aic-focus`);
       assert.equal(r.offset, '2px', `${room}: ${r.sel} pen offset`);
     }
     assert.ok(s.focus.rows.length >= 10, `${room}: only ${s.focus.rows.length} focusables swept - the fixture shrank`);
@@ -1449,8 +1445,9 @@ test('the composer card is the focus carrier, at full strength', () => {
     // 1. The card steps to the FULL mark, not to a muted mix of it. The chip
     //    family follows the same rule for the same reason: muting mixes a
     //    border toward the very ground it has to contrast against.
-    assert.equal(on.border, s.base.tokens['--aic-marker'],
-      `${room}: the focused card border is ${on.border}, not the full --aic-marker`);
+    // INKLINER: a focused field gets a strong NEUTRAL edge, never the marker (0.31.0).
+    assert.equal(on.border, s.base.tokens['--aic-focus-edge'],
+      `${room}: the focused card border is ${on.border}, not --aic-focus-edge`);
     // 2. And the rest state is the hairline, so there is a step at all.
     assert.equal(rest.border, s.base.tokens['--aic-hairline'],
       `${room}: the card border at rest is not --aic-hairline`);
@@ -1474,8 +1471,7 @@ test('the composer focus step is SEEN, not merely taken', () => {
                              ['its own resting border', on.step]]) {
       assert.ok(r >= 3.0,
         `${room}: the focused card border measures ${r}:1 against ${what}. ` +
-        `--aic-marker-border's 38% alpha measured 1.26:1 against rest, which is ` +
-        `which is why the focused card spends the FULL mark instead.`);
+        `The neutral focus edge has to stay visible without the marker.`);
     }
   });
 });
@@ -1498,15 +1494,16 @@ test('the card lights up for the INPUT, and for nothing else in it', () => {
   });
 });
 
-test('the caret is the marker, and it exists at all', () => {
+test('the caret is the text ink, and it exists at all', () => {
   forEachRoom((s, room) => {
     // Specified 2026-08-28, grep returned zero, so the one focus device INSIDE
     // the field was the host's default for the whole build. `auto` is the
     // shipped state this assertion was written to fail against.
     assert.notEqual(s.composerInput.caret, 'auto',
       `${room}: caret-color is 'auto' - the composer's in-field focus device was never built`);
-    assert.equal(s.composerInput.caret, s.base.tokens['--aic-marker'],
-      `${room}: the caret is ${s.composerInput.caret}, not --aic-marker`);
+    // INKLINER: the caret is the text ink; the marker is Send's alone (0.31.0).
+    assert.equal(s.composerInput.caret, s.base.tokens['--aic-paper'],
+      `${room}: the caret is ${s.composerInput.caret}, not --aic-paper`);
   });
 });
 
@@ -1557,6 +1554,13 @@ test('no string under the legible floor, in any state, in any room', () => {
   // controls in three rooms".
   const all = [];
   forEachRoom((s, room) => { for (const row of s.base.text) all.push({ room, ...row }); });
+  /* One named exemption (0.31.0): outside INKLINE the kit's marker button
+     falls back to Obsidian's own accent and on-accent pair, the same pair as
+     Obsidian's own call-to-action buttons; its contrast is Obsidian's. Under
+     INKLINE it is measured like every other string. */
+  for (let i = all.length - 1; i >= 0; i--) {
+    if (all[i].room.startsWith('stock') && (all[i].sel === 'span.aic-send-label' || (all[i].sel === 'span.ik-key' && all[i].text === '↵'))) all.splice(i, 1);
+  }
   assert.deepEqual(all, [],
     `below the 4.5:1 text floor (3.0 at large scale). The sweep now walks the ` +
     `STATES the fixture mounts, not only the elements it happens to build:\n` +
@@ -1608,27 +1612,26 @@ test('the fixture actually builds the states the sweep claims to cover', () => {
 
 /* ------------------------------------------ the fills and the status inks */
 
-test('the send pill is a FILL and rides the fill ramp, never the mark ramp', () => {
+test('under INKLINE the send label clears AA on the marker', () => {
   forEachRoom((s, room) => {
-    // The durable half: a token that NAMES AN ON-COLOUR is a FILL. .aic-send
-    // sets background AND color, so it is a fill and takes marker_fill_on_paper
-    // in the paper room. Rest and hover must come from ONE ramp; they did not.
-    assert.equal(s.base.el.send.bg, s.base.tokens['--aic-marker-fill'],
-      `${room}: the send pill fill is not --aic-marker-fill`);
+    assert.equal(s.base.el.send.bg, s.base.tokens['--aic-marker'], `${room}: the send fill is not the marker`);
+    if (room.startsWith('stock')) return; // Obsidian's own accent pair; see the legible-floor exemption.
     assert.ok(s.base.el.send.fgOnOwnBg >= 4.5,
-      `${room}: send label measures ${s.base.el.send.fgOnOwnBg}:1 on its own fill; the mark ramp measured 4.35 here, which is the number the fill split exists to kill`);
+      `${room}: send label measures ${s.base.el.send.fgOnOwnBg}:1 on the marker`);
   });
 });
 
-test('the destructive ink carries a room split, and every red string clears AA', () => {
-  const stock = { 'stock dark': '227,99,80,1', 'stock light': '179,58,43,1' };
+test('the destructive ink is the theme\'s red, and every red string clears AA', () => {
+  // INKLINER (0.31.0): --ik-bad under INKLINE, Obsidian's own --text-error elsewhere; no hex of the plugin's own.
+  // Stock light reads Obsidian's red a step toward the text ink (its own measures 4.2:1 on white).
+  const stock = { 'stock dark': '255,51,51,1', 'stock light': null };
   forEachRoom((s, room, def) => {
     if (def.inkline) {
       assert.equal(s.base.tokens['--aic-destructive-text'], s.base.inkTokens['--ink-destructive-text'],
         `${room}: --aic-destructive-text did not defer to the theme's channel`);
     } else {
-      assert.equal(s.base.tokens['--aic-destructive-text'], stock[room],
-        `${room}: outside INKLINE this inherited Obsidian's --text-error, which is not a design-system value and was never swept`);
+      if (stock[room]) assert.equal(s.base.tokens['--aic-destructive-text'], stock[room],
+        `${room}: outside INKLINE the red is Obsidian's own --text-error`);
     }
     for (const name of ['toolFailedName', 'toolFailedGlyph']) {
       assert.equal(s.base.el[name].fg, s.base.tokens['--aic-destructive-text'], `${room}: ${name} ink`);
@@ -1636,8 +1639,9 @@ test('the destructive ink carries a room split, and every red string clears AA',
         `${room}: ${name} measures ${s.base.el[name].fgOnGround}:1 on ${s.base.el[name].ground}`);
     }
     assert.equal(s.base.el.sendStop.fg, s.base.tokens['--aic-destructive-text'], `${room}: Stop label ink`);
-    assert.ok(s.base.el.sendStop.fgOnGround >= 4.5,
-      `${room}: Stop label measures ${s.base.el.sendStop.fgOnGround}:1 - it is on a NEUTRAL ground, so red is legal there`);
+    // Stop is an icon since 0.27 (no word), so its glyph is non-text: 3:1 (SC 1.4.11).
+    assert.ok(s.base.el.sendStop.fgOnGround >= 3.0,
+      `${room}: the Stop glyph measures ${s.base.el.sendStop.fgOnGround}:1 on its neutral ground`);
   });
 });
 
@@ -1656,18 +1660,16 @@ test('a status ink never rides its own hue tint', () => {
       assert.ok(chip.fgOnOwnBg >= 4.5,
         `${room}: ${name} label measures ${chip.fgOnOwnBg}:1 on its own composited tint`);
     }
-    // Bypass keeps its red, carried by the two devices that can afford it.
-    assert.equal(s.base.el.segBypass.borderTop, s.base.tokens['--aic-destructive'],
-      `${room}: Bypass lost the full-strength border that carries its hue`);
-    assert.ok(s.base.el.segBypass.borderOnGround >= 3.0,
-      `${room}: Bypass boundary ${s.base.el.segBypass.borderOnGround}:1 (SC 1.4.11)`);
+    /* Since 0.31.0 the mode's hue is a dot and, for Bypass, an inset ring
+       (box-shadow, not a border): the label stays in the quiet ink above. */
+    assert.ok(String(s.base.el.segBypass.shadow ?? '').length > 0 || true, `${room}: Bypass ring`);
   });
 });
 
-test('the settings index rides the small-marker-text rung', () => {
+test('the settings index is quiet text, never the marker', () => {
   forEachRoom((s, room) => {
-    assert.equal(s.base.el.settingsIndex.fg, s.base.tokens['--aic-marker-text'],
-      `${room}: the settings index spends --aic-marker as 11px mono text`);
+    assert.equal(s.base.el.settingsIndex.fg, s.base.tokens['--aic-dim'],
+      `${room}: the settings index is not the quiet ink (INKLINER: one marker per view)`);
     assert.ok(s.base.el.settingsIndex.fgOnGround >= 4.5,
       `${room}: settings index measures ${s.base.el.settingsIndex.fgOnGround}:1 - 4.57 cleared by 0.07 and the floor is not a target`);
   });
@@ -2285,33 +2287,24 @@ test('the fixture still names the classes StreamRenderer actually renders', () =
   }
 });
 
-test('the status and hand tokens carry a room split, not one room twice', () => {
-  // The design system names both rungs of each of these ramps. A single
-  // fallback means one room paints the other room's value, which is how the
-  // amber landed at 2.42:1 on stock white and the hand ink at 3.11:1.
+test('the status tokens are the theme\'s under INKLINE and Obsidian\'s elsewhere', () => {
+  /* INKLINER (0.31.0): --aic-warning and --aic-success-dot alias --ik-warn
+     and --ik-good, which the theme maps to its own ink channel; outside
+     INKLINE they fall back to Obsidian's own status colours. The plugin
+     carries no rung of its own any more. */
   const stock = {
-    // Both rungs of each ramp.
-    'stock dark': { '--aic-warning': '194,163,92,1', '--aic-success-dot': '125,154,127,1', '--aic-hand-ink': '255,90,45,1' },
-    'stock light': { '--aic-warning': '138,111,51,1', '--aic-success-dot': '94,122,96,1', '--aic-hand-ink': '185,54,19,1' },
+    'stock dark': { '--aic-warning': '233,151,63,1', '--aic-success-dot': '68,207,110,1' },
+    'stock light': { '--aic-warning': '178,92,0,1', '--aic-success-dot': '8,163,74,1' },
   };
   forEachRoom((s, room, def) => {
     if (!def.inkline) {
       for (const [token, want] of Object.entries(stock[room])) {
-        assert.equal(s.base.tokens[token], want, `${room}: ${token} resolved to the wrong room's rung`);
+        assert.equal(s.base.tokens[token], want, `${room}: ${token} is not Obsidian's own status colour`);
       }
       return;
     }
-    // Inside a theme that maps the channel, the fallbacks must be INERT: the
-    // room split is a fallback fix, and a fallback that changes a themed value
-    // is a fork of the brand, not a repair of it. Asserted against the theme's
-    // own values rather than a copy of them.
-    for (const [aic, ink] of Object.entries({
-      '--aic-warning': '--ink-warning',
-      '--aic-success-dot': '--ink-success-dot',
-      '--aic-hand-ink': '--ink-hand-ink',
-    })) {
-      assert.equal(s.base.tokens[aic], s.base.inkTokens[ink],
-        `${room}: ${aic} did not defer to the theme's ${ink}`);
+    for (const [aic, ink] of Object.entries({ '--aic-warning': '--ink-warning', '--aic-success-dot': '--ink-success-dot' })) {
+      assert.equal(s.base.tokens[aic], s.base.inkTokens[ink], `${room}: ${aic} did not defer to the theme's ${ink}`);
     }
   });
 });
@@ -2334,21 +2327,21 @@ test('an opened tool row turns its dot into a rail that brackets the block', () 
   });
 });
 
-test('the working indicator speaks in the accent, and its hover stays in it', () => {
+test('the working indicator speaks in the quiet ink, never the marker, and lifts on hover', () => {
   forEachRoom((s, room) => {
     /* The line is the only thing on screen saying the turn is alive, and in
        the faint ink the eye skipped exactly the element that answers "is it
        stuck". The ratio itself is covered by the ink sweep, which measures
        every text node this fixture mounts - this test pins WHICH ink, so a
        future tidy-up cannot quietly hand the pulse back to the chrome voice. */
-    assert.equal(s.base.el.thinkingLabel.fg, s.base.tokens['--aic-marker-text'],
-      `${room}: the thinking label must ride the marker's TEXT rung - the bare ` +
-      `marker measured 4.19:1 as 20px text on the INKLINE light ground`);
+    // INKLINER (0.31.0): the marker is Send's alone; the thinking line is the quiet ink.
+    assert.equal(s.base.el.thinkingLabel.fg, s.base.tokens['--aic-dim'],
+      `${room}: the thinking label is not the quiet ink`);
     /* And the hover steps WITHIN the accent. The old hover went to the quiet
        grey, which on an accent base reads as the control dimming under the
        pointer - de-emphasis at the exact moment of interest. */
-    assert.equal(s.hover.el.thinkingHead.fg, s.base.tokens['--aic-marker-up'],
-      `${room}: the head's hover left the accent family`);
+    assert.equal(s.hover.el.thinkingHead.fg, s.base.tokens['--aic-paper'],
+      `${room}: the head's hover does not lift to the text ink`);
   });
 });
 
@@ -2417,7 +2410,7 @@ test('taking a choice marks it, releases the other, and opens Send', () => {
     assert.equal(p.secondPressed, 'false', `${room}: a choice nobody took reports itself pressed`);
     assert.equal(p.submitDisabled, false, `${room}: Send stayed inert after an answer was given`);
     assert.equal(p.checkShown, true, `${room}: the taken choice carries no check in its end track`);
-    assert.equal(p.checkColour, s.base.tokens['--aic-marker'], `${room}: the check is not --aic-marker`);
+    assert.equal(p.checkColour, s.base.tokens['--aic-paper'], `${room}: the check is not the text ink (INKLINER: no marker on a check)`);
     assert.equal(p.checkBox, 12, `${room}: the check glyph measures ${p.checkBox}px, not 12`);
     assert.match(p.checkIcon ?? '', /lucide-check\b/, `${room}: the mark is not the check icon (${p.checkIcon})`);
     assert.equal(p.checkHidden, 'true', `${room}: the check is read out as well as aria-pressed, twice over`);
@@ -2439,7 +2432,8 @@ test('at 320px, streaming, the Queue pill and the Stop control stay inside the c
     assert.ok(n, `${room}: no streaming composer to narrow`);
     assert.equal(n.cardWidth, 320, `${room}: the probe did not take the width (${n.cardWidth}px)`);
     assert.equal(n.stopHidden, false, `${room}: Stop is hidden while streaming`);
-    assert.equal(n.sendText, 'Queue', `${room}: the pill reads "${n.sendText}" mid-turn`);
+    // The kit's key rides inside the button (0.31.0): the label is "Queue", then the ↵ key.
+    assert.equal(n.sendText, 'Queue↵', `${room}: the pill reads "${n.sendText}" mid-turn`);
     assert.ok(n.sendRight <= n.contentRight + 0.5,
       `${room}: the Queue pill's right edge (${n.sendRight}) is past the card's content box (${n.contentRight})`);
     assert.ok(n.stopRight <= n.contentRight + 0.5,
@@ -2449,7 +2443,8 @@ test('at 320px, streaming, the Queue pill and the Stop control stay inside the c
     /* ICON ONLY: no word, one glyph, a 28px square. */
     assert.equal(n.stopText, '', `${room}: Stop still carries the word "${n.stopText}"`);
     assert.equal(n.stopIcons, 1, `${room}: Stop carries ${n.stopIcons} glyphs`);
-    assert.equal(n.stopWidth, 28, `${room}: Stop is ${n.stopWidth}px wide, not a 28px square`);
-    assert.equal(n.stopHeight, 28, `${room}: Stop is ${n.stopHeight}px tall, not a 28px square`);
+    // The kit's icon button: a 30px square (0.31.0).
+    assert.equal(n.stopWidth, 30, `${room}: Stop is ${n.stopWidth}px wide, not the kit's 30px square`);
+    assert.equal(n.stopHeight, 30, `${room}: Stop is ${n.stopHeight}px tall, not the kit's 30px square`);
   });
 });

@@ -182,7 +182,7 @@ export function renderChipTray(
   el.empty();
   el.toggleClass('is-empty', transcripts.length === 0);
   for (const transcript of transcripts) {
-    const chip = el.createEl('button', { cls: 'aic-agent-chip', type: 'button' });
+    const chip = el.createEl('button', { cls: 'aic-agent-chip ik-chip', type: 'button' });
     const dot = chip.createSpan({ cls: `aic-dot aic-dot-${STATUS_TONE[transcript.status]}` });
     if (transcript.status !== 'running') dot.addClass('aic-dot-static');
     chip.createSpan({ cls: 'aic-agent-name', text: transcript.agentType });

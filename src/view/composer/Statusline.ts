@@ -262,14 +262,20 @@ export class Statusline {
     if (this.painted.length === 0) return;
     for (const fact of this.painted) this.cells.get(fact.cell)?.root.removeClass('is-dropped');
     const style = window.getComputedStyle(this.el);
+    /* FRACTIONAL widths (0.31.0): in the body face a cell is never a whole
+       pixel wide, and offsetWidth's rounding made a strip that fits exactly
+       measure a pixel too wide and drop everything. Measured as laid out,
+       with half a pixel of grace for the rounding that remains. */
+    const box = this.el.getBoundingClientRect().width;
     const available =
-      this.el.clientWidth - parseFloat(style.paddingLeft || '0') - parseFloat(style.paddingRight || '0');
+      box - parseFloat(style.borderLeftWidth || '0') - parseFloat(style.borderRightWidth || '0')
+      - parseFloat(style.paddingLeft || '0') - parseFloat(style.paddingRight || '0') + 0.5;
     // A pane that has not been laid out yet cannot be measured, and a guess
     // here would drop facts the pane has room for. The next render measures it.
     if (!Number.isFinite(available) || available <= 0) return;
     const gap = parseFloat(style.columnGap || style.gap || '0') || 0;
     const widths = new Map<string, number>();
-    for (const fact of this.painted) widths.set(fact.cell, this.cells.get(fact.cell)?.root.offsetWidth ?? 0);
+    for (const fact of this.painted) widths.set(fact.cell, this.cells.get(fact.cell)?.root.getBoundingClientRect().width ?? 0);
     const kept = fitFacts(this.painted, (f) => widths.get(f.cell) ?? 0, available, gap);
     const keptCells = new Set(kept.map((f) => f.cell));
     this.painted.forEach((fact) => {

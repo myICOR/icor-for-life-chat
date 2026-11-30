@@ -72,12 +72,12 @@ export function renderPinTray(el: HTMLElement, pins: readonly PinnedPrompt[], ho
     }
 
     const actions = head.createSpan({ cls: 'aic-pin-actions' });
-    const jump = actions.createEl('button', { cls: 'aic-pin-btn', type: 'button' });
+    const jump = actions.createEl('button', { cls: 'aic-pin-btn ik-icon-btn', type: 'button' });
     setIcon(jump, 'arrow-down-to-line');
     jump.setAttr('aria-label', 'Jump to this prompt');
     setTooltip(jump, 'Jump to this prompt');
     jump.addEventListener('click', () => host.onJump(pin.key));
-    const unpin = actions.createEl('button', { cls: 'aic-pin-btn', type: 'button' });
+    const unpin = actions.createEl('button', { cls: 'aic-pin-btn ik-icon-btn', type: 'button' });
     setIcon(unpin, 'pin-off');
     unpin.setAttr('aria-label', 'Unpin this prompt');
     setTooltip(unpin, 'Unpin this prompt');

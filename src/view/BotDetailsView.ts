@@ -157,8 +157,9 @@ export class BotDetailsView extends ItemView {
       this.faces.push(new BotFace(faceEl, { name: bot.name, shape: bot.face, eyes: bot.eyes, color: bot.color, lead: bot.lead }, 96, registry.activity.get(bot.id)?.state ?? 'idle', bot.name, { still: true }));
     }
     head.createDiv({ cls: 'aic-bot-details__name', text: bot.name });
-    if (bot.lead) head.createDiv({ cls: 'aic-bot-details__tag', text: 'Lead' });
-    const open = head.createEl('button', { cls: 'mod-cta', text: `Talk to ${bot.name}` });
+    if (bot.lead) head.createDiv({ cls: 'aic-bot-details__tag ik-chip', text: 'Lead' });
+    // The page's one marker (INKLINE kit, 0.31.0).
+    const open = head.createEl('button', { cls: 'ik-btn ik-btn--marker', text: `Talk to ${bot.name}` });
     open.addEventListener('click', () => void this.plugin.openBot(bot.id));
 
     this.whoSection(root, bot);

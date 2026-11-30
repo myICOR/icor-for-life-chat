@@ -214,12 +214,12 @@ export class ChatSettingsTab extends PluginSettingTab {
     containerEl.setAttr(INK_PLUGIN_ATTR, INK_PLUGIN_NAME);
     const engineHead = containerEl.createDiv({ cls: 'aic-settings-section' });
     engineHead.createSpan({ cls: 'aic-settings-index', text: '00' });
-    engineHead.createSpan({ cls: 'aic-settings-name', text: 'AI ENGINE ON THIS DEVICE' });
+    engineHead.createSpan({ cls: 'aic-settings-name', text: 'AI engine on this device' });
     this.engineSection.render(containerEl.createDiv({ cls: 'aic-settings-engine-host' }));
     for (const group of settingDefinitions(this.input())) {
       const head = containerEl.createDiv({ cls: 'aic-settings-section' });
       head.createSpan({ cls: 'aic-settings-index', text: group.index });
-      head.createSpan({ cls: 'aic-settings-name', text: group.heading.toUpperCase() });
+      head.createSpan({ cls: 'aic-settings-name', text: group.heading });
       for (const item of group.items) this.renderItem(containerEl, item);
     }
     const voiceHead = containerEl.createDiv({ cls: 'aic-settings-section' });

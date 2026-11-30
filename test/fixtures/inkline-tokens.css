@@ -78,7 +78,7 @@ body.theme-light {
   --ink-marker-fill: #b93613;
   --ink-marker-fill-hover: #8f2e10;
   --ink-marker-text: #b93613;
-  --ink-on-marker: #fff6f0;
+  --ink-on-marker: #090a0c;
   --ink-marker-soft: rgba(212, 63, 22, 0.12);
   --ink-marker-border: rgba(212, 63, 22, 0.35);
   --ink-hairline: rgba(23, 26, 32, 0.14);
@@ -92,4 +92,85 @@ body.theme-light {
   --ink-warning: #866c32;
   --ink-success-dot: #5e7a60;
   --ink-hand-ink: #b93613;
+}
+
+/* INKLINER (INKLINE 2.x) --ik-* tokens, both rooms, extracted from the theme for the kit move (0.31.0). */
+body {
+  --ik-t-meta: 12px;
+  --ik-t-ui: 13.5px;
+  --ik-t-read: 15px;
+  --ik-t-title: 22px;
+  --ik-t-section: 13px;
+  --ik-r-key: 5px;
+  --ik-r-chip: 6px;
+  --ik-r-row: 8px;
+  --ik-r-btn: 10px;
+  --ik-r-card: 14px;
+  --ik-r-window: 16px;
+  --ik-r-panel: 18px;
+  --ik-row: 40px;
+  --ik-row-tall: 56px;
+  --ik-row-tree: 28px;
+  --ik-row-menu: 32px;
+  --ik-bar: 44px;
+  --ik-quick: 140ms cubic-bezier(0.2, 0.9, 0.25, 1);
+  --ik-marker: #ff5a2d;
+  --ik-marker-deep: #b8380f;
+  --ik-glow-input: #5271fc;
+  --ik-glow-control: #52f49a;
+  --ik-glow-output: #fd63ff;
+  --ik-glow-refine: #f8a73e;
+  --ik-glow-teams: #8863f3;
+  --ik-glow-gold: #e6c77e;
+  --ik-glow-aynic: #1fc2b2;
+}
+.theme-dark {
+  --ik-float-bg: var(--ink-overlay);
+  --ik-fill: rgba(246, 243, 236, 0.06);
+  --ik-fill-2: rgba(246, 243, 236, 0.11);
+  --ik-border: rgba(246, 243, 236, 0.09);
+  --ik-border-2: rgba(246, 243, 236, 0.14);
+  --ik-edge: inset 0 1px 0 rgba(246, 243, 236, 0.07);
+  --ik-depth: inset 0 1px 0 rgba(246, 243, 236, 0.07), 0 1px 2px rgba(9, 10, 12, 0.35), 0 12px 32px -12px rgba(9, 10, 12, 0.6);
+  --ik-float: inset 0 1px 0 rgba(246, 243, 236, 0.09), 0 0 0 1px rgba(246, 243, 236, 0.10), 0 2px 4px rgba(9, 10, 12, 0.3), 0 24px 64px -16px rgba(9, 10, 12, 0.7);
+  --ik-select: rgba(246, 243, 236, 0.18);
+  --ik-place-input: #9db0ff;
+  --ik-place-control: #7ff2b5;
+  --ik-place-output: #fd9cff;
+  --ik-place-refine: #f9c07a;
+}
+.theme-light {
+  --ik-float-bg: var(--ink-overlay);
+  --ik-fill: rgba(9, 10, 12, 0.05);
+  --ik-fill-2: rgba(9, 10, 12, 0.10);
+  --ik-border: rgba(9, 10, 12, 0.10);
+  --ik-border-2: rgba(9, 10, 12, 0.16);
+  --ik-edge: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  --ik-depth: inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 1px 2px rgba(40, 30, 10, 0.08), 0 12px 32px -14px rgba(40, 30, 10, 0.18);
+  --ik-float: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 0 0 1px rgba(9, 10, 12, 0.10), 0 2px 4px rgba(40, 30, 10, 0.06), 0 24px 64px -16px rgba(40, 30, 10, 0.22);
+  --ik-select: rgba(9, 10, 12, 0.14);
+  --ik-place-input: #2c47c9;
+  --ik-place-control: #13794a;
+  --ik-place-output: #a0259f;
+  --ik-place-refine: #9a5a06;
+}
+.theme-dark, .theme-light {
+  --ik-bg: var(--ink);
+  --ik-bg-2: var(--ink-deep);
+  --ik-surface: var(--ink-2);
+  --ik-surface-2: var(--ink-3);
+  --ik-surface-3: color-mix(in srgb, var(--ink-paper) 7%, var(--ink-3));
+  --ik-text: var(--ink-paper);
+  --ik-text-2: var(--ink-paper-dim);
+  --ik-text-3: var(--ink-paper-faint);
+  --ik-solid: var(--ink-solid);
+  --ik-on-solid: var(--ink-on-solid);
+  --ik-on-marker: var(--ink-on-marker);
+  --ik-good: var(--ink-success-dot);
+  --ik-bad: var(--ink-destructive-text);
+  --ik-warn: var(--ink-warning);
+  --ik-scrim: var(--ink-scrim);
+  --ik-font-body: var(--ink-font-body);
+  --ik-font-display: var(--ink-font-display);
+  --ik-font-code: var(--ink-font-code);
 }
