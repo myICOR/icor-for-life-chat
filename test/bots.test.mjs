@@ -9,7 +9,7 @@ import {
   botInstructions, leadAgents, agentKey, firstMessagePreamble,
   conversationNotePath, conversationNoteHead, renderTurns, byDay, lastLine, dayOf, chatNotePath, linkMentions, touchedPaths,
   legacyBotFields, legacyMemoryLine, voiceFields, modelFields, newMemoryFile, renderChatNote, handoverText,
-  LEAD_NAME, LEAD_ROLE, figureGeometry, FIGURE_SHAPES, BOT_SHAPES, botShape, BOT_COLOURS, botColour, homePose, turned, inkOn, isPale, faceIconSvg, blinkOpen, archiveRoot, DEFAULT_SETTINGS, aiFolder,
+  LEAD_NAME, LEAD_ROLE, roleDraftPrompt, parseRoleDraft, figureGeometry, FIGURE_SHAPES, BOT_SHAPES, botShape, BOT_COLOURS, botColour, homePose, turned, inkOn, isPale, faceIconSvg, blinkOpen, archiveRoot, DEFAULT_SETTINGS, aiFolder,
 } from './build/pure.mjs';
 
 const bot = (id, fm = {}, body = '') => botFrom(id, `09 AI/Bots/${id}`, fm, body);
@@ -328,4 +328,18 @@ test('in an ICOR for Life vault, conversations go to the AI folder unless the Da
   assert.equal(archiveRoot(DEFAULT_SETTINGS, false, '11 Databases', '09 AI', true), '11 Databases/AI Sessions');
   assert.equal(archiveRoot(DEFAULT_SETTINGS, false, '11 Databases', null, false), '11 Databases/AI Sessions');
   assert.equal(archiveRoot({ ...DEFAULT_SETTINGS, archiveFolder: 'Mine' }, false, '11 Databases', '09 AI', false), 'Mine');
+});
+
+test('a bot described in a sentence gets a drafted role it can keep', () => {
+  const { system, prompt } = roleDraftPrompt('Post', 'Reads my inbox every morning and drafts replies');
+  assert.match(system, /Description: /);
+  assert.match(system, /Never invent/);
+  assert.match(prompt, /called Post/);
+  const d = parseRoleDraft('Description: Sorts the inbox and drafts replies\n\n- You read the inbox each morning.\n- You ask before sending anything.');
+  assert.equal(d.description, 'Sorts the inbox and drafts replies');
+  assert.match(d.role, /^- You read the inbox/);
+  assert.equal(parseRoleDraft('   '), null);
+  assert.equal(parseRoleDraft('- Only bullets').description, '');
+  const file = newBotFile({ name: 'Post', description: 'x', face: 'mail', lead: false, created: '2026-11-30', role: '- You read the inbox.' });
+  assert.match(file, /---\n- You read the inbox\.\n$/);
 });

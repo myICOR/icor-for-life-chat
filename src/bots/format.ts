@@ -234,13 +234,15 @@ export function botFolderName(name: string, taken: readonly string[]): string {
 const yamlString = (s: string): string => JSON.stringify(s);
 
 /** A new bot's note. The role stays empty until the interview writes it. */
-export function newBotFile(input: { name: string; description: string; face: string | null; lead: boolean; section?: string | null; created: string }): string {
+export function newBotFile(input: { name: string; description: string; face: string | null; lead: boolean; section?: string | null; created: string; role?: string }): string {
   const lines = ['---', 'type: bot', `name: ${yamlString(input.name)}`, `description: ${yamlString(input.description)}`];
   if (input.face) lines.push(`face: ${input.face}`);
   if (input.section) lines.push(`section: ${yamlString(input.section)}`);
   lines.push('pinned: false');
   if (input.lead) lines.push('lead: true');
-  lines.push(`created: ${input.created}`, '---', '');
+  // The role, when there is one, starts right after the properties: no blank line first.
+  lines.push(`created: ${input.created}`, '---');
+  lines.push(input.role?.trim() ? `${input.role.trim()}\n` : '');
   return lines.join('\n');
 }
 
@@ -251,6 +253,35 @@ export function newBotFile(input: { name: string; description: string; face: str
    09 AI/Bots/Holista/; in any other vault the Bots tab makes them, with the
    four-leaf clover face. A vault's existing lead is never switched: it is
    renamed on its page if the person wants. */
+/* DESCRIBE A BOT, GET ITS ROLE (0.41.0, findings item 13). One sentence from
+   the person becomes a drafted role they read and change before it is saved:
+   writing a good role from nothing is the hard part for someone new. */
+export function roleDraftPrompt(name: string, sentence: string): { system: string; prompt: string } {
+  return {
+    system: [
+      "You write the role of a new bot in the person's notes vault (ICOR for Life, in Obsidian). The role is the body of the bot's note: it tells the bot who it is and how to work.",
+      'Write it to the bot, in the second person ("You ..."), plain and short: 5 to 9 lines as "- " bullets.',
+      'Cover: what it takes off the person\'s plate, how it works with their notes (link people, projects and topics as [[links]]), which kind of sources it may use, what needs the person\'s OK first (anything that sends, deletes, publishes or pays), and how it answers (short, plain).',
+      'Never invent facts about the person, their tools or accounts.',
+      'Reply in this form and nothing else:',
+      'Description: <one line, at most 12 words, what it does>',
+      '',
+      '<the bullets>',
+    ].join('\n'),
+    prompt: `The bot is called ${name.trim() || 'the new bot'}. The person describes it like this:\n\n${sentence.trim()}`,
+  };
+}
+
+/** A drafted role as its one-line description and its body; null when the draft is empty. */
+export function parseRoleDraft(text: string): { description: string; role: string } | null {
+  const t = text.replace(/^```(?:markdown)?\s*|\s*```$/g, '').trim();
+  if (!t) return null;
+  const m = /^description:\s*(.+)$/im.exec(t);
+  const description = m ? m[1]!.trim().replace(/^["']|["']$/g, '') : '';
+  const role = (m ? t.replace(m[0], '') : t).trim();
+  return role ? { description, role } : null;
+}
+
 export const LEAD_NAME = 'Holista';
 export const LEAD_DESCRIPTION = 'Your lead: runs your day and makes your other bots';
 export const LEAD_ROLE = `You are the person's lead bot: they come to you first, with anything.

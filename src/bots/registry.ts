@@ -267,7 +267,7 @@ export class BotRegistry extends Events {
   }
 
   /** A new bot. The first bot in a vault becomes the lead. Returns its id. */
-  async create(input: { name: string; description: string; section?: string | null }): Promise<string> {
+  async create(input: { name: string; description: string; section?: string | null; role?: string }): Promise<string> {
     const root = this.root;
     await this.ensureFolder(root);
     if (!this.app.vault.getAbstractFileByPath(`${root}/${BOTS_README}`)) {
@@ -284,10 +284,11 @@ export class BotRegistry extends Events {
       newBotFile({
         name,
         description: input.description.trim(),
-        face: lead ? 'holista' : suggestFace(`${input.name} ${input.description}`),
+        face: lead ? 'holista' : suggestFace(`${input.name} ${input.description} ${input.role ?? ''}`),
         lead,
         section: input.section ?? null,
         created: today(),
+        role: input.role,
       }),
     );
     await this.app.vault.create(`${folder}/${memoryFileName(id)}`, newMemoryFile(id, name));

@@ -2995,6 +2995,19 @@ body.theme-light:not(.aic-faces-outline) .aic-ico.is-pale .aic-ico-shape { strok
 /* Needs you (0.37.0): the group on top, its heading in the warning colour with a count. */
 .aic-bots__heading.is-need { color: var(--aic-warning, var(--aic-paper)); cursor: default; }
 .aic-bots__count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background-color: var(--aic-warning, var(--aic-paper)); color: var(--aic-face-ink-base); font-size: var(--ik-t-meta, 12px); font-variant-numeric: tabular-nums; }
+/* The ask_bot card's state and Stop (0.41.0). */
+.aic-mention__state { margin-left: auto; }
+.aic-mention__state + .aic-mention__stop, .aic-mention__state ~ .aic-mention__open { margin-left: 6px; }
+.aic-mention.is-stopped .aic-mention__answer { color: var(--aic-dim); }
+/* New bot and the first-run check (0.41.0). */
+.aic-newbot__check, .aic-bots__check { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--aic-hairline); border-radius: var(--ik-r-row, 8px); font-size: var(--ik-t-meta, 12px); color: var(--aic-dim); }
+.aic-newbot__check.is-ok { color: var(--aic-paper); }
+.aic-newbot__check.is-missing, .aic-bots__check { color: var(--aic-warning, var(--aic-paper)); }
+.aic-newbot__check-icon svg, .aic-bots__check-icon svg { width: 14px; height: 14px; }
+.aic-bots__check { margin: 8px 8px 4px; }
+.aic-newbot__draft { display: flex; align-items: center; gap: 10px; margin: 4px 0 12px; }
+.aic-newbot__note { font-size: var(--ik-t-meta, 12px); color: var(--aic-dim); }
+.aic-newbot textarea { width: 100%; font-size: var(--ik-t-ui, 13.5px); }
 /* Usage (0.38.0): the week as seven small bars, today last; totals in words under them. */
 .aic-usage__week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; align-items: end; height: 84px; margin: 6px 0 8px; }
 .aic-usage__day { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; gap: 4px; }

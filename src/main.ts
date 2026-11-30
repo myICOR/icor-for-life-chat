@@ -534,6 +534,24 @@ export default class IcorChatPlugin extends Plugin {
     await offerInstall(this.app, runtime, this.vaultPath);
   }
 
+  /** One run without tools on the default engine (a drafted role): its answer, or an error to show. */
+  async oneShot(system: string, prompt: string, model?: string): Promise<string> {
+    const provider = this.settings.defaultProvider;
+    const runtime = providerFor(provider);
+    if (!runtime?.reflect) throw new Error(`${runtime?.displayName ?? 'The engine'} cannot draft here. Write the role yourself, or ask your lead.`);
+    if (this.detections[provider]?.found === false) throw new Error(`${runtime.displayName} is not found on this computer.`);
+    return runtime.reflect({ cliPath: this.pathFor(provider), cwd: this.vaultPath, detect: this.detectEnvironment(provider), model: model ?? (provider === 'claude' ? 'haiku' : this.modelFor(provider)), allowEnvApiKey: this.settings.allowEnvApiKey }, system, prompt);
+  }
+
+  /** Whether Claude Code is found on this computer, in words (the first-run check). */
+  claudeStatus(): { found: boolean | null; line: string } {
+    if (!Platform.isDesktopApp) return { found: false, line: 'Claude Code runs on a computer, not on phones and tablets.' };
+    const d = this.detections.claude;
+    if (!d) return { found: null, line: 'Looking for Claude Code…' };
+    if (d.found) return { found: true, line: `Claude Code found${d.version ? `, version ${d.version}` : ''}. Your bots run on it.` };
+    return { found: false, line: 'Claude Code is not found on this computer. Your bots need it (or your own API key in the settings). Install it, then sign in once in a terminal with claude.' };
+  }
+
   private detectEnvironment(provider: ProviderId): DetectEnvironment {
     return {
       platform: Platform.isWin ? 'win32' : Platform.isMacOS ? 'darwin' : 'linux',
@@ -1061,6 +1079,13 @@ export default class IcorChatPlugin extends Plugin {
    * without taking the focus from where the person is typing, and its one
    * conversation is resumed first.
    */
+  /** Stop the turn a bot's chat is running (the Stop on an ask_bot card). */
+  stopBot(id: string): void {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_CHAT)) {
+      if (leaf.view instanceof ChatView && leaf.view.heldBotId === id) leaf.view.stopTurn();
+    }
+  }
+
   async relayToBot(id: string, message: string): Promise<string> {
     const bot = this.bots.byId(id);
     if (!bot) throw new Error('that bot is no longer in the bots folder');
