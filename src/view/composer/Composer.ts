@@ -291,7 +291,7 @@ export class Composer {
        model gets to read alongside the words. It opens a menu of the vault's
        own shapes - the open note, any note, a folder, a tag, a property - and
        the view turns a pick into the notes it stands for. */
-    this.addBtn = action.createEl('button', { cls: 'aic-add', type: 'button' });
+    this.addBtn = action.createEl('button', { cls: 'aic-add ik-icon-btn', type: 'button' });
     setIcon(this.addBtn, 'plus');
     this.addBtn.setAttr('aria-label', 'Add context');
     this.addBtn.setAttr('aria-haspopup', 'menu');
@@ -311,7 +311,7 @@ export class Composer {
        and in a narrow composer each says its short name (data-short, swapped
        in by a container query). Send and Stop stay on the right. */
     const pickers = action.createDiv({ cls: 'aic-pickers' });
-    this.providerBtn = pickers.createEl('button', { cls: 'aic-provider-btn', type: 'button' });
+    this.providerBtn = pickers.createEl('button', { cls: 'aic-provider-btn ik-btn ik-btn--sm', type: 'button' });
     this.providerBtn.addEventListener('click', (ev) => this.openProviderMenu(ev));
     this.providerBtn.setAttr('aria-haspopup', 'menu');
     /* The mode trigger keeps the segmented button's class and its tone pair.
@@ -320,12 +320,12 @@ export class Composer {
        changed class would silently leave those four measurements pointing at
        an element that no longer exists - a sweep going green by absence. */
     this.modeEl = pickers.createDiv({ cls: 'aic-seg' });
-    this.modeBtn = this.modeEl.createEl('button', { cls: 'aic-seg-btn', type: 'button' });
+    this.modeBtn = this.modeEl.createEl('button', { cls: 'aic-seg-btn ik-btn ik-btn--sm', type: 'button' });
     this.modeBtn.addEventListener('click', (ev) => this.openModeMenu(ev));
 
-    this.modelBtn = pickers.createEl('button', { cls: 'aic-text-btn', type: 'button' });
+    this.modelBtn = pickers.createEl('button', { cls: 'aic-text-btn ik-btn ik-btn--sm', type: 'button' });
     this.modelBtn.addEventListener('click', (ev) => this.openModelMenu(ev));
-    this.effortBtn = pickers.createEl('button', { cls: 'aic-text-btn', type: 'button' });
+    this.effortBtn = pickers.createEl('button', { cls: 'aic-text-btn ik-btn ik-btn--sm', type: 'button' });
     this.effortBtn.addEventListener('click', (ev) => this.openEffortMenu(ev));
 
     /* THE FACT THAT THESE OPEN A MENU, stated where a screen reader can hear
@@ -355,7 +355,7 @@ export class Composer {
        submits and this button, reachable by click or by focusing it, is the
        only way to interrupt. It exists only while a turn is running: a Stop
        with nothing to stop is a control that lies. */
-    this.stopBtn = action.createEl('button', { cls: 'aic-stop', type: 'button' });
+    this.stopBtn = action.createEl('button', { cls: 'aic-stop ik-icon-btn', type: 'button' });
     const stopGlyph = this.stopBtn.createSpan({ cls: 'aic-stop-icon' });
     setIcon(stopGlyph, 'square');
     // The glyph alone (Tom, 2026-09-06): the word made the control wide
@@ -363,7 +363,8 @@ export class Composer {
     this.stopBtn.setAttr('aria-label', 'Stop the current turn');
     setTooltip(this.stopBtn, 'Stop the current turn');
     this.stopBtn.addEventListener('click', () => this.cb.onStop());
-    this.sendBtn = action.createEl('button', { cls: 'aic-send', type: 'button' });
+    // The view's one marker (INKLINE kit, 0.31.0), with its key.
+    this.sendBtn = action.createEl('button', { cls: 'aic-send ik-btn ik-btn--sm ik-btn--marker', type: 'button' });
 
     /* RUNG 4, THE READOUT STRIP, inside the card and below the action row.
      *
@@ -1089,7 +1090,8 @@ export class Composer {
        after the running turn. The disabled state is the field's, not the turn's. */
     const queueing = this.state.streaming;
     this.sendBtn.toggleClass('is-queue', queueing);
-    this.sendBtn.setText(queueing ? 'Queue' : 'Send');
+    this.sendBtn.createSpan({ cls: 'aic-send-label', text: queueing ? 'Queue' : 'Send' });
+    this.sendBtn.createSpan({ cls: 'ik-key', text: '↵', attr: { 'aria-hidden': 'true' } });
     this.sendBtn.disabled =
       this.textarea.value.trim().length === 0 && this.attachments.length === 0;
     this.sendBtn.setAttr(
@@ -1196,8 +1198,8 @@ export class Composer {
          something is a span. A group chip opens the list it stands for, and a
          list nobody can see is a count nobody can check. */
       const el = chip.onOpen
-        ? this.trayEl.createEl('button', { cls: 'aic-chip is-link', type: 'button' })
-        : this.trayEl.createSpan({ cls: 'aic-chip' });
+        ? this.trayEl.createEl('button', { cls: 'aic-chip ik-chip is-link', type: 'button' })
+        : this.trayEl.createSpan({ cls: 'aic-chip ik-chip' });
       if (chip.count !== undefined) el.addClass('is-group');
       const glyph = el.createSpan({ cls: 'aic-chip-icon' });
       setIcon(glyph, chip.icon);

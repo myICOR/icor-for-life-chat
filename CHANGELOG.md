@@ -3,6 +3,19 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.31.0
+
+INKLINER step 5: AI Chat on the INKLINE plugin kit (Tom approved the INKLINER plan's step 5; audit in 08 Workbench/2026-11-30 INKLINER Obsidian audit). A visual move only: every feature works as before.
+
+- **The kit, bundled.** `vendor/ik-kit.css` (INKLINE 2.1.2) opens `styles.css`, copied as is. Send and the bot page's "Talk to" are the kit's marker button. Send shows its ↵ key. Stop and every icon button are the kit's icon button. The runtime, mode, model and effort pickers are kit small buttons. Context chips, agent chips and tags are kit chips.
+- **One marker per view.** The marker is Send in the chat and "Talk to" on a bot's page, and nothing else. The caret, link and pin icons, underlines, the settings index, a question's check and the thinking line are text or quiet ink. A focused composer gets a strong neutral edge. Selected shapes and voices are a fill, not an orange border. A bot at work, its trail and a finished tab's dot are the AI's teal; a bot that needs you is amber. The keyboard ring is the one exception (1.5px; on paper the deeper marker so it reads).
+- **Type on the scale.** No mono labels and no uppercase: chips, meta, kickers and readouts are 12px body type in sentence case, with tabular figures. Text is 13.5, reading 15 and titles 22, and the display and hand faces are gone from the view. Mono is kept for code only (tool targets and output).
+- **Tokens.** Every `--aic-*` colour is an alias of an INKLINER `--ik-*` token with an Obsidian fallback. The plugin's own palette and room split are gone, and no raw hex is left (one named constant, the ink of a bot's eyes).
+- **Settings and the bot page in the kit's voice.** Section heads are sentence case. Obsidian's own setting buttons (Replace with an image, Show shapes, the settings actions) are drawn as the kit's small button, so they read on paper too. Colour swatches are round under the theme's squircle corners.
+- **Mode tone as a dot.** Auto-accept shows an amber dot, Bypass a red dot and ring, and Plan a quiet fill, not coloured washes.
+- **A new test, `test/kit.test.mjs`.** It checks the bundled kit is the vendored copy, no raw hex, sizes on the scale, no mono labels, one marker button per view, and the marker nowhere else. The four-room style test now measures the new rules. The status strip measures fractional widths, so the proportional face never drops its figures.
+- **Known:** the lead bot is still filled in the marker (Tom, 0.28.3), and the colour picker offers the marker as a swatch. A bot's face is the bot's colour, not UI chrome.
+
 ## 0.30.2
 
 - **The sign-in is an icon, not a line** (Tom, 2026-11-30: "it's not disappearing and looks like the interface is broken"). "Signed in through Claude Code. Send a message to see…" no longer sits above every chat. A key icon in the chat's header carries a dot in INKLINE's status colours. Green is your subscription. Amber is an API key, billed per use. Grey is not known until the first message. Red means Claude Code is not set up. Blue is the own-key engine. Hover for the words, or click for them in a small card; Escape or a click elsewhere closes it. The dot changes as soon as the first message tells which sign-in answers.

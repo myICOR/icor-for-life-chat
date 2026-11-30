@@ -456,7 +456,7 @@ export class StreamRenderer {
        than a button that does nothing. */
     if (key !== null && text) {
       well.dataset.wellKey = key;
-      const pin = well.createEl('button', { cls: 'aic-user-pin', type: 'button' });
+      const pin = well.createEl('button', { cls: 'aic-user-pin ik-icon-btn', type: 'button' });
       setIcon(pin, 'pin');
       pin.setAttr('aria-label', 'Pin this prompt');
       setTooltip(pin, 'Pin this prompt');
@@ -473,8 +473,8 @@ export class StreamRenderer {
       for (const ctx of contexts) {
         const openable = ctx.path !== null || ctx.count > 1 || ctx.kind !== 'note';
         const chip = openable
-          ? strip.createEl('button', { cls: 'aic-chip is-link', type: 'button' })
-          : strip.createSpan({ cls: 'aic-chip' });
+          ? strip.createEl('button', { cls: 'aic-chip ik-chip is-link', type: 'button' })
+          : strip.createSpan({ cls: 'aic-chip ik-chip' });
         if (ctx.count > 1) chip.addClass('is-group');
         const glyph = chip.createSpan({ cls: 'aic-chip-icon' });
         setIcon(glyph, CONTEXT_ICON[ctx.kind]);
@@ -521,8 +521,8 @@ export class StreamRenderer {
          pretending. */
       const openable = contextPath !== null && contextPath !== '';
       const chip = openable
-        ? row.createEl('button', { cls: 'aic-chip is-link', type: 'button' })
-        : row.createSpan({ cls: 'aic-chip' });
+        ? row.createEl('button', { cls: 'aic-chip ik-chip is-link', type: 'button' })
+        : row.createSpan({ cls: 'aic-chip ik-chip' });
       const glyph = chip.createSpan({ cls: 'aic-chip-icon' });
       setIcon(glyph, 'eye');
       chip.createSpan({ text: contextNote });
@@ -597,7 +597,7 @@ export class StreamRenderer {
     const primary = actions.filter((a) => a.section === 'primary');
     const more = actions.filter((a) => a.section === 'more');
     for (const action of primary) {
-      const btn = bar.createEl('button', { cls: 'aic-icon-btn aic-reply-btn', type: 'button' });
+      const btn = bar.createEl('button', { cls: 'aic-icon-btn ik-icon-btn aic-reply-btn', type: 'button' });
       setIcon(btn, action.icon);
       btn.setAttr('aria-label', action.label);
       setTooltip(btn, action.label);
@@ -607,7 +607,7 @@ export class StreamRenderer {
       });
     }
     if (more.length > 0) {
-      const btn = bar.createEl('button', { cls: 'aic-icon-btn aic-action aic-action-more', type: 'button' });
+      const btn = bar.createEl('button', { cls: 'aic-icon-btn ik-icon-btn aic-action aic-action-more', type: 'button' });
       setIcon(btn, 'ellipsis');
       btn.setAttr('aria-label', 'More actions');
       btn.setAttr('aria-haspopup', 'menu');
