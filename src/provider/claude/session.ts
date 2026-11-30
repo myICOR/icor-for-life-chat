@@ -52,7 +52,7 @@
 
 import { query, AbortError } from '@anthropic-ai/claude-agent-sdk';
 import type { Options, Query, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import { OBSIDIAN_SERVER, OBSIDIAN_TOOLS, obsidianServer } from './obsidianTools';
+import { ASK_BOT_TOOL, OBSIDIAN_SERVER, OBSIDIAN_TOOLS, obsidianServer } from './obsidianTools';
 import { Normalizer } from './normalize';
 import { toolPurpose, toolTarget } from '../tooling';
 import { launchPermissions } from './launch';
@@ -457,7 +457,7 @@ export class ChatSession implements ProviderSession {
     /* Obsidian itself: what is open, and opening a note. Allowed without asking, because they only look and open. */
     if (config.obsidian) {
       options.mcpServers = { ...(options.mcpServers ?? {}), [OBSIDIAN_SERVER]: obsidianServer(config.obsidian) };
-      options.allowedTools = [...(options.allowedTools ?? []), ...OBSIDIAN_TOOLS];
+      options.allowedTools = [...(options.allowedTools ?? []), ...OBSIDIAN_TOOLS, ...(config.obsidian.askBot ? [ASK_BOT_TOOL] : [])];
     }
     if (config.model) options.model = config.model;
     if (config.effort) options.effort = config.effort;

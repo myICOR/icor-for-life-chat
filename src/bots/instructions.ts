@@ -107,7 +107,9 @@ export function botInstructions(ctx: BotContext): string {
     );
     if (others.length) {
       out.push(
-        'The other bots, each available to you as a helper (a subagent) for a piece of your work. Their own conversations are theirs; when the person wants a bot itself, tell them to mention it.\n' +
+        'The other bots, the person\'s team. When a request is in another bot\'s field, ask that bot in its own chat with the obsidian tool ask_bot ' +
+          '(it answers with its own memory, skills and journal, and the person sees the exchange in both chats); say who you asked, and bring its answer into yours. ' +
+          'Ask the ones whose field it is, one request each, written so it stands on its own. For a quick piece of work that needs none of that, they are also helpers (subagents).\n' +
           others.map((b) => `- [[${b.id}]]${b.id === b.name ? '' : ` (${b.name})`}, ${b.file}${b.description ? `: ${b.description}` : ''}`).join('\n'),
       );
     }

@@ -226,6 +226,11 @@ export interface ObsidianBridge {
   runCommand(id: string): Promise<string>;
   /** Closes the tabs showing a file; the file stays. */
   closeTab(path: string): string;
+  /**
+   * The lead only (0.30.0): sends a request into another bot's own chat (its
+   * session, memory, skills and journal) and gives back its answer.
+   */
+  askBot?(bot: string, request: string): Promise<string>;
 }
 
 export interface ShowInput {

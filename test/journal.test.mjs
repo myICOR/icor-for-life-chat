@@ -64,3 +64,12 @@ test('the Claude runtime the chats use can look back for a journal (the lazy wra
   const lazy = src.slice(src.indexOf('const claudeProviderLazy'), src.indexOf('const codexProviderLazy'));
   assert.match(lazy, /reflect\(config, system, prompt\)/);
 });
+
+test('the lead is told to ask the other bots in their own chats with ask_bot', () => {
+  const lead = { id: 'Ada', name: 'Ada', description: 'Runs the day', role: 'Plan my day.', file: 'A.md', memoryFile: 'A memory.md', folder: 'A', skills: [], models: {}, lead: true, hidden: false };
+  const quill = { ...lead, id: 'Quill', name: 'Quill', description: 'Writes drafts', file: 'Q.md', lead: false };
+  const text = botInstructions({ bot: lead, memory: '', recent: '', others: [quill], conversations: 'C' });
+  assert.match(text, /ask_bot/);
+  assert.match(text, /\[\[Quill\]\], Q\.md: Writes drafts/);
+  assert.doesNotMatch(botInstructions({ bot: quill, memory: '', recent: '', others: [lead], conversations: 'C' }), /ask_bot/);
+});

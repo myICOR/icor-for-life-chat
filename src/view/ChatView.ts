@@ -102,6 +102,9 @@ interface TranscriptEntry {
   at: number;
 }
 
+/** How long the lead waits for a bot it asked (ask_bot) before leaving it to finish in its own chat. */
+const ASK_OTHER_WAIT_MS = 4 * 60 * 1000;
+
 const REMOTE_CONTROL_BANNER_TEXT =
   'This chat is open in a terminal with Remote Control. Continue it in the Claude app on your phone, or bring it back here.';
 
@@ -1857,7 +1860,8 @@ export class ChatView extends ItemView {
       allowEnvApiKey: settings.allowEnvApiKey,
       ...(this.botContext ? { instructions: this.botContext.instructions } : {}),
       ...(this.botContext?.agents ? { agents: this.botContext.agents } : {}),
-      obsidian: obsidianBridge(this.app),
+      // The lead also reaches the other bots' own chats (ask_bot, 0.30.0); only the lead, so bots never ask each other in circles.
+      obsidian: this.bot?.lead ? { ...obsidianBridge(this.app), askBot: (name: string, request: string) => this.askOtherBot(name, request) } : obsidianBridge(this.app),
     };
     const hooks: SessionHooks = {
         onEvent: (event) => this.store.apply(event),
@@ -2456,6 +2460,51 @@ export class ChatView extends ItemView {
         this.paintMentionAnswer(card, bot, null, error instanceof Error ? error.message : String(error));
       }
     }
+  }
+
+  /**
+   * The lead asks another bot in its own chat (the ask_bot tool): the request
+   * shows here as a card and goes into that bot's chat through the same relay
+   * as a mention, and its answer comes back as the tool's result. A bot that
+   * takes longer than ASK_OTHER_WAIT_MS is left to finish in its own chat.
+   */
+  private async askOtherBot(name: string, request: string): Promise<string> {
+    const origin = this.bot;
+    const registry = this.plugin.bots;
+    const key = name.replace(/^@|^\[\[|\]\]$/g, '').split('|')[0]!.trim().toLowerCase();
+    const others = registry.bots.filter((b) => b.id !== origin?.id && !b.hidden);
+    const bot = others.find((b) => b.id.toLowerCase() === key || b.name.toLowerCase() === key);
+    if (!bot) return `There is no other bot called "${name}". The bots are: ${others.map((b) => b.name).join(', ') || 'none yet'}.`;
+    if (!request.trim()) return 'The request is empty: write what you need from the bot.';
+    const card = this.renderMentionCard(bot, request);
+    const provider = this.engine === 'own-key' ? 'own-key' : this.provider;
+    const message = handOverText({ from: origin ? `${origin.name}, your lead` : 'the lead', text: request, recent: [], fromBotName: origin?.name ?? null });
+    // Block-bodied callbacks only: a concise one returning a component froze Obsidian once (test/thenable.test.mjs).
+    const answer: Promise<{ a: string } | { error: string }> = this.plugin.relayToBot(bot.id, message).then(
+      (a) => {
+        return { a: a.trim() || 'Done.' };
+      },
+      (error: unknown) => {
+        return { error: error instanceof Error ? error.message : String(error) };
+      },
+    );
+    const waited = await Promise.race([answer, new Promise<null>((resolve) => window.setTimeout(() => resolve(null), ASK_OTHER_WAIT_MS))]);
+    if (waited === null) {
+      const el = card.querySelector('.aic-mention__answer');
+      if (el instanceof HTMLElement) el.setText(`${bot.name} is still working on it in its own chat…`);
+      void answer.then((late) => {
+        if ('error' in late) this.paintMentionAnswer(card, bot, null, late.error);
+        else this.paintMentionAnswer(card, bot, late.a);
+      });
+      return `${bot.name} is still working on it in its own chat. Tell the person it will answer there, and go on.`;
+    }
+    if ('error' in waited) {
+      this.paintMentionAnswer(card, bot, null, waited.error);
+      return `${bot.name} could not be asked: ${waited.error}`;
+    }
+    this.paintMentionAnswer(card, bot, waited.a);
+    if (origin) void registry.appendBlock(origin, `> **${bot.name}** answered in their own chat: ${waited.a.split('\n')[0] ?? ''}\n`, Date.now(), provider);
+    return `${bot.name} answered in its own chat:\n\n${waited.a}`;
   }
 
   private renderMentionCard(bot: Bot, text: string): HTMLElement {
