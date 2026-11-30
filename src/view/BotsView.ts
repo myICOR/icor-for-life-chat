@@ -264,7 +264,7 @@ export class BotsView extends ItemView {
         return null;
       }
     }
-    return new BotFace(parent, { name: bot.name, shape: bot.face, eyes: bot.eyes, color: bot.color }, size, state, bot.name);
+    return new BotFace(parent, { name: bot.name, shape: bot.face, eyes: bot.eyes, color: bot.color, lead: bot.lead }, size, state, bot.name);
   }
 
   private renderGroup(list: HTMLElement, label: string, key: GroupKey, bots: Bot[], isSection: boolean): void {

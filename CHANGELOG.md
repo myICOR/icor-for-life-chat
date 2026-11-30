@@ -3,6 +3,11 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.28.3
+
+- **The lead bot is the four-leaf clover** (Tom: "the default shape for our main bot Holista should be the four leaf glover version"). A lead without a shape of its own, or with the old crown, wears the clover, filled and turning like every face. A new lead starts with it, and the lead's shape picker offers it.
+- **The lead bot wears the marker** (Tom, 2026-11-30: "make default orchestrator bot INKLINE accent color"). Without a colour of its own, the lead bot is INKLINE's accent, #FF5A2D, on its face and its tab. Its page says so, and the marker is also a swatch. No other bot gets it by name. On a marker face, the work trail and the needs-you ring are paper so they still show.
+
 ## 0.28.2
 
 - **The colour swatches show their colours.** Obsidian's own button style painted them grey and square; they are round, in their colours, six to a row, and the chosen one is ringed.

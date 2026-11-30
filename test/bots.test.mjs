@@ -217,6 +217,10 @@ test('a bot wears a soft shape: its own, the soft one for an old picture shape, 
   assert.ok(!BOT_SHAPES.includes('megaphone') && !BOT_SHAPES.includes('holista'));
   assert.equal(botShape('Quill', 'cloud'), 'cloud');
   assert.equal(botShape('Holista', 'holista'), 'holista');
+  // The lead wears the clover unless it chose another shape (its old crown included).
+  assert.equal(botShape('Ada', null, true), 'holista');
+  assert.equal(botShape('Ada', 'crown', true), 'holista');
+  assert.equal(botShape('Ada', 'cloud', true), 'cloud');
   assert.equal(botShape('Pebble', 'megaphone'), 'chat');
   assert.equal(botShape('Moss', null), botShape('Moss', null));
   assert.ok(BOT_SHAPES.includes(botShape('Moss', null)));
@@ -236,6 +240,10 @@ test('a bot has a colour: its own hex, a palette name, or one its name picks; ey
   assert.equal(botColour('Quill', null), botColour('Quill', null));
   assert.ok(BOT_COLOURS.some(([, hex]) => hex === botColour('Moss', 'not-a-colour')));
   assert.equal(botColour('Holista', null, 'holista'), '#F2EFE8');
+  // The lead wears the marker unless it chose a colour; nobody else gets it by name.
+  assert.equal(botColour('Holista', null, 'holista', true), '#FF5A2D');
+  assert.equal(botColour('Ada', 'teal', 'blob', true), BOT_COLOURS.find(([n]) => n === 'teal')[1]);
+  for (const n of ['Quill', 'Moss', 'Pebble', 'Rook', 'Nova', 'Iris', 'Juno', 'Orla', 'Pip', 'Ada']) assert.notEqual(botColour(n, null), '#FF5A2D', n);
   assert.match(inkOn('#F29B38'), /^#[0-9a-f]{6}$/);
   assert.ok(parseInt(inkOn('#F2EFE8').slice(1, 3), 16) < 60, 'ink stays dark on paper');
 });

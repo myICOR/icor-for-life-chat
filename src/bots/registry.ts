@@ -274,7 +274,7 @@ export class BotRegistry extends Events {
       newBotFile({
         name,
         description: input.description.trim(),
-        face: suggestFace(`${input.name} ${input.description}`) ?? (lead ? 'flower' : null),
+        face: lead ? 'holista' : suggestFace(`${input.name} ${input.description}`),
         lead,
         section: input.section ?? null,
         created: today(),

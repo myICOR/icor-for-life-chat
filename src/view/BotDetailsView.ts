@@ -149,7 +149,7 @@ export class BotDetailsView extends ItemView {
       const file = avatar;
       faceEl.createEl('img', { cls: 'aic-bots__avatar', attr: { src: this.app.vault.getResourcePath(file), alt: '' } });
     } else {
-      this.faces.push(new BotFace(faceEl, { name: bot.name, shape: bot.face, eyes: bot.eyes, color: bot.color }, 96, registry.activity.get(bot.id)?.state ?? 'idle', bot.name, { still: true }));
+      this.faces.push(new BotFace(faceEl, { name: bot.name, shape: bot.face, eyes: bot.eyes, color: bot.color, lead: bot.lead }, 96, registry.activity.get(bot.id)?.state ?? 'idle', bot.name, { still: true }));
     }
     head.createDiv({ cls: 'aic-bot-details__name', text: bot.name });
     if (bot.lead) head.createDiv({ cls: 'aic-bot-details__tag', text: 'Lead' });
@@ -211,8 +211,8 @@ export class BotDetailsView extends ItemView {
     if (bot.avatar) return;
 
     // Colour (Tom, 2026-11-30: "let me also pick colors"): a swatch, any colour, or the one the name picks.
-    const current = botColour(bot.name, bot.color, botShape(bot.name, bot.face));
-    const colour = new Setting(root).setName('Colour').setDesc(bot.color ? (BOT_COLOURS.find(([, hex]) => hex.toLowerCase() === current.toLowerCase())?.[0] ?? current) : 'Picked by the name');
+    const current = botColour(bot.name, bot.color, botShape(bot.name, bot.face, bot.lead), bot.lead);
+    const colour = new Setting(root).setName('Colour').setDesc(bot.color ? (BOT_COLOURS.find(([, hex]) => hex.toLowerCase() === current.toLowerCase())?.[0] ?? current) : bot.lead ? 'The marker, as the lead' : 'Picked by the name');
     const swatches = colour.controlEl.createDiv({ cls: 'aic-bot-details__swatches' });
     for (const [name, hex] of BOT_COLOURS) {
       const sw = swatches.createEl('button', { cls: 'aic-bot-details__swatch', attr: { 'aria-label': name, title: name } });
@@ -228,7 +228,7 @@ export class BotDetailsView extends ItemView {
       for (const e of EYE_STYLES) d.addOption(e, e);
       d.setValue(bot.eyes ?? '').onChange((v) => void registry.update(bot, { eyes: v || null }));
     });
-    const worn = botShape(bot.name, bot.face);
+    const worn = botShape(bot.name, bot.face, bot.lead);
     const shapes = new Setting(root).setName('Shape').setDesc(bot.face ? worn : `${worn}, picked by the name`);
     shapes.addButton((b) => b.setButtonText(this.shapesOpen ? 'Hide shapes' : 'Show shapes').onClick(() => {
       this.shapesOpen = !this.shapesOpen;
@@ -237,10 +237,11 @@ export class BotDetailsView extends ItemView {
     if (bot.face) shapes.addButton((b) => b.setButtonText('Let the name pick').onClick(() => void registry.update(bot, { face: null })));
     if (!this.shapesOpen) return;
     const grid = root.createDiv({ cls: 'aic-bot-details__shapes' });
-    for (const shape of BOT_SHAPES) {
+    // The lead may also wear the clover, its own shape.
+    for (const shape of bot.lead ? ['holista', ...BOT_SHAPES] : BOT_SHAPES) {
       const cell = grid.createEl('button', { cls: 'aic-bot-details__shape', attr: { 'aria-label': shape, title: shape } });
       if (shape === worn) cell.addClass('is-on');
-      this.faces.push(new BotFace(cell, { name: bot.name, shape, eyes: bot.eyes, color: bot.color }, 32, 'idle', undefined, { still: true }));
+      this.faces.push(new BotFace(cell, { name: bot.name, shape, eyes: bot.eyes, color: bot.color, lead: bot.lead }, 32, 'idle', undefined, { still: true }));
       cell.addEventListener('click', () => void registry.update(bot, { face: shape }));
     }
   }

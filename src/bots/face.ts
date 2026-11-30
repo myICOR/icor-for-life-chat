@@ -207,16 +207,20 @@ export const BOT_COLOURS: ReadonlyArray<readonly [string, string]> = [
   ['orange', '#F29B38'], ['red', '#E5484D'], ['pink', '#E2559E'], ['purple', '#8E62F0'],
   ['blue', '#3F7FEE'], ['sky', '#4DAEE0'], ['teal', '#26AFA2'], ['green', '#46B47E'],
   ['yellow', '#EEC04F'], ['brown', '#9A6B45'], ['slate', '#737985'], ['paper', '#F2EFE8'],
+  ['marker', '#FF5A2D'],
 ];
-/** A bot's colour: a hex it chose, a palette name, or one its name picks (Holista's lobes are paper). */
-export function botColour(name: string, color: string | null | undefined, shape?: string | null): string {
+/** INKLINE's one accent: the lead bot's colour unless it chose another (Tom, 2026-11-30: "make default orchestrator bot INKLINE accent color"). */
+export const LEAD_COLOUR = '#FF5A2D';
+/** A bot's colour: a hex it chose, a palette name, the marker for the lead, or one its name picks (Holista's lobes are paper). */
+export function botColour(name: string, color: string | null | undefined, shape?: string | null, lead = false): string {
   const c = (color ?? '').trim();
   if (/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(c)) return c;
   const named = BOT_COLOURS.find(([n]) => n === c.toLowerCase());
   if (named) return named[1];
+  if (lead) return LEAD_COLOUR;
   if (shape === 'holista') return '#F2EFE8';
-  // Any colour but paper, spread evenly over names.
-  return BOT_COLOURS[Math.floor(rng(name || 'bot', 11)() * (BOT_COLOURS.length - 1))]![1];
+  // Any colour but paper and the marker (the lead's), spread evenly over names.
+  return BOT_COLOURS[Math.floor(rng(name || 'bot', 11)() * (BOT_COLOURS.length - 2))]![1];
 }
 /** How a face rests when it is not looking anywhere: a gaze (-1..1 each way) and a roll in degrees, its own. */
 export function homePose(name: string): { gx: number; gy: number; roll: number } {
@@ -265,10 +269,10 @@ export function inkOn(hex: string): string {
 }
 
 /** A bot's still face as the inside of an icon (`addIcon`, a 100 box): its shape in its colour, its eyes in ink, in its own pose. */
-export function faceIconSvg(name: string, face: string | null | undefined, color: string | null | undefined, eyes?: string | null): string {
-  const shape = botShape(name, face);
+export function faceIconSvg(name: string, face: string | null | undefined, color: string | null | undefined, eyes?: string | null, lead = false): string {
+  const shape = botShape(name, face, lead);
   const g = figureGeometry(name, shape, 24, eyes ?? null);
-  const fill = botColour(name, color, shape), ink = inkOn(fill);
+  const fill = botColour(name, color, shape, lead), ink = inkOn(fill);
   const { gx, gy, roll } = homePose(name);
   const d = dPath(g.pts.map((p) => { const q = turned(p, gx, gy); return [q[0], q[1]] as Pt; }));
   const eyeEls = g.eyes.map((e, i) => {
@@ -290,7 +294,11 @@ const LEGACY: Record<string, string> = {
   rosette: 'flower', star: 'puff', cloud: 'cloud', people: 'peanut', book: 'peanut', page: 'tablet', phone: 'tablet',
 };
 /** The shape a bot wears: its own soft shape, the soft one for a picture shape it chose before, or one picked by its name. */
-export function botShape(name: string, face: string | null | undefined): string {
+export function botShape(name: string, face: string | null | undefined, lead = false): string {
+  /* The lead (the main bot, Holista in an ICOR for Life vault) wears the
+     four-leaf clover unless it chose another shape; the crown was the lead's
+     picture before 0.27.0 (Tom, 2026-11-30). */
+  if (lead && (!face || face === 'crown')) return 'holista';
   if (face && (RESERVED.has(face) || BOT_SHAPES.includes(face))) return face;
   if (face && LEGACY[face]) return LEGACY[face];
   return BOT_SHAPES[hash((face || name || 'bot').toLowerCase(), 7) % BOT_SHAPES.length]!;
