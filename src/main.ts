@@ -371,12 +371,15 @@ export default class IcorChatPlugin extends Plugin {
     for (const provider of availableProviders()) provider.dispose?.();
     this.sweepRetiredLauncher();
     this.subagents.clear();
-    document.body.removeClass('aic-faces-outline');
+    document.body.removeClass('aic-faces-outline', 'aic-faces-light', 'aic-faces-shadow');
   }
 
-  /** Filled or outline faces, everywhere at once (faces, tab icons, settings): one class on the body the styles read. */
+  /** Filled or outline faces and their light and shadow, everywhere at once (faces, tab icons, settings): one class on the body the styles read. */
   applyFaceLook(): void {
-    document.body.toggleClass('aic-faces-outline', this.settings.botFaceLook === 'outline');
+    const body = document.body, s = this.settings;
+    body.toggleClass('aic-faces-outline', s.botFaceLook === 'outline');
+    body.toggleClass('aic-faces-light', s.botFaceLight);
+    body.toggleClass('aic-faces-shadow', s.botFaceShadow);
   }
 
   private sweepRetiredLauncher(): void {

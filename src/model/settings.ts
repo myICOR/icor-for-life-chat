@@ -48,6 +48,10 @@ export interface ChatSettings {
   botsOpenIn: 'main' | 'sidebar';
   /** How the bots' faces are drawn: a filled shape with ink eyes, or a line in the bot's colour (Tom, 2026-11-30). */
   botFaceLook: 'filled' | 'outline';
+  /** A filled face lit from above: soft light at the top left, shade at the bottom right, a shine (0.34.0). */
+  botFaceLight: boolean;
+  /** A soft shadow under each face, so it sits (0.34.0). */
+  botFaceShadow: boolean;
 }
 
 export const DEFAULT_SETTINGS: ChatSettings = {
@@ -70,6 +74,8 @@ export const DEFAULT_SETTINGS: ChatSettings = {
   finishChime: false,
   botsOpenIn: 'main',
   botFaceLook: 'filled',
+  botFaceLight: true,
+  botFaceShadow: true,
 };
 
 /* THE STATUSLINE'S READOUTS, fixed (0.17.0; they were eight switches before).

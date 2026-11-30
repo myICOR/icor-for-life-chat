@@ -73,10 +73,14 @@ export function blinkOpen(ms: number): number {
   return 1;
 }
 
+/** Each face's own ids for its gradients and clip. */
+let faceIds = 0;
+
 interface Live {
   root: SVGSVGElement;
   fig: SVGGElement;
   ln: SVGPathElement;
+  light: FaceLight;
   mk: SVGCircleElement;
   tail: SVGPathElement;
   eyes: SVGGElement[];
@@ -276,6 +280,7 @@ function frame(f: Live, dt: number): void {
   const ly = Math.max(-1.2, Math.min(1.2, f.gy.x));
   // The whole face turns toward the look: the outline, the marker and the eyes, on a domed plate in perspective.
   f.ln.setAttribute('d', dPath(drawn.map((p) => { const q = turned(p, lx, ly); return [q[0], q[1]] as Pt; })));
+  placeLight(f.light, lx, ly);
   if (tail && target) {
     const m = turned(target, lx, ly);
     f.mk.setAttribute('cx', m[0].toFixed(2));
@@ -307,6 +312,26 @@ function placeEyes(g: FigureGeometry, eyes: SVGGElement[], pus: SVGGraphicsEleme
       pu.setAttribute('ry', a.h.toFixed(2));
     }
   });
+}
+
+interface FaceLight { lit: SVGRadialGradientElement; shine: SVGEllipseElement; at: [number, number, number, number, number, number] }
+
+/**
+ * The light on a face turned toward (`lx`, `ly`): the shine and the centre
+ * of the soft light sit on the domed face like the eyes do, so they travel
+ * round with it, and the shine narrows the way the turn foreshortens it.
+ */
+function placeLight(l: FaceLight, lx: number, ly: number): void {
+  const [gx, gy, sx, sy, rx, ry] = l.at;
+  const c = turned([gx, gy], lx, ly);
+  l.lit.setAttribute('cx', c[0].toFixed(2));
+  l.lit.setAttribute('cy', c[1].toFixed(2));
+  const [x, y, k] = turned([sx, sy], lx, ly);
+  l.shine.setAttribute('cx', x.toFixed(2));
+  l.shine.setAttribute('cy', y.toFixed(2));
+  l.shine.setAttribute('rx', (rx * k * (1 - 0.3 * Math.abs(lx))).toFixed(2));
+  l.shine.setAttribute('ry', (ry * k * (1 - 0.25 * Math.abs(ly))).toFixed(2));
+  l.shine.setAttribute('transform', `rotate(${(-30 + lx * 14).toFixed(2)} ${x.toFixed(2)} ${y.toFixed(2)})`);
 }
 
 function tick(now: number): void {
@@ -413,8 +438,32 @@ export class BotFace {
     } else {
       this.root.setAttribute('aria-hidden', 'true');
     }
+    /* DEPTH (0.34.0, Tom 2026-11-30: lit from above and a shadow, each its
+       own setting; cheeks were tried and dropped as too childish). Every face
+       carries them and the body classes the settings set show them. The
+       light is a gradient and a shine clipped to the face's own line (a
+       <use> of it); both sit on the domed face and turn with it (Tom: "it
+       should properly move based on the 3D shape of the face moving"). The
+       shadow sits under the face and does not turn. */
+    const id = `aic-face-${++faceIds}`;
+    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const [px, py] of g.pts) { x0 = Math.min(x0, px); y0 = Math.min(y0, py); x1 = Math.max(x1, px); y1 = Math.max(y1, py); }
+    const w = x1 - x0, h = y1 - y0;
+    const defs = el('defs', {}, this.root);
+    const lit = el('radialGradient', { class: 'aic-face__lit', id: `${id}-l`, gradientUnits: 'userSpaceOnUse', cx: x0 + w * 0.32, cy: y0 + h * 0.26, r: Math.max(w, h) * 0.78 }, defs);
+    el('stop', { offset: 0, 'stop-color': '#fff', 'stop-opacity': 0.36 }, lit);
+    el('stop', { offset: 0.55, 'stop-color': '#fff', 'stop-opacity': 0 }, lit);
+    el('stop', { offset: 1, 'stop-color': '#000', 'stop-opacity': 0.24 }, lit);
+    const dark = el('radialGradient', { id: `${id}-s` }, defs);
+    el('stop', { offset: 0, 'stop-color': '#000', 'stop-opacity': 0.5 }, dark);
+    el('stop', { offset: 1, 'stop-color': '#000', 'stop-opacity': 0 }, dark);
+    el('use', { href: `#${id}` }, el('clipPath', { id: `${id}-c` }, defs));
+    el('ellipse', { class: 'aic-face__shadow', cx: 50, cy: y1 + 4, rx: w * 0.4, ry: 4.2, fill: `url(#${id}-s)` }, this.root);
     this.fig = el('g', { class: 'aic-face__fig is-idle' }, this.root);
-    el('path', { class: 'aic-face__ln', d: g.d }, this.fig);
+    el('path', { class: 'aic-face__ln', id, d: g.d }, this.fig);
+    const light = el('g', { class: 'aic-face__light', 'clip-path': `url(#${id}-c)` }, this.fig);
+    el('rect', { x: -20, y: -20, width: 140, height: 140, fill: `url(#${id}-l)` }, light);
+    this.light = { lit, shine: el('ellipse', { class: 'aic-face__shine' }, light), at: [x0 + w * 0.32, y0 + h * 0.26, x0 + w * 0.3, y0 + h * 0.2, Math.max(3.5, w * 0.09), Math.max(2, w * 0.05)] };
     g.eyes.forEach((e, i) => {
       const eye = el('g', { class: 'aic-face__eye', transform: `translate(${e.x} ${e.y}) scale(${e.scale})` }, this.fig);
       if (e.square) el('rect', { class: 'aic-face__pu', x: -e.r * 0.9, y: -e.r * 0.9, width: e.r * 1.8, height: e.r * 1.8 }, eye);
@@ -458,7 +507,11 @@ export class BotFace {
     this.fig.setAttribute('transform', `rotate(${roll.toFixed(2)} 50 50)`);
     this.fig.querySelector<SVGPathElement>('.aic-face__ln')?.setAttribute('d', dPath(line.map((p) => { const q = turned(p, gx, gy); return [q[0], q[1]] as Pt; })));
     placeEyes(this.g, Array.from(this.fig.querySelectorAll<SVGGElement>('.aic-face__eye')), Array.from(this.fig.querySelectorAll<SVGGraphicsElement>('.aic-face__pu')), gx, gy, 1, this.g.eyes.map((e) => e.scale));
+    placeLight(this.light, gx, gy);
   }
+
+  /** Its light: the gradient, the shine and where both sit on the face at rest (gradient x, y; shine x, y, half width, half height). */
+  private readonly light: FaceLight;
 
   /** What the bot is doing. A small face shows only rest and needs-you. */
   setState(state: FaceState): void {
@@ -476,6 +529,7 @@ export class BotFace {
       root: this.root,
       fig: this.fig,
       ln: q<SVGPathElement>('.aic-face__ln'),
+      light: this.light,
       mk: q<SVGCircleElement>('.aic-face__mk'),
       tail: q<SVGPathElement>('.aic-face__tail'),
       eyes: Array.from(this.fig.querySelectorAll<SVGGElement>('.aic-face__eye')),
