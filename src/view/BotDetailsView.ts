@@ -154,7 +154,7 @@ export class BotDetailsView extends ItemView {
       const file = avatar;
       faceEl.createEl('img', { cls: 'aic-bots__avatar', attr: { src: this.app.vault.getResourcePath(file), alt: '' } });
     } else {
-      this.faces.push(new BotFace(faceEl, { name: bot.name, shape: bot.face, eyes: bot.eyes, color: bot.color, lead: bot.lead }, 96, registry.activity.get(bot.id)?.state ?? 'idle', bot.name, { still: true }));
+      this.faces.push(new BotFace(faceEl, { name: bot.name, shape: bot.face, eyes: bot.eyes, color: bot.color, lead: bot.lead }, 96, registry.activity.get(bot.id)?.state ?? 'idle', bot.name));
     }
     head.createDiv({ cls: 'aic-bot-details__name', text: bot.name });
     if (bot.lead) head.createDiv({ cls: 'aic-bot-details__tag ik-chip', text: 'Lead' });

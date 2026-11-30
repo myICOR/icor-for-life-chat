@@ -355,8 +355,19 @@ export default class IcorChatPlugin extends Plugin {
      * plugin's icon. It is not the only route: `open-chat` is a command, so
      * the palette and a hotkey always reach a conversation. Obsidian removes
      * the icon on unload. */
-    this.addRibbonIcon('bot', INK_RIBBON_TOOLTIP, (evt) =>
+    const ribbon = this.addRibbonIcon('bot', INK_RIBBON_TOOLTIP, (evt) =>
       void this.openLauncherMenu({ x: evt.clientX, y: evt.clientY }));
+    /* How many bots wait on the person (0.37.0, "2 need you"): a small count
+       on the robot, so it shows from anywhere in Obsidian. */
+    const paintRibbon = () => {
+      const n = this.bots?.needsYou().length ?? 0;
+      ribbon.toggleClass('aic-ribbon-need', n > 0);
+      if (n > 0) ribbon.setAttr('data-need', String(n));
+      else ribbon.removeAttribute('data-need');
+      ribbon.setAttr('aria-label', n > 0 ? `${INK_RIBBON_TOOLTIP} · ${n} need${n === 1 ? 's' : ''} you` : INK_RIBBON_TOOLTIP);
+    };
+    this.registerEvent(this.bots.on('activity', paintRibbon));
+    this.registerEvent(this.bots.on('changed', paintRibbon));
 
     // An in-place upgrade from a build that injected into the file tree
     // leaves its node behind, and its stylesheet is gone.

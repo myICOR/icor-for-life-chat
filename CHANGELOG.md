@@ -3,6 +3,16 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.37.0
+
+Who needs you, what you have not read, and faces that look at you (Tom, 2026-11-30: "build the missing features"; "look at the mouse position if the user gets close to the bot face(s)").
+
+- **Needs you, on top.** A bot that waits on you (a question, an OK) moves into a Needs you group at the top of the Bots tab, with a count, and goes back to its place when you have answered. The lead stays in its own card.
+- **A count on the robot.** The AI chat icon in the ribbon shows how many bots need you, so it shows from anywhere in Obsidian ("1 needs you" when you hover it).
+- **Unread that lasts.** Each bot shows how many replies you have not seen, as a number, and the count survives a restart of Obsidian. A reply the lead asked for through `ask_bot`, or one said in a call, does not count: it was not for you to read.
+- **A "New" line.** A chat with replies you have not seen opens with a New line just above the first of them; it stays while you read and goes when you write.
+- **Faces look at you.** When the pointer comes near a face at ease, it turns to look at it, and goes back to its own glances when the pointer leaves or rests. The big faces in an empty chat and on a bot's page now move too, so they can.
+
 ## 0.36.0
 
 Calls you can follow and keep (Tom, 2026-11-30: "during a call I'd like to see the ongoing live transcript between me and the bot", "a summary currently doesn't get created and added to the conversation feed", and "what if we would add the notch overlay? especially if in a call?").
