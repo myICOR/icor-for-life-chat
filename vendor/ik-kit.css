@@ -1,0 +1,339 @@
+/* INKLINE plugin kit, from icor-for-life-inkline src/68-kit.css (generated:
+   edit the source, run `npm run build`, then copy this file into the plugin). */
+/* ============================================================
+   THE PLUGIN KIT (2.1.0)
+
+   INKLINER's components for the ICOR for Life plugins: one way to
+   draw a button, a key, a chip, a segmented control, a field, a row,
+   a card, an action bar, an empty state, a skeleton, a meter and a
+   section head, instead of each plugin drawing its own. The theme
+   ships it, and build.mjs writes the same file to kit/ik-kit.css
+   for each plugin to bundle, so a plugin looks right under any
+   theme: every value reads an INKLINER token (--ik-*) and falls
+   back to Obsidian's own variable when the theme is not there.
+
+   A plugin puts data-ink-plugin on its view's root (the theme then
+   leaves its buttons and fields alone) and writes the markup:
+
+     <button class="ik-btn ik-btn--marker">Save <span class="ik-key">↵</span></button>
+     <div class="ik-seg"><button aria-pressed="true">Week</button><button>Day</button></div>
+     <div class="ik-row"><span class="ik-row__icon">…</span>
+       <span class="ik-row__main"><span class="ik-row__title">Name</span>
+       <span class="ik-row__sub">Where it lives</span></span>
+       <span class="ik-row__end">12</span></div>
+
+   The rules a plugin keeps: one .ik-btn--marker per view, nothing
+   else orange; selected is .is-sel or aria-pressed / aria-current,
+   a fill and never a border; sizes come from the scale (12, 13.5,
+   15, 22); colour comes from tokens, never a hex.
+   ============================================================ */
+
+/* ---------- buttons: one marker, everything else quiet ---------------- */
+/* Buttons, segments and fields double their class (.ik-btn.ik-btn): Obsidian's
+   own `button:not(.clickable-icon)` and `input[type=text]` outrank one class,
+   and painted over the kit inside a plugin's view. */
+.ik-btn.ik-btn {
+  --ik-btn-h: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: var(--ik-btn-h);
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--ik-r-btn, 10px);
+  font-family: var(--ik-font-body, var(--font-interface)), sans-serif;
+  font-size: var(--ik-t-ui, 13.5px);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--ik-text, var(--text-normal));
+  background: var(--ik-surface-2, var(--interactive-normal));
+  box-shadow: var(--ik-edge, 0 0 transparent), 0 0 0 1px var(--ik-border, var(--background-modifier-border));
+  cursor: var(--cursor, pointer);
+  transition: background-color var(--ik-quick, 140ms ease), box-shadow var(--ik-quick, 140ms ease), transform 120ms ease;
+}
+.ik-btn.ik-btn:hover { background: var(--ik-surface-3, var(--interactive-hover)); }
+.ik-btn.ik-btn:active { transform: translateY(1px) scale(0.985); }
+.ik-btn.ik-btn:disabled, .ik-btn.ik-btn[aria-disabled="true"] { opacity: 0.45; cursor: default; transform: none; }
+.ik-btn.ik-btn--sm { --ik-btn-h: 28px; padding: 0 10px; border-radius: var(--ik-r-row, 8px); font-size: var(--ik-t-meta, 12px); }
+.ik-btn.ik-btn--ghost { background: transparent; box-shadow: none; color: var(--ik-text-2, var(--text-muted)); }
+.ik-btn.ik-btn--ghost:hover { background: var(--ik-fill, var(--background-modifier-hover)); color: var(--ik-text, var(--text-normal)); }
+.ik-btn.ik-btn--solid { background: var(--ik-solid, var(--text-normal)); color: var(--ik-on-solid, var(--background-primary)); box-shadow: none; }
+.ik-btn.ik-btn--solid:hover { background: var(--ik-solid, var(--text-normal)); opacity: 0.9; }
+/* the marker: the one thing to do in the view, resting on its deeper orange */
+.ik-btn.ik-btn--marker {
+  background: var(--ik-marker, var(--interactive-accent));
+  color: var(--ik-on-marker, var(--text-on-accent));
+  font-weight: 600;
+  box-shadow: 0 2px 0 var(--ik-marker-deep, var(--interactive-accent-hover)), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+.ik-btn.ik-btn--marker:hover { background: var(--ik-marker, var(--interactive-accent-hover)); filter: brightness(1.06); }
+.ik-btn.ik-btn--marker:active { transform: translateY(2px); box-shadow: 0 0 0 transparent, inset 0 1px 2px rgba(9, 10, 12, 0.25); }
+.ik-btn.ik-btn .ik-key { background: color-mix(in srgb, currentColor 12%, transparent); color: inherit; box-shadow: none; opacity: 0.85; }
+
+.ik-icon-btn.ik-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ik-r-row, 8px);
+  color: var(--ik-text-2, var(--icon-color));
+  background: transparent;
+  box-shadow: none;
+  cursor: var(--cursor, pointer);
+  transition: background-color var(--ik-quick, 140ms ease), color var(--ik-quick, 140ms ease);
+}
+.ik-icon-btn.ik-icon-btn:hover { background: var(--ik-fill, var(--background-modifier-hover)); color: var(--ik-text, var(--icon-color-hover)); }
+.ik-icon-btn.ik-icon-btn.is-sel, .ik-icon-btn.ik-icon-btn[aria-pressed="true"] { background: var(--ik-fill-2, var(--background-modifier-active-hover)); color: var(--ik-text, var(--text-normal)); }
+.ik-icon-btn.ik-icon-btn svg { width: 16px; height: 16px; stroke-width: 1.5; }
+
+/* ---------- keys: every primary action shows its key ------------------- */
+.ik-keys { display: inline-flex; align-items: center; gap: 3px; }
+.ik-key {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: var(--ik-r-key, 5px);
+  font-family: var(--ik-font-body, var(--font-interface)), sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--ik-text-2, var(--text-muted));
+  background: var(--ik-fill, var(--background-modifier-hover));
+  box-shadow: inset 0 -1px 0 var(--ik-border-2, var(--background-modifier-border)), inset 0 0 0 0.5px var(--ik-border, var(--background-modifier-border));
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- chips, dots and status ------------------------------------- */
+.ik-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--ik-r-chip, 6px);
+  font-family: var(--ik-font-body, var(--font-interface)), sans-serif;
+  font-size: var(--ik-t-meta, 12px);
+  font-weight: 500;
+  line-height: 1;
+  color: var(--ik-text-2, var(--text-muted));
+  background: var(--ik-fill, var(--background-modifier-hover));
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+/* a place chip: set --place (and --place-text for small text) to a stage's light */
+.ik-chip--place { color: var(--place-text, var(--place, var(--ik-text, var(--text-normal)))); background: color-mix(in srgb, var(--place, var(--ik-text, var(--text-normal))) 14%, transparent); }
+.ik-chip--good { color: var(--ik-good, var(--text-success)); background: color-mix(in srgb, var(--ik-good, var(--text-success)) 14%, transparent); }
+.ik-chip--bad { color: var(--ik-bad, var(--text-error)); background: color-mix(in srgb, var(--ik-bad, var(--text-error)) 14%, transparent); }
+.ik-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+
+/* ---------- segmented control: the chosen one is lifted, never orange -- */
+.ik-seg.ik-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--ik-fill, var(--background-modifier-hover));
+}
+.ik-seg.ik-seg > button, .ik-seg.ik-seg > a, .ik-seg.ik-seg > [role="tab"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--ik-r-row, 8px);
+  font-family: var(--ik-font-body, var(--font-interface)), sans-serif;
+  font-size: var(--ik-t-ui, 13.5px);
+  font-weight: 500;
+  line-height: 1;
+  color: var(--ik-text-2, var(--text-muted));
+  background: transparent;
+  box-shadow: none;
+  white-space: nowrap;
+  cursor: var(--cursor, pointer);
+  transition: background-color var(--ik-quick, 140ms ease), color var(--ik-quick, 140ms ease);
+}
+.ik-seg.ik-seg > :hover { color: var(--ik-text, var(--text-normal)); }
+.ik-seg.ik-seg > [aria-pressed="true"], .ik-seg.ik-seg > [aria-selected="true"], .ik-seg.ik-seg > [aria-current], .ik-seg.ik-seg > .is-sel {
+  color: var(--ik-text, var(--text-normal));
+  background: var(--ik-surface-3, var(--background-primary));
+  box-shadow: var(--ik-edge, 0 0 transparent), 0 1px 2px rgba(9, 10, 12, 0.2);
+}
+
+/* ---------- fields: a well; focus is a strong neutral edge ------------- */
+.ik-field.ik-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--ik-r-btn, 10px);
+  background: var(--ik-fill, var(--background-modifier-form-field));
+  box-shadow: inset 0 0 0 1px var(--ik-border, var(--background-modifier-border));
+  color: var(--ik-text-2, var(--text-muted));
+  transition: box-shadow var(--ik-quick, 140ms ease);
+}
+.ik-field.ik-field:focus-within { box-shadow: inset 0 0 0 1px var(--ik-border-2, var(--background-modifier-border-focus)), 0 0 0 3px var(--ik-fill, transparent); }
+.ik-field.ik-field > input, .ik-field.ik-field > select {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  outline: none;
+  color: var(--ik-text, var(--text-normal));
+  font-family: var(--ik-font-body, var(--font-interface)), sans-serif;
+  font-size: var(--ik-t-ui, 13.5px);
+  font-weight: 400;
+  line-height: 1;
+}
+.ik-field.ik-field > input::placeholder { color: var(--ik-text-3, var(--text-faint)); }
+.ik-field.ik-field svg { width: 16px; height: 16px; flex: none; stroke-width: 1.5; }
+.ik-textarea.ik-textarea {
+  width: 100%;
+  min-height: 96px;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: var(--ik-r-btn, 10px);
+  background: var(--ik-fill, var(--background-modifier-form-field));
+  box-shadow: inset 0 0 0 1px var(--ik-border, var(--background-modifier-border));
+  color: var(--ik-text, var(--text-normal));
+  font-family: var(--ik-font-body, var(--font-interface)), sans-serif;
+  font-size: var(--ik-t-read, 15px);
+  font-weight: 400;
+  line-height: 1.55;
+  outline: none;
+}
+.ik-textarea.ik-textarea:focus { box-shadow: inset 0 0 0 1px var(--ik-border-2, var(--background-modifier-border-focus)); }
+
+/* ---------- rows: icon, title, a second line, accessories at the end --- */
+.ik-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: var(--ik-row, 40px);
+  padding: 0 10px;
+  border-radius: var(--ik-r-row, 8px);
+  color: var(--ik-text, var(--text-normal));
+  font-family: var(--ik-font-body, var(--font-interface)), sans-serif;
+  font-size: var(--ik-t-ui, 13.5px);
+  font-weight: 400;
+  line-height: 1.3;
+  transition: background-color var(--ik-quick, 140ms ease);
+}
+.ik-row--tall { min-height: var(--ik-row-tall, 56px); }
+.ik-row--dense { min-height: 32px; gap: 8px; }
+.ik-row:is(a, button, [tabindex]):hover, .ik-row.is-clickable:hover { background: var(--ik-fill, var(--background-modifier-hover)); cursor: var(--cursor, pointer); }
+.ik-row.is-sel, .ik-row[aria-selected="true"], .ik-row[aria-current] { background: var(--ik-fill-2, var(--background-modifier-active-hover)); box-shadow: var(--ik-edge, 0 0 transparent); }
+.ik-row__icon { display: grid; place-items: center; width: 20px; height: 20px; flex: none; color: var(--ik-text-2, var(--icon-color)); }
+.ik-row__icon svg { width: 16px; height: 16px; stroke-width: 1.5; }
+.ik-row__main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.ik-row__title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ik-row__sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ik-t-meta, 12px); color: var(--ik-text-2, var(--text-muted)); }
+.ik-row__end { display: flex; align-items: center; gap: 8px; flex: none; margin-left: auto; font-size: var(--ik-t-meta, 12px); color: var(--ik-text-2, var(--text-muted)); font-variant-numeric: tabular-nums; }
+
+/* ---------- surfaces: a card, a panel, a float ------------------------- */
+.ik-card {
+  border-radius: var(--ik-r-card, 14px);
+  background: var(--ik-surface, var(--background-primary-alt));
+  box-shadow: var(--ik-edge, 0 0 transparent), 0 0 0 1px var(--ik-border, var(--background-modifier-border));
+  transition: background-color var(--ik-quick, 140ms ease), box-shadow var(--ik-quick, 140ms ease);
+}
+.ik-card.is-clickable:hover, a.ik-card:hover, button.ik-card:hover { background: var(--ik-surface-2, var(--background-secondary-alt)); box-shadow: var(--ik-edge, 0 0 transparent), 0 0 0 1px var(--ik-border-2, var(--background-modifier-border-hover)); cursor: var(--cursor, pointer); }
+.ik-panel {
+  border-radius: var(--ik-r-panel, 18px);
+  background: var(--ik-surface, var(--background-primary-alt));
+  box-shadow: var(--ik-depth, var(--shadow-s));
+}
+.ik-float {
+  border-radius: var(--ik-r-card, 14px);
+  background: var(--ik-float-bg, var(--background-secondary));
+  box-shadow: var(--ik-float, var(--shadow-l));
+}
+
+/* ---------- heads and meta --------------------------------------------- */
+.ik-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 8px;
+  font-family: var(--ik-font-body, var(--font-interface)), sans-serif;
+  font-size: var(--ik-t-section, 13px);
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--ik-text, var(--text-normal));
+  letter-spacing: 0;
+  text-transform: none;
+}
+.ik-section-head > :last-child:not(:first-child) { font-weight: 500; font-size: var(--ik-t-meta, 12px); color: var(--ik-text-2, var(--text-muted)); font-variant-numeric: tabular-nums; }
+.ik-title { margin: 0; font-family: var(--ik-font-display, var(--font-interface)), sans-serif; font-size: var(--ik-t-title, 22px); font-weight: 600; line-height: 28px; letter-spacing: -0.02em; color: var(--ik-text, var(--text-normal)); }
+.ik-meta { font-family: var(--ik-font-body, var(--font-interface)), sans-serif; font-size: var(--ik-t-meta, 12px); font-weight: 400; line-height: 16px; color: var(--ik-text-2, var(--text-muted)); font-variant-numeric: tabular-nums; }
+.ik-num { font-variant-numeric: tabular-nums; }
+
+/* ---------- the action bar: status left, the main action and its key right */
+.ik-actionbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: var(--ik-bar, 44px);
+  padding: 0 10px 0 16px;
+  border-top: 1px solid var(--ik-border, var(--background-modifier-border));
+  font-size: var(--ik-t-meta, 12px);
+  color: var(--ik-text-2, var(--text-muted));
+}
+.ik-actionbar > .ik-actionbar__end { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+
+/* ---------- empty, loading, progress ----------------------------------- */
+.ik-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 40px 20px;
+  text-align: center;
+  color: var(--ik-text-2, var(--text-muted));
+  font-family: var(--ik-font-body, var(--font-interface)), sans-serif;
+  font-size: var(--ik-t-ui, 13.5px);
+  font-weight: 400;
+  line-height: 1.45;
+}
+.ik-empty__icon { color: var(--ik-text-3, var(--text-faint)); margin-bottom: 4px; }
+.ik-empty__icon svg { width: 20px; height: 20px; stroke-width: 1.5; }
+.ik-empty__title { font-weight: 600; color: var(--ik-text, var(--text-normal)); }
+.ik-empty .ik-btn.ik-btn { margin-top: 10px; }
+
+/* a skeleton in the shape of what loads: rows, a card, a line of text */
+.ik-skel {
+  border-radius: var(--ik-r-row, 8px);
+  background: linear-gradient(90deg, var(--ik-fill, var(--background-modifier-hover)) 0%, var(--ik-fill-2, var(--background-modifier-active-hover)) 50%, var(--ik-fill, var(--background-modifier-hover)) 100%) 0 0 / 200% 100%;
+  animation: ik-skel 1.4s ease-in-out infinite;
+}
+.ik-skel--row { height: var(--ik-row, 40px); }
+.ik-skel--line { height: 12px; border-radius: 4px; }
+.ik-skel--card { height: 120px; border-radius: var(--ik-r-card, 14px); }
+@keyframes ik-skel { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+
+/* a meter: progress drawn in the place's light (set --place) */
+.ik-meter { position: relative; height: 4px; border-radius: 4px; background: var(--ik-fill-2, var(--background-modifier-border)); overflow: hidden; }
+.ik-meter > i { position: absolute; inset: 0 auto 0 0; width: var(--v, 0%); border-radius: inherit; background: var(--place, var(--ik-text, var(--text-normal))); transition: width 420ms cubic-bezier(0.2, 0.9, 0.25, 1); }
+
+/* ---------- focus: the keyboard ring, the one exception to one marker -- */
+:is(.ik-btn.ik-btn, .ik-icon-btn.ik-icon-btn, .ik-seg.ik-seg > *, .ik-row, .ik-card, .ik-chip):focus-visible {
+  outline: 1.5px solid var(--ik-marker, var(--interactive-accent));
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ik-skel { animation: none; }
+  .ik-btn.ik-btn, .ik-btn.ik-btn--marker { transition: none; }
+  .ik-btn.ik-btn:active, .ik-btn.ik-btn--marker:active { transform: none; }
+}

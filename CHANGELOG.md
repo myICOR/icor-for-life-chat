@@ -1,0 +1,18 @@
+# Changelog
+
+All notable changes to ICOR AI Chat. Versions follow [Semantic Versioning](https://semver.org/).
+
+## [1.0.0] - 2026-11-30
+
+The first public release under the PolyForm Shield License 1.0.0 (see `LICENSE`).
+
+ICOR AI Chat is a chat panel in your vault. It works from your vault's own AGENTS.md, skills and schema, reads the note you have open and the notes you mention, runs on Claude Code, Codex or your own API key, and can file each conversation back as a note. Part of the ICOR for Life suite.
+
+Versions before 1.0.0 were published under earlier licences and stay under them: the MIT License from 0.16.0, and the ICOR for Life Source-Available License (Code) v1.0 before that. Their history is not part of this repository.
+
+### Thanks
+
+Fixes and features contributed from outside before 1.0.0 are part of this release and keep their MIT notice in `NOTICE-mit.md`:
+
+- Ian Slattery (@ipslatte): a fix (#2).
+- Andrejs Gailis (@dzhejs): a fix (#4).

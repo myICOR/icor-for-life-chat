@@ -1,0 +1,137 @@
+# Architecture
+
+For a developer joining this repo. Every section names the files that carry the thing, so the doc can be checked against the tree and corrected when they drift. Written at 0.7.1; brought up to 0.17.0, when the plugin became a general-purpose chat that works from what is in the vault.
+
+## The one sentence
+
+The plugin is a window onto a session provider running with the vault as its working directory. It contributes no system prompt of its own. Context rules and behaviour live in the vault's own `AGENTS.md` (or `CLAUDE.md`), its skills in `_System/Skills/` (copied to `.agents/skills/` and `.claude/skills/` on each computer), and its structure in `_System/schema.json`. Claude Code and Codex read those from cwd; the own-key engine, which has no runtime underneath it, gets them from `src/vault/vaultContext.ts` (see "The vault's own context").
+
+## The event spine
+
+`ChatEvent` in `src/model/types.ts` is the only vocabulary the view speaks. It imports nothing from any SDK. Everything else is a stage on one line:
+
+- A provider translates its wire format into `ChatEvent` in exactly one file. For Claude that is `src/provider/claude/normalize.ts`.
+- `src/state/store.ts` reduces events into `ChatState` (session id, model, usage, rate limits, subagents).
+- `src/view/stream/StreamRenderer.ts` renders events append-mostly: every event appends a node or mutates the one node it names. No diffing, no framework.
+- `src/archive/writer.ts` stores the events, the turns and a manifest in the vault.
+
+Three rules hold at every stage. An unknown frame yields no events and never throws. A tool call is read from the completed message, never from a partial stream, so a call whose input arrives in fragments renders once. No number is shown that was not measured: a missing fact is absent, never a zero, a dash or an estimate (`src/view/composer/Statusline.ts` carries the law and `src/model/facts.ts` the facts).
+
+## The Provider seam
+
+`src/provider/types.ts` declares the seam: `Provider` (detect, models, defaultModel, open, store), `ProviderSession` (start, send, interrupt, answerApproval, setPermissionMode, setModel, supportedModels, dispose, drain) and `SessionStore` (list, createdAt, exists, read, optional fork, rename, delete). `SessionConfig` and `SessionHooks` are the two shapes a session is opened with. `ReplayEntry` is how a stored conversation comes back: already translated into `ChatEvent`, so the view never learns a wire format even on replay.
+
+`src/provider/registry.ts` is the only door. It maps every `ProviderId` (`claude`, `codex`) to an implementation or to `null`, which means "not in this build". `providerFor(id)` takes a string, because a manifest, a note or a stored setting can name a runtime the build no longer carries, and answers `null` for it; nothing falls back to Claude.
+
+`src/provider/claude/` is the reference implementation: `index.ts` (detection through `src/provider/cli.ts`, the PATH resolver that is provider-neutral), `session.ts` (one `query()` in streaming-input mode for the life of the tab), `normalize.ts`, `store.ts` (the SDK's own session list, scoped to the vault directory), `launch.ts` and `permissions.ts` (mode plumbing and the approval broker), `renderer-compat.ts` (the one host shim, installed through `Provider.install`). `src/provider/tooling.ts` holds the provider-neutral tool vocabulary: `toolPurpose`, `fallbackPurpose`, `resultOutput`, `relativeTo`.
+
+Three hygiene gates in `test/hygiene.test.mjs` keep the seam a seam: the Agent SDK is imported under `src/provider/claude/` and nowhere else; `src/view/`, `src/state/`, `src/model/` and `src/main.ts` import nothing from `src/provider/claude/`; the registry answers every declared id.
+
+A new provider implements the whole `ProviderSession`, a `detect` that reports what it found or `found: false` with a hint, and `models` from the runtime's own catalogue or an empty list. It may leave `store` null (a protocol with no session list), `signedIn` null (a runtime that cannot say without a session), `fork`, `rename` and `delete` absent, and `messageId` absent on replay entries (edit and resend then forks whole).
+
+Before a provider is listed in the picker it passes the conformance list: one recorded wire fixture replayed through its normaliser renders one assistant turn as one node; an approval round-trips and a denied tool never runs; an interrupt leaves no orphaned process and no hung promise; a resume replays history above the seam; an unknown frame yields zero events; a refused mode switch is surfaced in the provider's words; the not-found detection path is exercised against a bare PATH. Structured replies ship on by default for a model only when its measured parse rate on a fixed prompt set is 90 percent or better.
+
+Codex is the second implementation on this seam, through OpenAI's App Server protocol (`src/provider/codex/`), offered as Alpha. Four Agent Client Protocol runtimes were on the seam from 2026-09-04 to 2026-09-06 and were removed because three of them were never measured against their agent; their code is in the history at 0.10.0.
+
+## AskUserQuestion, measured
+
+The tool that asks rather than acts does **not** arrive as a `request_user_dialog`. Measured 2026-09-15 against the installed CLI 2.1.272 and SDK 0.3.226 with `tools/question-entry.ts`, a harness that declared `supportedDialogKinds: ['ask_user_question']` and wired `onUserDialog` so a dialog of that kind would have been logged: `dialogCalls=0`. The CLI carries exactly two `request_user_dialog` kinds at this version, `refusal_fallback_prompt` and `auto_mode_outside_reads`, and neither is this one.
+
+What actually happens is that `AskUserQuestion` is a tool whose own permission check always answers `ask`, so the question arrives through `canUseTool` like any other permission request, with the questions in its input:
+
+```
+wire assistant tool_use:AskUserQuestion
+canUseTool AskUserQuestion
+  input {"questions":[{"question":"Which colour do you prefer?","header":"Colour",
+         "options":[{"label":"Red","description":"..."},{"label":"Blue","description":"..."}],
+         "multiSelect":false}]}
+  answering {...input, "answers":{"Which colour do you prefer?":"Red"}}
+wire user tool_result "Your questions have been answered: \"Which colour do you prefer?\"=\"Red\".
+         You can now continue with these answers in mind."
+```
+
+The tool's own `call` reads `answers`, `response` and `annotations` out of its own input, so the host answers by ALLOWING the call with those fields added. That is normally forbidden: a permission answer that changes the call is refused outright ("this session runs a call only as it was asked. Nothing ran."). `AskUserQuestion` is exempt through its own card-answer admitter, which admits exactly `answers`, `annotations`, `response` and `followUp`, only when the shown input does not already carry them, refuses `afkTimeoutMs` as a host-only field, and requires every other field to come back deep-equal. Caps from the same admitter: 8192 characters per answer string and per `response`, 32768 across all answer text. A multi-select answer is ONE string, the labels joined with `", "` and a label containing that separator or a double quote JSON-quoted.
+
+`src/provider/questions.ts` is that whole contract in one pure file: `parseQuestions` (a call to its questions, or null), `joinChoices`, `answeredInput` (the shown input plus nothing the admitter would refuse), `isAnswered`, and `approvalEvent`, the one place a `PendingApproval` becomes either `tool-approval` or the new `tool-question`. The broker (`src/provider/claude/permissions.ts`) keeps questions in a second lane whose only outcomes are an answer or `null`, so `close()` settles a question the way it settles an approval and an unanswered question cannot hang a turn past the CLI's park deadline. `StreamRenderer.renderQuestionCard` draws one card per question with the choices as buttons and a field for an answer that is not on the list, one Send for the whole stack, and settles into a record of what was answered. Tests: `test/questions.test.mjs` (pure) and the Q1 sweeps in `test/computed-style.test.mjs` (four rooms). Codex has no such surface and declines a question in words; `ProviderSession.answerQuestion` is optional for exactly that reason.
+
+## Context
+
+`ContextRef` in `src/model/context.ts` names what the user attached: `kind` is one of `active`, `note`, `folder`, `tag`, `property`, `linked` (`wip` and `tasks` existed until 0.16 and only reappear on replayed turns); `id` is stable per thing; `paths` are the vault-relative notes it resolved to. `ATTACH_CAP` (12) bounds how many notes travel as attachments across all refs of one message.
+
+`src/view/context.ts` lists and resolves against the metadata cache only: `listFolders`, `listTags`, `listProperties`, `linkedFromNote`, `linksToNote`, and the matching `resolveFolder`, `resolveTag`, `resolveProperty`, `resolveWikilink`. A group ref re-resolves at send time, so a note created meanwhile is included.
+
+`src/model/contextText.ts` builds the preamble: the open note and selection first, then one block per ref with the first `ATTACH_CAP` notes as quoted `@"path"` references (the runtime attaches those; a bare path with a space in it is not parsed, measured against the real CLI and recorded at the head of `src/view/composer/mention.ts`) and the rest as bare paths to read on demand.
+
+Rendering: the tray above the composer (`Composer.renderTray`, a group chip carries its count), the chips on the sent turn (`StreamRenderer.appendUserWell` from `user-turn.contexts`), and the group modal `src/view/ContextModal.ts` listing every note in a group with a search field. `ChatView` owns the list of refs per message (`addPick`, `resolvePick`, `refreshRef`, `removeRef`) and clears it on send.
+
+To add a kind, touch five places: the `ContextKind` union and its pick shape in `src/model/context.ts`; a list function and a resolve function in `src/view/context.ts`; a menu view or row in the `+` menu of `src/view/composer/Composer.ts` plus its entry in `ContextSources`; `resolvePick` and `chipFor` in `src/view/ChatView.ts`; and the icon in `contextIcon` (`src/view/ContextModal.ts`) and `CONTEXT_ICON` (`src/view/stream/StreamRenderer.ts`).
+
+## The reply action registry
+
+`src/view/actions.ts` declares `ReplyAction` (id, icon, label, optional section `primary` or `more`, optional `when`, `run`) and `ReplyActionContext` (app, plugin, view, blockId, text, el, role, key). `ReplyActionRegistry` registers by id (replacing on the same id), lists the actions whose `when` passes, and `bindActions` binds them to one block. The instance is `plugin.replyActions` in `src/main.ts`.
+
+The built-ins are registered by `ChatView.registerBuiltInActions`: copy, insert at cursor, save as note, edit and resend (forks through `store.fork` up to the message before the edited turn when the store carries message ids), regenerate. Until 0.16 the ICOR rooms registered more (start a deliverable, capture as task, remember this); they went with the AI team.
+
+The bar is drawn by `StreamRenderer` from `StreamCallbacks.actionsFor(target)`, which the view answers with the bound list. Primary actions are icon buttons; `more` waits behind an ellipsis that opens an Obsidian `Menu`. A future stream adds an action by calling `plugin.replyActions.register(...)` from anywhere; the renderer is never touched.
+
+## The vault's own context
+
+`src/vault/vaultContext.ts` reads what the vault says about itself: `AGENTS.md` (or `CLAUDE.md`), every `SKILL.md` under `_System/Skills/`, then `.agents/skills/`, then `.claude/skills/` (a name found in an earlier root is not read again from a later one), and the first of `_System/schema.json` and `.icor-for-life/schema.json` that parses. `_System/` is visible on purpose, because Obsidian Sync never copies a dot folder; the hidden paths are where vaults built before 2026-11-20 keep the same files. Every read goes through `app.vault.adapter`, `exists` first, because a hidden folder is invisible to the `Vault` API and no vault event ever fires for it; the reader never throws, and a missing part is null or empty. The pure half (`parseSkill`, `schemaSummary`, `vaultSystemPrompt`, `isReadableVaultFile`) takes strings and is tested in `test/vault-context.test.mjs` against the ICOR for Life vault's own schema.
+
+`ChatView` reads it on open, and the empty state shows what was found (`renderEmptyVault`: `AGENTS.md · 9 skills · schema, 19 types`). The own-key engine re-reads it before every turn and sends `vaultSystemPrompt`: one line naming the vault tools, then AGENTS.md whole (cut at `AGENTS_CAP`, and the cut is said), the skills as a list to read on demand, and the schema as a short summary. `_System/` is read by `read_note` like any note; a hidden file goes through `VaultToolsContext.readHidden` when `isReadableVaultFile` allows it: the skill copies and an older vault's schema and templates, never an env file and never a path that climbs.
+
+The AI team layer (`src/team/`: the `06 AI Team/Agents` roster, the team strip, Team Insights, the one-click setup, session memory, the life snapshot) and the ICOR card format (`src/structured/`, the decisions badge) were removed in 0.17.0; they are in the history at 0.16.3. Archive manifests written by 0.6.0-0.16.x still carry `agents`, `tools`, `mainToolCalls`, `mainTextBlocks` and `wip`; nothing reads them now and `isOurManifest` still accepts them.
+
+## The composer and its pickers
+
+`src/view/composer/Composer.ts` owns one picker with three sources: `/` (`src/view/composer/slash.ts`, column zero only), `@` and `[[` (`src/view/composer/mention.ts`). The mention and wikilink sources show a preview of the highlighted note above the list, read through `ComposerCallbacks.readPreview`, debounced and sequence-guarded so a stale answer never paints over a newer highlight.
+
+The `+` menu is a popover with views (root, notes, folders, tags, properties, values, WiP folders, open tasks, linked notes). Its lists arrive lazily through `setContextSources`, one function per list, so a tag scan runs only when that view opens. The outside-click guard is a document `mousedown` listener registered in the capture phase: a row answers on mousedown by rebuilding the menu, so a bubbling listener would see a detached target, decide "outside", and close the menu on the click that opened its submenu. That was a live defect and the capture phase is the fix.
+
+Follow-ups: Enter while a turn runs sends the message into the running session and marks the well `QUEUED`; Stop is a separate click-only control. The CLI was measured twice (`src/provider/claude/session.ts` header): under plain text it answers a queued message as its own turn, under a tool loop it answers it inside the running turn. `src/model/followups.ts` therefore treats every turn end as idle and re-arms the busy state on the first signal of a turn the CLI starts on its own.
+
+Pinned prompts: `src/model/pins.ts` (pure), `src/view/PinTray.ts` (rung 0 above the scroller). The first prompt is pinned by the plugin; any well can be pinned from its corner; pins persist in the leaf state through `ChatView.getState` and `setState`.
+
+## The surfaces
+
+`src/view/ChatView.ts` is one tab, one session, one provider for its whole life. `src/view/SubagentView.ts` opens a subagent transcript from `src/state/subagents.ts` in its own tab. `src/view/leafRoute.ts` decides reveal, reuse or create when a chat is opened.
+
+The empty state (`StreamRenderer.renderEmptyState`) carries the vault line (`renderEmptyVault`) and the resume rows.
+
+`src/view/pane.ts` builds the pane skeleton once for every caller, view and fixture alike, because the census (pin tray, stream, chip tray, composer with the statusline as its last child) was once asserted against a replica and the replica passed while the product was wrong.
+
+## Style contract
+
+`styles.css` opens with the token block on `.aic-root, .aic-settings, .aic-menu, .aic-lightbox, .aic-ctx-modal`: every colour rides an `--ink-*` token with a stock Obsidian fallback, six families carry a light and a dark rung, and a raw hex outside that block is a defect. Every root the plugin owns carries `data-ink-plugin="icor-for-life-chat"` (`src/constants.ts`), which the INKLINE theme reads to skin the subtree at zero specificity.
+
+Control rules are stated at `.aic-root.aic-root .aic-*`, (0,3,0), because the host's `button:not(.clickable-icon)` is (0,1,1). The focus pen is stated last at (0,4,0) and carries two declarations and no third. A rule that must outrank the host's input family, (0,5,1), repeats its class four times and states no `outline`, so the pen still wins.
+
+Each stream writes only between its own `/* ==== REGION X ... */` and `/* ==== END REGION X ==== */` markers at the end of the file; nothing else in the stylesheet is touched by a feature branch, which is what lets branches merge without a single CSS conflict.
+
+The gates in `test/hygiene.test.mjs` and `test/computed-style.test.mjs`: no rule declares a property twice, no `:has()`, no partially supported text-decoration longhands, no control under `.aic-root` loses a property to the host theme (both stock rooms and both INKLINE rooms, sentinel colours), no string under the legible text floor in any state, the focus ring reaches every focusable control and changes no geometry, and the reduced-motion override outranks every motion carrier.
+
+## Where the own-key engine's keys live
+
+The own-key engine (`src/engine/`, the direct Anthropic and OpenRouter path) is the only part of the plugin that holds a credential. Since 0.13.0 the key is never in `data.json` and never in the per-device local-storage record (`src/engine/credentials.ts` keeps the engine, provider, model, budget, the chosen backend and the env-file path, and its writer cannot emit a key field). The key lives in one of two backends behind one door, `src/engine/secrets.ts`: Obsidian's keychain (`app.secretStorage`, 1.11.4 and newer, ids `icor-for-life-chat-<provider>-api-key`) or an env file in the vault (`src/engine/envFile.ts`, a pure parser and writer that rewrites one line and leaves every other byte as it was). The env file is `.icor-for-life/.env` by default; for that default `envFileCandidates` also looks in `06 AI Team/AI Team Knowledge/.env`, where 0.16 and older and existing vaults keep it, reads the first file that has the key and writes to the first that exists (0.17.0). The member picks the backend; `readProviderKey` reads that backend and never the other, so a wrong setting shows as a missing key rather than working by accident. `secretStorageOf` narrows the app structurally instead of through the `App` type, because the scanner's `no-unsupported-api` rule resolves `App.secretStorage` to its 1.11.4 `@since` and the floor is 1.8.7 on purpose: the plugin runs there, with the env file as its only backend. `main.ts` runs `migratePlaintextKeys` before `loadSettings` so a leftover plaintext key is moved into the store before the settings reader can copy it back. The settings section (`src/settings/EngineSection.ts`) shows where each key exists and moves one on a button; the paste field is write-only. Tests: `test/engine-envfile.test.mjs`, `test/engine-secrets.test.mjs`, `test/engine-credentials.test.mjs`.
+
+## How work is done here
+
+One stream per feature, in its own git worktree cut from `publish`, with file ownership written into the brief and one reserved CSS region. Streams that touch the same file own different methods. Where two streams need one shared contract (the action registry was one), the contract is fixed in both briefs and the integrator keeps one file.
+
+`npm run gate` is the merge condition: typecheck, production build, lint (source and stylesheet), and the tests, including the headless-Chrome sweeps (`test/dom/chrome.mjs`, a Chrome binary on the usual paths or `CHROME_BIN`; the gate never skips). After a merge the integrator runs the gate again and drives one real turn through the installed plugin, reading a screenshot, because a green suite has passed while the pane was wrong.
+
+Release: `main` is the release branch. The version in `manifest.json`, `package.json` and the new key in `versions.json`, with the `CHANGELOG.md` entry, go in one pull request to `main`, squash merged. Then `git tag <version>` on that merge commit, with no `v` prefix, and `git push origin <version>`. Nothing else is done by hand: the tag push runs `.github/workflows/release.yml`, which calls the shared release in `myICOR/.github`. Its guard refuses a tag that is not the `manifest.json` version or not on `main`. Its build job checks out the tagged commit, installs exactly the lockfile (`npm ci`) on the Node in `.node-version`, runs `npm run build`, and hands `main.js` with `manifest.json` and `styles.css` from that same tree to the release job, which publishes the three. Its provenance job signs them (`gh attestation verify main.js --repo myICOR/icor-for-life-chat --signer-workflow myICOR/.github/.github/workflows/obsidian-release.yml`). Its verify job rebuilds the tag in a separate job and is red unless the published `main.js` equals the rebuild. `main.js` is gitignored and exists only as a release asset, so it is built at the tagged commit and nowhere else: the Obsidian directory rebuilds from the tagged source and compares byte for byte, and an asset built from any other tree will not match. The directory reads the release assets. To rehearse the pipeline without cutting a release, run the Release workflow by hand with an existing tag (`gh workflow run release.yml -R myICOR/icor-for-life-chat -f tag=<current version>`): a manual run is always a dry run, and it tags, publishes and signs nothing. The `publish` branch the older flow pushed from (`git push origin publish:main`) is dead and is not the release source; it stopped tracking `main` before 0.14.0.
+
+Sideload into a vault: copy `main.js`, `manifest.json`, `styles.css` into `.obsidian/plugins/icor-for-life-chat/`, then `obsidian plugin:disable id=icor-for-life-chat` and `obsidian plugin:enable id=icor-for-life-chat`. The plugin list shows the boot-time version until Obsidian restarts; the new code runs regardless.
+
+The measurement harnesses under `tools/` (`smoke-entry.ts`, `abort-entry.ts`, `frames-entry.ts`, `followup-entry.ts`, `subagent-entry.ts`, `question-entry.ts`, built by `tools/build-smoke.mjs`) run against the real CLI. A behaviour of the runtime is measured there before the plugin relies on it, and the finding is written as a dated comment at the head of the file that depends on it.
+
+## Extension points
+
+- New provider: a folder under `src/provider/<id>/` with `index.ts`, `session.ts`, `normalize.ts`, `store.ts`; the id in `ProviderId`; the entry in `src/provider/registry.ts`; a recorded fixture under `test/fixtures/` and the conformance tests; a Providers row in `src/settings/definitions.ts`; a README section stating what the provider needs and whose terms govern the data.
+- New context kind: the five places in the Context section.
+- New reply action: a `ReplyAction` registered on `plugin.replyActions`, from any module. Nothing else.
+- New empty-state block: a `render<Block>` method in `StreamRenderer` next to `renderEmptyVault`, called from `ChatView.onOpen` after the resume rows, mounted in the fixture (`test/dom-entry.ts`).
+- New setting: a key in `ChatSettings` and `DEFAULT_SETTINGS` (`src/model/settings.ts`) and exactly one row in `settingDefinitions` (`src/settings/definitions.ts`); the hygiene test fails on a setting without a row or a row without a setting.
+- New event kind: the union in `src/model/types.ts`, the reducer in `src/state/store.ts`, a case in `StreamRenderer.apply`, the archive (events are stored as they are), and every provider's normaliser that can produce it. The renderer learns a kind once, never per provider.
+- New CSS: a reserved region for the stream, tokens only, the gates above.
