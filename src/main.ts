@@ -19,6 +19,8 @@ import type { WorkspaceLeaf } from 'obsidian';
  * top-of-file `import` would `require('node:os')` the instant the plugin
  * loads; the `get homeDir()` getter below defers that call and never makes
  * it off the desktop, where `Platform.isDesktopApp` guards it. */
+import { UsageLog } from './usage/store';
+import { UsageModal } from './usage/view';
 import { BOT_SESSIONS_FILE, INK_PLUGIN_ATTR, INK_PLUGIN_NAME, VIEW_TYPE_BOTS, VIEW_TYPE_BOT_DETAILS, VIEW_TYPE_CHAT, VIEW_TYPE_SUBAGENT } from './constants';
 import { BotRegistry } from './bots/registry';
 import { VoiceService } from './voice/elevenlabs';
@@ -176,6 +178,8 @@ export default class IcorChatPlugin extends Plugin {
   /* THE BOTS of this vault (src/bots/): one folder each in the AI folder's
      Bots folder, read from their files and kept current. Set in onload. */
   bots!: BotRegistry;
+  /** One row per finished turn, in the plugin's own folder (usage.jsonl). */
+  usage!: UsageLog;
 
   /* VOICE CALLS (src/voice/): the ElevenLabs key, agent and voices. Off
      until switched on in the settings. Set in onload. */
@@ -209,6 +213,7 @@ export default class IcorChatPlugin extends Plugin {
     }
     void this.refreshDetections();
 
+    this.usage = new UsageLog(this.app, normalizePath(`${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/usage.jsonl`));
     this.bots = new BotRegistry(this.app, normalizePath(`${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/${BOT_SESSIONS_FILE}`), () => this.archiveFolder());
     this.voice = new VoiceService(this.app, normalizePath(`${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/voice.json`));
     await this.voice.load();
@@ -229,6 +234,7 @@ export default class IcorChatPlugin extends Plugin {
       },
     });
     this.addCommand({ id: 'new-bot', name: 'New bot', callback: () => void this.newBotViaLead() });
+    this.addCommand({ id: 'show-usage', name: 'Show usage this week', callback: () => this.showUsage() });
     this.addCommand({ id: 'new-bot-form', name: 'New bot from a form', callback: () => new NewBotModal(this).open() });
     this.addCommand({
       id: 'talk-to-lead',
@@ -383,6 +389,11 @@ export default class IcorChatPlugin extends Plugin {
     this.sweepRetiredLauncher();
     this.subagents.clear();
     document.body.removeClass('aic-faces-outline', 'aic-faces-light', 'aic-faces-shadow');
+  }
+
+  /** The week's usage, all bots (0.38.0). */
+  showUsage(): void {
+    new UsageModal(this.app, () => this.usage.rows(), (id) => this.bots.byId(id)?.name ?? id).open();
   }
 
   /** Filled or outline faces and their light and shadow, everywhere at once (faces, tab icons, settings): one class on the body the styles read. */

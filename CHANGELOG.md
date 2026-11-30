@@ -3,6 +3,15 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.38.0
+
+What your bots used (Tom: "build the missing features").
+
+- **Usage, kept.** Every finished turn adds one line to `usage.jsonl` in the plugin's own folder: the day, the bot, the engine, the model, the tokens in and out, and the cache reads. Nothing goes into your notes or the schema.
+- **Cost only where it is real.** A dollar figure is kept only for a billed turn whose engine reported one (an API key, or your own key). A turn on your subscription shows its tokens and says it cost nothing extra; where the sign-in is not known, it says no cost was reported. Never a guessed number.
+- **A Usage section on each bot's page**: the last seven days as small bars, today last, and the week's totals in words.
+- **One overview of all bots**: the bar-chart button in the Bots tab, or the command Show usage this week. The week by day, then one line per bot. Cache reads are shown apart, because counted in they would swell the totals many times over.
+
 ## 0.37.0
 
 Who needs you, what you have not read, and faces that look at you (Tom, 2026-11-30: "build the missing features"; "look at the mouse position if the user gets close to the bot face(s)").
