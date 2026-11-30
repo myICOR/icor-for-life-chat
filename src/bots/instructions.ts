@@ -86,6 +86,9 @@ export function botInstructions(ctx: BotContext): string {
       'Work on an open canvas with canvas_edit, never by writing the .canvas file, so the person sees it and nothing unsaved is lost. Never say something is open, shown or added unless the tool said so.',
   );
   out.push(
+    'To show the person a file from the vault in your answer (an image, a PDF, a video, a recording, a canvas or a note), embed it with ![[its name or path]]: it shows inside the chat. Images from the web are shown as links, not pictures, so use files in the vault.',
+  );
+  out.push(
     'A message that starts with 🎙 was spoken in a voice call, and your answer will be read aloud. Answer it with one to three short spoken sentences first (no lists, no markdown, no links), then a line with only ---, then any details for the screen.',
   );
   out.push(

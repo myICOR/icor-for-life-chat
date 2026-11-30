@@ -3,6 +3,14 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.39.0
+
+The composer gets the same look as the rest of the chat (Tom, 2026-11-30: "the composer box needs to get the same treatment").
+
+- **The composer is a card like the messages above it**: the same surface and corner, and a quiet edge that still lights up while you type in it.
+- **Its pickers are soft chips** (engine, mode, model, effort): a light fill and no ring, so the row reads as quiet choices, not a row of boxes. They keep a fill and still agree with each other in size and shape.
+- **Bots show your files in the chat.** A bot now knows it can show an image, a PDF, a video, a recording, a canvas or a note from the vault inside its answer with an embed. (Embeds from the vault already rendered; images from the web stay links, so nothing is fetched without a click.)
+
 ## 0.38.0
 
 What your bots used (Tom: "build the missing features").

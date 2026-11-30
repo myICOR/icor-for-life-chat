@@ -130,6 +130,9 @@ test('a bot adds its role and memory; the lead also gets every other bot as a he
   assert.match(text, /- \[\[Quill\]\], 09 AI\/Bots\/Quill\/Quill\.md: Writes drafts/);
   assert.match(text, /You are a note in the vault: 09 AI\/Bots\/Ada\/Ada\.md/);
   assert.match(text, /\[\[Ada\]\] for you/);
+  // A bot knows how to show a vault file in the chat, and that a rule for all later work belongs in its role.
+  assert.match(text, /embed it with !\[\[/);
+  assert.match(text, /"always" and "never" rules go into the body of/);
   const fresh = botInstructions({ bot: quill, memory: '', recent: 'You: hello', others: [], conversations: '09 AI/Conversations' });
   assert.match(fresh, /could not be resumed/);
   assert.doesNotMatch(fresh, /You are the lead/);
