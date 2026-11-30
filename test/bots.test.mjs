@@ -107,9 +107,9 @@ test('the lead every vault starts with is Holista, and her role names faces that
 });
 
 test('a face is suggested from the role, and every suggestion is a real shape', () => {
-  assert.equal(suggestFace('Researcher: finds sources'), 'pebble');
-  assert.equal(suggestFace('Tax and accounting'), 'bean');
-  assert.equal(suggestFace('Electrician'), 'wedge');
+  assert.equal(suggestFace('Researcher: finds sources'), 'dot');
+  assert.equal(suggestFace('Tax and accounting'), 'duo');
+  assert.equal(suggestFace('Electrician'), 'stroke');
   assert.equal(suggestFace('Nothing to go on'), null);
   for (const text of ['lead', 'research', 'tax', 'electric', 'social', 'inbox', 'write', 'review', 'code', 'health', 'coach', 'calendar', 'course', 'support', 'home', 'security', 'video', 'idea', 'report', 'travel']) {
     assert.ok(BOT_SHAPES.includes(suggestFace(text)), text);
@@ -202,31 +202,36 @@ test('a face is the same every time for a name, and every shape draws an even li
   assert.equal(figureGeometry('Pebble', 'not-a-shape', 40).shape, 'rosette');
 });
 
-test('eyes are upright capsules for every bot unless it chose others, with room between them', () => {
+test('eyes are upright ellipses for every bot unless it chose others, with room between them', () => {
   for (const shape of FIGURE_SHAPES) {
     const g = figureGeometry('Pebble', shape, 80);
     const [l, r] = g.eyes;
     if (shape === 'pixel') { assert.ok(l.square, shape); continue; }
-    assert.ok(l.ry >= l.rx * 2.3, `${shape} eyes are tall`);
+    assert.ok(l.ry >= l.rx * 1.9, `${shape} eyes are tall`);
     assert.ok(r.x - l.x - (l.rx + r.rx) >= l.rx * 1.2, `${shape} eyes keep a space`);
   }
   // Holista too (Tom, 2026-11-30: "vertical elipses").
   const h = figureGeometry('Holista', 'holista', 80).eyes[0];
-  assert.ok(h.ry > h.rx * 2);
+  assert.ok(h.ry >= h.rx * 1.9);
   // A chosen style still wins.
   const w = figureGeometry('Pebble', 'octagon', 80, 'wide').eyes[0];
   assert.ok(w.rx > w.ry);
 });
 
-test('a bot wears a soft shape: its own, the soft one for an old picture shape, or one its name picks', () => {
-  assert.ok(BOT_SHAPES.length >= 15);
+test('a bot wears one of ICOR\'s circle shapes: its own, the nearest one for a shape it wore before, or one its name picks', () => {
+  assert.ok(BOT_SHAPES.length >= 12);
   assert.ok(!BOT_SHAPES.includes('megaphone') && !BOT_SHAPES.includes('holista'));
-  assert.equal(botShape('Quill', 'cloud'), 'cloud');
+  // 0.32.0: the soft set of 0.27-0.31 (blob, pebble, squircle, ...) is retired and mapped.
+  for (const old of ['blob', 'pebble', 'squircle', 'tablet', 'wedge', 'hexagon', 'cloud', 'teardrop']) {
+    assert.ok(!BOT_SHAPES.includes(old), `${old} is retired`);
+    assert.ok(BOT_SHAPES.includes(botShape('Quill', old)), `${old} maps to a current shape`);
+  }
+  assert.equal(botShape('Quill', 'arc'), 'arc');
   assert.equal(botShape('Holista', 'holista'), 'holista');
   // The lead wears the clover unless it chose another shape (its old crown included).
   assert.equal(botShape('Ada', null, true), 'holista');
   assert.equal(botShape('Ada', 'crown', true), 'holista');
-  assert.equal(botShape('Ada', 'cloud', true), 'cloud');
+  assert.equal(botShape('Ada', 'arc', true), 'arc');
   assert.equal(botShape('Pebble', 'megaphone'), 'chat');
   assert.equal(botShape('Moss', null), botShape('Moss', null));
   assert.ok(BOT_SHAPES.includes(botShape('Moss', null)));
@@ -265,17 +270,17 @@ test('a face turns toward its look in 3D and is drawn exactly as it is when it l
   assert.ok(turned([50, 50], 0, 1)[1] > 54);
   const h = homePose('Quill');
   assert.ok(Math.abs(h.gx) <= 0.35 && Math.abs(h.roll) <= 9);
-  const svg = faceIconSvg('Quill', 'cloud', 'blue');
+  const svg = faceIconSvg('Quill', 'arc', 'blue');
   assert.match(svg, /fill="#3F7FEE"/);
-  assert.equal((svg.match(/<rect /g) ?? []).length, 2);
+  assert.equal((svg.match(/<ellipse /g) ?? []).length, 2);
 });
 
-test('a blink shuts fast, opens past full and settles open', () => {
+test('a blink shuts, rests, lifts a hair past open and settles', () => {
   assert.equal(blinkOpen(-5), 1);
-  assert.ok(blinkOpen(90) < 0.1);
-  assert.ok(blinkOpen(220) > 1);
-  assert.equal(blinkOpen(400), 1);
-  for (let ms = 0; ms < 400; ms += 10) assert.ok(blinkOpen(ms) > 0 && blinkOpen(ms) <= 1.08, String(ms));
+  assert.ok(blinkOpen(110) < 0.1);
+  assert.ok(blinkOpen(300) > 1);
+  assert.equal(blinkOpen(420), 1);
+  for (let ms = 0; ms < 420; ms += 10) assert.ok(blinkOpen(ms) > 0 && blinkOpen(ms) <= 1.03, String(ms));
 });
 
 test('in an ICOR for Life vault, conversations go to the AI folder unless the Databases place is in use', () => {

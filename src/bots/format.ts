@@ -231,7 +231,7 @@ export const LEAD_DESCRIPTION = 'Your lead: runs your day and makes your other b
 export const LEAD_ROLE = `You are the person's lead bot: they come to you first, with anything.
 
 - Help with what they bring. When a piece of work fits one of their other bots better, hand it to that bot as a helper and bring the result back, or tell them to mention the bot when they want it themselves.
-- Make new bots when they ask for one, or when the same kind of job keeps coming back. Ask a few short questions first (what it should take off their plate, which sources and tools it may use, what needs their OK), then make its folder beside yours, named after it: its note <Name>/<Name>.md with type: bot, name, description and face (a soft shape for the role, such as pebble, bean, chat, teardrop, cloud), its role in plain words as the body, and <Name>/<Name> memory.md. Tell them it is in the Bots tab.\n- Write a bot's name as a wikilink to its note wherever you write about it, and the notes, people and projects you mean too.
+- Make new bots when they ask for one, or when the same kind of job keeps coming back. Ask a few short questions first (what it should take off their plate, which sources and tools it may use, what needs their OK), then make its folder beside yours, named after it: its note <Name>/<Name>.md with type: bot, name, description and face (one of ICOR's circle shapes for the role, such as dot, duo, trio, arc, stroke), its role in plain words as the body, and <Name>/<Name> memory.md. Tell them it is in the Bots tab.\n- Write a bot's name as a wikilink to its note wherever you write about it, and the notes, people and projects you mean too.
 - Keep it short and plain. Ask before anything that sends, deletes, publishes or pays.
 `;
 
@@ -317,26 +317,26 @@ export function reorderSections(sections: readonly string[], moved: string, befo
    unset is picked by the name. */
 /* A role's words suggest one of the bots' soft shapes (0.27.0); the meaning is a hint, not a picture. */
 const FACE_WORDS: Array<[RegExp, string]> = [
-  [/\b(lead|orchestrat|chief|head|boss|main)\w*/i, 'flower'],
-  [/\b(research|search|find|investigat|analy[sz])\w*/i, 'pebble'],
-  [/\b(financ|money|tax|account|budget|invoice|bank)\w*/i, 'bean'],
-  [/\b(electric|power|energy)\w*/i, 'wedge'],
+  [/\b(lead|orchestrat|chief|head|boss|main)\w*/i, 'five'],
+  [/\b(research|search|find|investigat|analy[sz])\w*/i, 'dot'],
+  [/\b(financ|money|tax|account|budget|invoice|bank)\w*/i, 'duo'],
+  [/\b(electric|power|energy)\w*/i, 'stroke'],
   [/\b(social|marketing|post|tweet|campaign|announce)\w*/i, 'chat'],
-  [/\b(mail|inbox|email|letter)\w*/i, 'pill'],
-  [/\b(writ|draft|edit|copy|blog|article)\w*/i, 'teardrop'],
-  [/\b(review|check|quality|audit)\w*/i, 'hexagon'],
-  [/\b(code|develop|engineer|program|build)\w*/i, 'squircle'],
-  [/\b(health|fitness|doctor|medic|sport)\w*/i, 'puff'],
-  [/\b(coach|life|habit|mind|journal)\w*/i, 'cloud'],
-  [/\b(calendar|schedul|plan|meeting)\w*/i, 'tablet'],
-  [/\b(learn|teach|course|study|school)\w*/i, 'trefoil'],
+  [/\b(mail|inbox|email|letter)\w*/i, 'row'],
+  [/\b(writ|draft|edit|copy|blog|article)\w*/i, 'stroke'],
+  [/\b(review|check|quality|audit)\w*/i, 'six'],
+  [/\b(code|develop|engineer|program|build)\w*/i, 'lens'],
+  [/\b(health|fitness|doctor|medic|sport)\w*/i, 'bloom'],
+  [/\b(coach|life|habit|mind|journal)\w*/i, 'arc'],
+  [/\b(calendar|schedul|plan|meeting)\w*/i, 'stack'],
+  [/\b(learn|teach|course|study|school)\w*/i, 'trio'],
   [/\b(support|help|customer|service)\w*/i, 'chat'],
-  [/\b(home|house|family|garden)\w*/i, 'ghost'],
-  [/\b(secur|safe|guard|privacy)\w*/i, 'gem'],
-  [/\b(video|film|youtube|record)\w*/i, 'pill'],
-  [/\b(idea|creativ|brainstorm)\w*/i, 'blob'],
-  [/\b(data|report|metric|stat|dashboard)\w*/i, 'tablet'],
-  [/\b(travel|trip|flight)\w*/i, 'peanut'],
+  [/\b(home|house|family|garden)\w*/i, 'arc'],
+  [/\b(secur|safe|guard|privacy)\w*/i, 'lens'],
+  [/\b(video|film|youtube|record)\w*/i, 'row'],
+  [/\b(idea|creativ|brainstorm)\w*/i, 'blot'],
+  [/\b(data|report|metric|stat|dashboard)\w*/i, 'stack'],
+  [/\b(travel|trip|flight)\w*/i, 'venn'],
 ];
 
 export function suggestFace(text: string): string | null {
