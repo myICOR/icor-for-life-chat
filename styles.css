@@ -410,7 +410,7 @@
    never carries a colour of its own: no hex here or anywhere below
    (test/kit.test.mjs). The marker is one thing per view: Send. The rooms
    (Ink, Paper) are the theme's business, so the old room split is gone. */
-.aic-root, .aic-settings, .aic-menu, .aic-lightbox, .aic-ctx-modal, .aic-bots, .aic-bot-details, .aic-face, .aic-voice-grid, .aic-auth-pop {
+.aic-root, .aic-settings, .aic-menu, .aic-lightbox, .aic-ctx-modal, .aic-bots, .aic-bot-details, .aic-face, .aic-voice-grid, .aic-auth-pop, .aic-usage {
   --aic-marker: var(--ik-marker, var(--interactive-accent));
   --aic-marker-fill: var(--ik-marker, var(--interactive-accent));
   --aic-marker-up: var(--ik-marker-deep, var(--interactive-accent-hover));
@@ -2989,6 +2989,24 @@ body.theme-light:not(.aic-faces-outline) .aic-ico.is-pale .aic-ico-shape { strok
 /* Needs you (0.37.0): the group on top, its heading in the warning colour with a count. */
 .aic-bots__heading.is-need { color: var(--aic-warning, var(--aic-paper)); cursor: default; }
 .aic-bots__count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background-color: var(--aic-warning, var(--aic-paper)); color: var(--aic-face-ink-base); font-size: var(--ik-t-meta, 12px); font-variant-numeric: tabular-nums; }
+/* Usage (0.38.0): the week as seven small bars, today last; totals in words under them. */
+.aic-usage__week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; align-items: end; height: 84px; margin: 6px 0 8px; }
+.aic-usage__day { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; gap: 4px; }
+.aic-usage__bar { width: 100%; max-width: 28px; height: max(3px, calc(var(--h, 0%) * 0.8)); border-radius: 4px 4px 2px 2px; background-color: var(--aic-paper); opacity: 0.85; }
+.aic-usage__bar.is-empty { opacity: 0.18; }
+.aic-usage__day:last-child .aic-usage__bar { opacity: 1; }
+.aic-usage__label { font-size: var(--ik-t-meta, 12px); color: var(--aic-dim); }
+.aic-usage__line { font-size: var(--ik-t-ui, 13.5px); font-variant-numeric: tabular-nums; }
+.aic-usage__cost, .aic-usage__note, .aic-usage__empty { font-size: var(--ik-t-meta, 12px); color: var(--aic-dim); }
+.aic-usage__note { margin-top: 12px; }
+.aic-usage__empty { margin-top: 10px; }
+.aic-usage__bots { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--aic-hairline); }
+.aic-usage__bot-name { display: flex; align-items: center; gap: 6px; font-size: var(--ik-t-ui, 13.5px); }
+.aic-usage__bot-icon svg { width: 14px; height: 14px; color: var(--aic-dim); }
+.aic-usage__bot-line { font-size: var(--ik-t-meta, 12px); font-variant-numeric: tabular-nums; }
+.aic-usage__bot-cost { font-size: var(--ik-t-meta, 12px); color: var(--aic-dim); }
+.aic-bot-details__usage { padding: 0 0 8px; }
+.aic-usage__all { margin-top: 8px; }
 /* The "New" line in a chat (0.37.0): above the first reply the person has not seen. */
 .aic-new-line { display: flex; align-items: center; gap: 8px; margin: 10px 0; color: var(--aic-warning, var(--aic-paper)); font-size: var(--ik-t-meta, 12px); }
 .aic-new-line::before, .aic-new-line::after { content: ""; flex: 1; height: 1px; background-color: currentcolor; opacity: 0.5; }

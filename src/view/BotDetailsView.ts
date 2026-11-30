@@ -11,6 +11,7 @@ import { INK_PLUGIN_ATTR, INK_PLUGIN_NAME, VIEW_TYPE_BOT_DETAILS } from '../cons
 import type IcorChatPlugin from '../main';
 import type { Bot } from '../bots/format';
 import { modelFields, voiceFields } from '../bots/format';
+import { renderWeek } from '../usage/view';
 import { BotFace } from '../bots/faceView';
 import { readVaultContext } from '../vault/vaultContext';
 import { assignedSkills } from '../bots/instructions';
@@ -169,7 +170,19 @@ export class BotDetailsView extends ItemView {
     this.roleSection(root, bot);
     this.skillsSection(root, bot);
     this.journalSection(root, bot);
+    this.usageSection(root, bot);
     this.filesSection(root, bot);
+  }
+
+  /** What it used this week (0.38.0): by day, in tokens; dollars only where billed and reported. */
+  private usageSection(root: HTMLElement, bot: Bot): void {
+    this.heading(root, 'Usage');
+    const box = root.createDiv({ cls: 'aic-usage aic-bot-details__usage' });
+    void this.plugin.usage.rows().then((rows) => {
+      renderWeek(box, rows, bot.id);
+      const more = box.createEl('button', { cls: 'ik-btn ik-btn--sm aic-usage__all', text: 'All bots' });
+      more.addEventListener('click', () => this.plugin.showUsage());
+    });
   }
 
   private heading(root: HTMLElement, text: string): void {

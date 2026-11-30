@@ -194,6 +194,9 @@ export class BotsView extends ItemView {
     // A new bot is made by the lead, in its chat: it asks, then writes the files.
     setTooltip(add, registry.lead ? `New bot: ask ${registry.lead.name}` : 'New bot');
     add.addEventListener('click', () => void this.plugin.newBotViaLead());
+    const usage = bar.createEl('button', { cls: 'clickable-icon aic-bots__usage', attr: { 'aria-label': 'Usage this week' } });
+    setIcon(usage, 'bar-chart-3');
+    usage.addEventListener('click', () => this.plugin.showUsage());
 
     if (!registry.isLoaded) return;
     const groups = groupBots(registry.bots, registry.sections);

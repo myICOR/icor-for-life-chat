@@ -87,6 +87,8 @@ import { answerNote, botMentionsIn, botRef, handOverText } from '../bots/mention
 import { shapeOfTool } from '../bots/work';
 import type { CallLine, CallRecord } from '../voice/protocol';
 import { CallIsland } from '../voice/island';
+import { usageRow } from '../usage/usage';
+import type { UsageBilling } from '../usage/usage';
 import { botColour, botShape, faceIconSvg } from '../bots/face';
 import { callContext, callLength, callRecapPrompt, cleanRecap, splitCallContext } from '../voice/protocol';
 import type { ReplyAction, ReplyActionContext } from './actions';
@@ -357,6 +359,27 @@ export class ChatView extends ItemView {
       setTooltip(btn, text);
     }
     if (this.authPop) this.authPop.setText(text);
+  }
+
+  /**
+   * One row for the usage overview (0.38.0): this turn's tokens, and a cost
+   * only for a billed turn that reported one. Claude Code on a subscription
+   * also reports a dollar figure, but it is what the turn would have cost on
+   * the API, not what was spent: it is left out.
+   */
+  private recordUsage(inputTokens: number, outputTokens: number, cacheReadTokens: number, reportedCostUsd: number | null, ownKeyModel: string | null = null): void {
+    let billing: UsageBilling = 'unknown';
+    if (this.engine === 'own-key') billing = 'billed';
+    else if (this.provider === 'claude') {
+      const kind = describeAuthTruth(this.plugin.detections.claude?.found, this.session?.authSource ?? 'unknown').kind;
+      billing = kind === 'subscription' ? 'subscription' : kind === 'api-key' ? 'billed' : 'unknown';
+    }
+    // The model the session says it ran, else the one it was started with.
+    const model = this.engine === 'own-key' ? ownKeyModel : (this.store.state.model ?? launchModelFor(this.chosenModel, this.plugin.modelFor(this.provider)) ?? null);
+    void this.plugin.usage.append(usageRow({
+      at: Date.now(), bot: this.botId, engine: this.engine === 'own-key' ? 'own-key' : this.provider, model,
+      inputTokens, outputTokens, cacheReadTokens, reportedCostUsd, billing,
+    }));
   }
 
   /** The sign-in's state as one of INKLINE's status names, for the dot. */
@@ -2246,6 +2269,7 @@ export class ChatView extends ItemView {
       );
       this.ownKeyHistory = result.history;
       this.stream?.appendOwnKeyCostLine(result.cost.estimatedUsd);
+      this.recordUsage(result.cost.inputTokens, result.cost.outputTokens, 0, result.cost.estimatedUsd, typeof model === 'string' ? model : null);
     } finally {
       if (this.ownKeyAbort === controller) this.ownKeyAbort = null;
     }
@@ -2324,6 +2348,7 @@ export class ChatView extends ItemView {
     }
     if (event.stream === null) this.stream?.apply(event);
     if (event.kind === 'user-turn') this.composer?.setStreaming(true);
+    if (event.kind === 'turn-end' && event.stream === null) this.recordUsage(event.usage.inputTokens, event.usage.outputTokens, event.usage.cacheReadTokens, event.usage.costUsd);
     /* A TURN END IS IDLE, whatever was queued. The CLI either answered the
        follow-up inside this turn (measured under a tool loop) or is about to
        open a turn for it (measured under plain text); the plugin cannot tell
