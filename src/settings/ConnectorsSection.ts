@@ -44,8 +44,9 @@ export class ConnectorsSection {
     /* WHAT THE BOTS HAVE (0.43.0): one row per connector with its logo, the
        engine it reaches the bots through, where it comes from and how it
        stands. Claude Code's come from the last chat's start; Codex's from its
-       own config (names only); the ones added here reach the bots on Claude
-       Code. A bot on your own key has none: that engine has only the vault. */
+       own config (names only); the ones added here and the Obsidian tools
+       reach the bots on both engines (Codex since 0.44.0). A bot on your own
+       key has none: that engine has only the vault. */
     const seen = store.lastSeen;
     const mine = new Map(store.all.map((c) => [c.name, c]));
     type Row = { name: string; engines: Set<string>; from: string; status: string; url?: string };
@@ -58,12 +59,15 @@ export class ConnectorsSection {
     for (const s of seen.list) {
       const r = row(s.name);
       r.engines.add('Claude Code');
+      // The Obsidian tools reach Codex chats too (0.44.0).
+      if (s.name === 'obsidian') r.engines.add('Codex');
       r.from = s.name === 'obsidian' ? 'this plugin' : mine.has(s.name) ? 'added here' : fromClaudeAccount(s.name) ? 'your Claude account' : 'Claude Code';
       r.status = STATUS_WORDS[s.status] ?? s.status;
     }
     for (const c of store.all) {
       const r = row(c.name);
       r.engines.add('Claude Code');
+      r.engines.add('Codex');
       r.from = 'added here';
       r.url = c.url;
       if (!r.status) r.status = 'From the next chat';
@@ -75,7 +79,7 @@ export class ConnectorsSection {
       if (!r.status) r.status = 'In Codex chats';
     }
     new Setting(container).setName('What your bots have').setDesc(rows.size
-      ? `${seen.list.length ? `As your last chat started (${new Date(seen.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}). ` : ''}A bot uses the connectors of the engine it runs on; a bot on your own key has only the vault.`
+      ? `${seen.list.length ? `As your last chat started (${new Date(seen.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}). ` : ''}A bot uses the connectors of the engine it runs on: the ones added here and the Obsidian tools reach both Claude Code and Codex; a bot on your own key has only the vault.`
       : 'Shown after your next chat with a bot on Claude Code starts.').setHeading();
     const list = container.createDiv({ cls: 'aic-conn__list' });
     for (const r of [...rows.values()].sort((a, b) => (a.name === 'obsidian' ? -1 : b.name === 'obsidian' ? 1 : a.name.localeCompare(b.name)))) {

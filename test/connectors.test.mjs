@@ -49,3 +49,13 @@ test('a connector logo comes only from the service itself, never from a guess', 
   assert.equal(domainFor('Local', 'http://localhost:3000/mcp'), null);
   assert.deepEqual(codexConnectorNames('[model]\nx=1\n[mcp_servers.node_repl]\ncommand="node"\n[mcp_servers.node_repl.env]\nA="b"\n[mcp_servers."computer-use"]\n'), ['node_repl', 'computer-use']);
 });
+
+import { codexKey, codexServerConfig } from './build/pure.mjs';
+
+test('a connector reaches a Codex chat in Codex\'s own config words', () => {
+  assert.equal(codexKey('Todo List'), 'Todo_List');
+  assert.equal(codexKey('***'), 'connector');
+  assert.deepEqual(codexServerConfig({ type: 'http', url: 'https://mcp.example.com/mcp', headers: { Authorization: 'Bearer k' } }), { url: 'https://mcp.example.com/mcp', http_headers: { Authorization: 'Bearer k' } });
+  assert.deepEqual(codexServerConfig({ type: 'stdio', command: 'npx', args: ['-y', 'x'], env: { K: 'v' } }), { command: 'npx', args: ['-y', 'x'], env: { K: 'v' } });
+  assert.deepEqual(codexServerConfig({ type: 'http', url: 'https://a.example/mcp' }), { url: 'https://a.example/mcp' });
+});

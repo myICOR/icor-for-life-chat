@@ -3,6 +3,16 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.44.0
+
+Bots on Codex can do what bots on Claude Code do (Tom, 2026-11-30: "Yes, do it", to bringing Codex up to Claude Code's level for bots).
+
+- **Its role, memory and skills as real instructions.** A bot on Codex gets them as Codex's developer instructions, no longer pasted in front of your first message.
+- **The Obsidian tools on Codex.** Seeing what is in front, opening and showing notes, working on a canvas, and for the lead `ask_bot`; any bot can also ask for a connector's key with the box. The same tools as on Claude Code, served to Codex on this computer only, at a private address no web page can reach. They run without asking, as on Claude Code.
+- **Connectors added in AI Chat on Codex**, with their keys from Obsidian's keychain, for that chat only; Codex's own connectors stay as they are. A connector's tool call asks you on the usual card (Deny, Allow once, Always allow). The Connectors section shows the Codex chip on them.
+- **Journal, call recaps and drafted roles on Codex.** The runs without tools now work there too, in a throwaway read-only thread.
+- A connector added from a Codex chat is saved and comes with the next chat (Claude Code takes it into the running one).
+
 ## 0.43.0
 
 Connectors you can recognise, and the engine they come through (Tom, 2026-11-30: "pull the tool logos to make it visually more representative and also through what LLM it was connected").

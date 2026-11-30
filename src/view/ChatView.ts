@@ -2503,7 +2503,8 @@ export class ChatView extends ItemView {
     const instructions = botInstructions({ bot, memory, recent, others: registry.bots.filter((b) => b.id !== bot.id), conversations: this.plugin.archiveFolder(), skills });
     const agents = bot.lead && this.engine !== 'own-key' && this.provider === 'claude' ? leadAgents(bot, registry.bots) : null;
     this.botContext = { instructions, agents };
-    this.botPreambleOwed = fresh && this.engine !== 'own-key' && this.provider === 'codex';
+    // Codex takes a bot's words as developer instructions since 0.44.0, so nothing goes in front of the first message any more.
+    this.botPreambleOwed = false;
   }
 
   /** What the bot is doing, for the Bots tab and its face here; its words, into its notes. */
@@ -2844,7 +2845,12 @@ export class ChatView extends ItemView {
           status.setText(problem);
           return;
         }
-        const failed = (await this.session?.setConnectors?.(this.plugin.connectors.servers())) ?? null;
+        // Claude Code takes it into this chat at once; another engine from its next chat.
+        if (!this.session?.setConnectors) {
+          finish(`Saved. Every bot gets ${connector.name} from its next chat.`, `${connector.name} is saved; its tools come with the next chat (this engine loads connectors when a chat starts). The key is kept in Obsidian's keychain; you never see it.`);
+          return;
+        }
+        const failed = await this.session.setConnectors(this.plugin.connectors.servers());
         finish(failed ? `Saved. It did not connect yet: ${failed}` : `Connected. Every bot can use ${connector.name} now.`,
           failed ? `${connector.name} was saved, but it did not connect: ${failed}` : `${connector.name} is connected and its tools can be used now. The key is kept in Obsidian's keychain; you never see it.`);
       })());
