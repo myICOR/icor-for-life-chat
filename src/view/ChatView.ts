@@ -667,7 +667,7 @@ export class ChatView extends ItemView {
         if (leaf && view instanceof FileView && leaf.getRoot() === this.app.workspace.rootSplit) this.lastFileLeaf = leaf;
         if (leaf === this.leaf) {
           this.clearFinishBadge();
-          if (this.botId) this.plugin.bots.markRead(this.botId);
+          this.seeBot();
         }
         this.refreshContext();
       }),
@@ -675,7 +675,7 @@ export class ChatView extends ItemView {
     this.registerDomEvent(window, 'focus', () => {
       if (this.isBeingLookedAt()) {
         this.clearFinishBadge();
-        if (this.botId) this.plugin.bots.markRead(this.botId);
+        this.seeBot();
       }
     });
     this.registerEvent(this.app.workspace.on('file-open', () => this.refreshContext()));
@@ -907,6 +907,48 @@ export class ChatView extends ItemView {
     this.renderPins();
     this.renderChips();
     this.composer?.setStreaming(false);
+  }
+
+  /* ------------------------------------------------------- the new line */
+
+  /* NEW (0.37.0): a chat with replies the person has not seen opens on a
+     "New" line just above the first of them, and the line stays while they
+     read; it goes when they write. A turn that ends unseen while the chat
+     is open marks where it started; after a restart the count kept by the
+     registry says how many turns from the end are new. */
+  private newLine: HTMLElement | null = null;
+  /** A turn ended unseen: the line goes under the message it answered, unless one is already up. */
+  private noteUnseenTurn(): void {
+    if (this.newLine?.isConnected) return;
+    const well = Array.from(this.contentEl.querySelectorAll<HTMLElement>('.aic-user')).pop();
+    if (well) this.placeNewLine(well);
+  }
+
+  /** The person sees the chat: the count goes; a "New" line from the count, when none is placed yet. */
+  private seeBot(): void {
+    if (!this.botId) return;
+    const registry = this.plugin.bots;
+    if (!this.newLine?.isConnected) {
+      const n = registry.unreadCount(this.botId);
+      if (n > 0) this.placeNewLineFromEnd(n);
+    }
+    registry.markRead(this.botId);
+  }
+
+  /** The line above the n-th turn from the end (a turn starts at the person's message). */
+  private placeNewLineFromEnd(n: number): void {
+    const wells = Array.from(this.contentEl.querySelectorAll<HTMLElement>('.aic-user'));
+    const well = wells[wells.length - n];
+    if (well) this.placeNewLine(well, true);
+  }
+
+  private placeNewLine(well: HTMLElement, before = false): void {
+    this.newLine?.remove();
+    const line = createDiv({ cls: 'aic-new-line', attr: { role: 'separator', 'aria-label': 'New replies' } });
+    line.createSpan({ text: 'New' });
+    if (before) well.before(line);
+    else well.after(line);
+    this.newLine = line;
   }
 
   /* ------------------------------------------------------- finish signals */
@@ -1786,6 +1828,11 @@ export class ChatView extends ItemView {
     this.renderChips();
     // The wells exist now, so the stored pins can light their controls.
     this.renderPins();
+    // Replies that were new when this chat was opened: the "New" line above the first of them.
+    if (this.botId) {
+      const n = this.plugin.bots.takeJustRead(this.botId) || this.plugin.bots.unreadCount(this.botId);
+      if (n > 0) this.placeNewLineFromEnd(n);
+    }
     // Calls since the last message, not yet sent along with one, come last.
     if (this.botId) for (const call of this.plugin.bots.callsFor(this.botId)) this.paintCallCard(call);
     this.stream?.sealReplay();
@@ -1969,6 +2016,11 @@ export class ChatView extends ItemView {
   private async submit(text: string, attachments: Attachment[] = [], opts: { relayed?: boolean } = {}): Promise<void> {
     // The conversation goes on: no looking back yet.
     this.clearReflection();
+    // The person writes: what was new has been read.
+    if (!opts.relayed) {
+      this.newLine?.remove();
+      this.newLine = null;
+    }
     /* A MESSAGE THAT NAMES A BOT goes to that bot's own chat, not to this
        one's session. A message handed over from another chat never routes
        again: a mention is one hop, asked by the person. */
@@ -2404,7 +2456,14 @@ export class ChatView extends ItemView {
         break;
       case 'turn-end':
       case 'aborted':
-        registry.setActivity(id, { state: 'idle' }, event.kind === 'turn-end' && !this.isBeingLookedAt());
+        {
+          /* A reply counts as unread only when it was for the person: not an
+             answer the lead asked for (ask_bot) and not one said in a call. */
+          const forThePerson = this.relayWaiters.length === 0 && !this.voiceWait;
+          const unseen = event.kind === 'turn-end' && forThePerson && !this.isBeingLookedAt();
+          if (unseen) this.noteUnseenTurn();
+          registry.setActivity(id, { state: 'idle' }, unseen);
+        }
         void this.logBotTurns();
         this.scheduleReflection();
         this.voiceAnswered();
@@ -2958,7 +3017,7 @@ export class ChatView extends ItemView {
         const file = this.app.vault.getAbstractFileByPath(bot.avatar);
         if (file instanceof TFile) faceEl.createEl('img', { attr: { src: this.app.vault.getResourcePath(file), alt: '' } });
       } else {
-        this.botFace = new BotFace(faceEl, { name: bot.name, shape: bot.face, eyes: bot.eyes, color: bot.color, lead: bot.lead }, 72, this.plugin.bots.activity.get(bot.id)?.state ?? 'idle', undefined, { still: true });
+        this.botFace = new BotFace(faceEl, { name: bot.name, shape: bot.face, eyes: bot.eyes, color: bot.color, lead: bot.lead }, 72, this.plugin.bots.activity.get(bot.id)?.state ?? 'idle');
       }
       head.createDiv({ cls: 'aic-bot-head__name', text: bot.name });
       if (bot.description) head.createDiv({ cls: 'aic-bot-head__desc', text: bot.description });

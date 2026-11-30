@@ -154,7 +154,12 @@ export class BotsView extends ItemView {
     this.contentEl.addClass('aic-bots');
     this.contentEl.setAttr(INK_PLUGIN_ATTR, INK_PLUGIN_NAME);
     this.registerEvent(this.plugin.bots.on('changed', () => this.render()));
-    this.registerEvent(this.plugin.bots.on('activity', (id: unknown) => { if (typeof id === 'string') this.paintActivity(id); }));
+    this.registerEvent(this.plugin.bots.on('activity', (id: unknown) => {
+      // A bot that starts or stops waiting on the person moves between its place and the Needs you group.
+      const need = this.needKey();
+      if (need !== this.shownNeed) this.render();
+      else if (typeof id === 'string') this.paintActivity(id);
+    }));
     this.render();
   }
 
@@ -169,8 +174,15 @@ export class BotsView extends ItemView {
     this.leadFace = null;
   }
 
+  /** Which bots wait on the person, as one string, so a change in it redraws the list. */
+  private shownNeed = '';
+  private needKey(): string {
+    return this.plugin.bots.needsYou().map((b) => b.id).join('\n');
+  }
+
   render(): void {
     const registry = this.plugin.bots;
+    this.shownNeed = this.needKey();
     this.clearFaces();
     const root = this.contentEl;
     root.empty();
@@ -203,14 +215,24 @@ export class BotsView extends ItemView {
     }
 
     const list = root.createDiv({ cls: 'aic-bots__list' });
-    if (groups.pinned.length) this.renderGroup(list, 'Pinned', { kind: 'pinned' }, groups.pinned, false);
+    /* NEEDS YOU (0.37.0): a bot that waits on the person (a question, an OK)
+       moves up here while it waits and goes back to its place after. The
+       lead stays on top in its own card. */
+    const waiting = registry.needsYou().filter((b) => b.id !== groups.lead?.id);
+    const away = new Set(waiting.map((b) => b.id));
+    const stay = (bots: Bot[]) => bots.filter((b) => !away.has(b.id));
+    if (waiting.length) this.renderNeedGroup(list, waiting);
+    const pinned = stay(groups.pinned);
+    if (pinned.length) this.renderGroup(list, 'Pinned', { kind: 'pinned' }, pinned, false);
     for (const section of groups.sections) {
-      if (section.bots.length === 0) continue;
-      this.renderGroup(list, section.name, { kind: 'section', name: section.name }, section.bots, true);
+      const bots = stay(section.bots);
+      if (bots.length === 0) continue;
+      this.renderGroup(list, section.name, { kind: 'section', name: section.name }, bots, true);
     }
-    if (groups.none.length) {
+    const none = stay(groups.none);
+    if (none.length) {
       const label = groups.sections.some((s) => s.bots.length) || groups.pinned.length ? 'No section' : 'Bots';
-      this.renderGroup(list, label, { kind: 'none' }, groups.none, false);
+      this.renderGroup(list, label, { kind: 'none' }, none, false);
     }
     if (groups.hidden.length) {
       const head = list.createDiv({ cls: 'aic-bots__heading is-quiet' });
@@ -265,6 +287,15 @@ export class BotsView extends ItemView {
       }
     }
     return new BotFace(parent, { name: bot.name, shape: bot.face, eyes: bot.eyes, color: bot.color, lead: bot.lead }, size, state, bot.name);
+  }
+
+  /** The bots that wait on the person, on top, with how many. */
+  private renderNeedGroup(list: HTMLElement, bots: Bot[]): void {
+    const group = list.createDiv({ cls: 'aic-bots__group is-need' });
+    const head = group.createDiv({ cls: 'aic-bots__heading is-need' });
+    head.createSpan({ cls: 'aic-bots__heading-text', text: 'Needs you' });
+    head.createSpan({ cls: 'aic-bots__count', text: String(bots.length) });
+    for (const bot of bots) this.renderRow(group, bot, { kind: 'none' });
   }
 
   private renderGroup(list: HTMLElement, label: string, key: GroupKey, bots: Bot[], isSection: boolean): void {
@@ -405,7 +436,11 @@ export class BotsView extends ItemView {
     row.sub.setText(
       state === 'need' ? `Needs you: ${activity?.reason ?? 'an answer'}` : onCall ? 'On a call' : state === 'work' || state === 'think' ? 'Working…' : line,
     );
-    row.dot.toggleClass('is-on', registry.unread.has(id));
+    // Replies not seen yet: how many, kept across restarts.
+    const unread = registry.unreadCount(id);
+    row.dot.toggleClass('is-on', unread > 0);
+    row.dot.setText(unread > 0 ? String(Math.min(unread, 99)) : '');
+    row.dot.setAttr('aria-label', unread > 0 ? `${unread} new ${unread === 1 ? 'reply' : 'replies'}` : '');
   }
 
   private openMenu(bot: Bot, at: { x: number; y: number }): void {

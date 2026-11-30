@@ -2983,8 +2983,18 @@ body.theme-light:not(.aic-faces-outline) .aic-ico.is-pale .aic-ico-shape { strok
 .aic-bot-row__day { font-size: var(--ik-t-meta, 12px); color: var(--aic-faint); }
 .aic-bot-row__more { position: absolute; right: 4px; top: 4px; opacity: 0; }
 .aic-bot-row:hover .aic-bot-row__more, .aic-bot-row__more:focus-visible { opacity: 1; }
-.aic-bots__dot { width: 8px; height: 8px; border-radius: 50%; background-color: transparent; }
-.aic-bots__dot.is-on { background-color: var(--aic-paper); }
+.aic-bots__dot { min-width: 8px; height: 8px; border-radius: 50%; background-color: transparent; }
+/* Unread (0.37.0): how many replies, a small paper pill with the number in ink. */
+.aic-bots__dot.is-on { display: grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background-color: var(--aic-paper); color: var(--aic-face-ink-base); font-size: var(--ik-t-meta, 12px); font-variant-numeric: tabular-nums; line-height: 1; }
+/* Needs you (0.37.0): the group on top, its heading in the warning colour with a count. */
+.aic-bots__heading.is-need { color: var(--aic-warning, var(--aic-paper)); cursor: default; }
+.aic-bots__count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background-color: var(--aic-warning, var(--aic-paper)); color: var(--aic-face-ink-base); font-size: var(--ik-t-meta, 12px); font-variant-numeric: tabular-nums; }
+/* The "New" line in a chat (0.37.0): above the first reply the person has not seen. */
+.aic-new-line { display: flex; align-items: center; gap: 8px; margin: 10px 0; color: var(--aic-warning, var(--aic-paper)); font-size: var(--ik-t-meta, 12px); }
+.aic-new-line::before, .aic-new-line::after { content: ""; flex: 1; height: 1px; background-color: currentcolor; opacity: 0.5; }
+/* The ribbon's count of bots that need you. */
+.aic-ribbon-need { position: relative; }
+.aic-ribbon-need::after { content: attr(data-need); position: absolute; top: 0; right: 0; display: grid; place-items: center; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; background-color: var(--text-warning, var(--interactive-accent)); color: var(--text-on-accent); font-size: var(--ik-t-meta, 12px); line-height: 1; font-variant-numeric: tabular-nums; pointer-events: none; }
 .aic-bots__avatar { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
 .has-avatar { border-radius: 50%; box-shadow: 0 0 0 1px var(--aic-hairline); }
 .aic-bot-row.is-working .has-avatar, .aic-bots__lead .has-avatar.is-working { box-shadow: 0 0 0 2px var(--aic-ai); }

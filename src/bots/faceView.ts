@@ -78,6 +78,9 @@ let faceIds = 0;
 
 interface Live {
   root: SVGSVGElement;
+  /** Its centre and width on screen, and when they were read (for looking at the pointer). */
+  box: [number, number, number];
+  boxAt: number;
   fig: SVGGElement;
   ln: SVGPathElement;
   light: FaceLight;
@@ -119,6 +122,40 @@ const live = new Set<Live>();
 let raf = 0;
 let sleeper: number | null = null;
 let last = 0;
+
+/* THE POINTER (0.37.0, Tom: "look at the mouse position if the user gets
+ * close to the bot face(s)"). One listener for every face: where the pointer
+ * is and when it last moved. A face at ease turns to look at it while it is
+ * near, and goes back to its own glances when it leaves or rests. */
+const pointer = { x: 0, y: 0, at: 0 };
+let pointerHooked = false;
+function hookPointer(): void {
+  if (pointerHooked || typeof window === 'undefined') return;
+  pointerHooked = true;
+  window.addEventListener('pointermove', (e: PointerEvent) => {
+    pointer.x = e.clientX;
+    pointer.y = e.clientY;
+    pointer.at = performance.now();
+  }, { passive: true, capture: true });
+}
+
+/** Where the pointer is from a face, as a gaze (-1..1 each way), or null when it is not near or has rested a while. */
+function gazeAtPointer(f: Live, now: number): [number, number] | null {
+  if (now - pointer.at > 2500) return null;
+  // The face's box, read at most a few times a second.
+  if (now - f.boxAt > 250) {
+    const r = f.root.getBoundingClientRect();
+    f.box = [r.left + r.width / 2, r.top + r.height / 2, r.width];
+    f.boxAt = now;
+  }
+  const [cx, cy, w] = f.box;
+  if (!w) return null;
+  const dx = pointer.x - cx, dy = pointer.y - cy, d = Math.hypot(dx, dy);
+  // Near: within about four faces' width, and never less than 180 px.
+  if (d > Math.max(180, w * 4)) return null;
+  const reach = Math.max(w * 1.4, 60);
+  return [Math.max(-1, Math.min(1, dx / reach)), Math.max(-0.9, Math.min(0.9, dy / reach))];
+}
 
 function reducedMotion(): boolean {
   return typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -243,6 +280,7 @@ function frame(f: Live, dt: number): void {
   let gx = 0;
   let gy = 0;
   let omega = 15;
+  let seen: [number, number] | null = null;
   if (target) {
     const c = [(g.eyes[0].x + g.eyes[1].x) / 2, (g.eyes[0].y + g.eyes[1].y) / 2];
     const vx = target[0] - (c[0] ?? 50);
@@ -268,6 +306,12 @@ function frame(f: Live, dt: number): void {
     gy = 0.8;
   } else if (x === 'angry') {
     gy = 0.25;
+  } else if (x === 'idle' && (seen = gazeAtPointer(f, performance.now()))) {
+    // The pointer is near: it looks at it, quickly, and saves its own glances for later.
+    gx = seen[0];
+    gy = seen[1];
+    omega = 13;
+    f.glanceAt = Math.max(f.glanceAt, f.t + 1.2);
   } else if (x === 'idle') {
     // A glance: jump to a new spot now and then, hold it, often come back to the middle.
     if (f.t >= f.glanceAt) {
@@ -399,6 +443,7 @@ function schedule(visible: boolean): void {
 }
 
 function join(f: Live): void {
+  hookPointer();
   live.add(f);
   if (!raf && sleeper === null) {
     last = performance.now();
@@ -566,6 +611,8 @@ export class BotFace {
     const q = <T extends Element>(sel: string): T => this.fig.querySelector(sel) as T;
     const f: Live = {
       root: this.root,
+      box: [0, 0, 0],
+      boxAt: -1e9,
       fig: this.fig,
       ln: q<SVGPathElement>('.aic-face__ln'),
       light: this.light,

@@ -56,7 +56,12 @@ export class BotRegistry extends Events {
   /** The last line of each bot's conversation, for the Bots tab. */
   readonly lastLines = new Map<string, { text: string; at: number }>();
   readonly activity = new Map<string, BotActivity>();
-  readonly unread = new Set<string>();
+  /** Replies the person has not seen, by bot id: kept across restarts in bot-state.json (0.37.0). */
+  private unreadCounts: Record<string, number> = {};
+  /** When the person last saw each bot's chat. */
+  private seenAt: Record<string, number> = {};
+  /** The count a chat had when it was marked read, for the chat to place its "new" line once. */
+  private readonly justRead = new Map<string, number>();
   /** Bots on a voice call right now. */
   readonly onCall = new Set<string>();
   sessions: Record<string, BotSession> = {};
@@ -100,6 +105,7 @@ export class BotRegistry extends Events {
   async start(register: (ref: ReturnType<App['vault']['on']>) => void): Promise<void> {
     await this.loadSessions();
     await this.loadCalls();
+    await this.loadState();
     const touched = (path: string, old?: string) => {
       const root = this.root;
       if (path.startsWith(`${root}/`) || path === root || (old && old.startsWith(`${root}/`))) this.scheduleReload();
@@ -352,9 +358,14 @@ export class BotRegistry extends Events {
           map.delete(from);
         }
       }
-      for (const set of [this.unread, this.onCall]) {
-        if (set.delete(from)) set.add(name);
+      if (this.onCall.delete(from)) this.onCall.add(name);
+      for (const rec of [this.unreadCounts, this.seenAt]) {
+        if (from in rec) {
+          rec[name] = rec[from]!;
+          delete rec[from];
+        }
       }
+      void this.saveState();
       const session = this.sessions[from];
       if (session) {
         await this.rememberSession(from, null);
@@ -577,12 +588,26 @@ export class BotRegistry extends Events {
 
   /* ------------------------------------------------------------- activity */
 
+  /** What a bot is doing; `unread` adds one reply the person has not seen. */
   setActivity(id: string, activity: BotActivity, unread = false): void {
     const before = this.activity.get(id);
-    if (before?.state === activity.state && before.reason === activity.reason && (before.subject ?? null) === (activity.subject ?? null) && (!unread || this.unread.has(id))) return;
+    if (before?.state === activity.state && before.reason === activity.reason && (before.subject ?? null) === (activity.subject ?? null) && !unread) return;
     this.activity.set(id, activity);
-    if (unread) this.unread.add(id);
+    if (unread) {
+      this.unreadCounts[id] = (this.unreadCounts[id] ?? 0) + 1;
+      void this.saveState();
+    }
     this.trigger('activity', id);
+  }
+
+  /** How many replies of this bot the person has not seen. */
+  unreadCount(id: string): number {
+    return this.unreadCounts[id] ?? 0;
+  }
+
+  /** The bots that wait on the person (a question or an OK), in the order they are listed. */
+  needsYou(): Bot[] {
+    return this.bots.filter((b) => this.activity.get(b.id)?.state === 'need');
   }
 
   setOnCall(id: string, on: boolean): void {
@@ -608,8 +633,52 @@ export class BotRegistry extends Events {
     this.trigger('changed');
   }
 
+  /** The person sees the bot's chat: its count goes, and the chat may still place its "new" line from it once. */
   markRead(id: string): void {
-    if (this.unread.delete(id)) this.trigger('activity', id);
+    this.seenAt[id] = Date.now();
+    const n = this.unreadCounts[id] ?? 0;
+    if (!n) return;
+    this.justRead.set(id, n);
+    delete this.unreadCounts[id];
+    void this.saveState();
+    this.trigger('activity', id);
+  }
+
+  /** How many replies were new when the chat was last marked read, handed over once. */
+  takeJustRead(id: string): number {
+    const n = this.justRead.get(id) ?? 0;
+    this.justRead.delete(id);
+    return n;
+  }
+
+  private get statePath(): string {
+    return this.sessionsPath.replace(/[^/]+$/, 'bot-state.json');
+  }
+
+  private async loadState(): Promise<void> {
+    try {
+      const adapter = this.app.vault.adapter;
+      if (!(await adapter.exists(this.statePath))) return;
+      const raw = JSON.parse(await adapter.read(this.statePath)) as { unread?: unknown; seenAt?: unknown };
+      const nums = (v: unknown): Record<string, number> => {
+        const out: Record<string, number> = {};
+        if (v && typeof v === 'object') for (const [k, n] of Object.entries(v as Record<string, unknown>)) if (typeof n === 'number' && n > 0) out[k] = n;
+        return out;
+      };
+      this.unreadCounts = nums(raw.unread);
+      this.seenAt = nums(raw.seenAt);
+    } catch {
+      this.unreadCounts = {};
+      this.seenAt = {};
+    }
+  }
+
+  private async saveState(): Promise<void> {
+    try {
+      await this.app.vault.adapter.write(this.statePath, JSON.stringify({ unread: this.unreadCounts, seenAt: this.seenAt }));
+    } catch {
+      // Kept for this run.
+    }
   }
 
   /* ---------------------------------------------------------------- calls */
