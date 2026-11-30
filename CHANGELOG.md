@@ -3,6 +3,14 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.40.0
+
+Each bot says what it may do and when it calls you (Tom: "build the missing features").
+
+- **What it may do**, on each bot's page: Ask first, Edit on its own, Plan only, or Full access. Its chats start in that mode; a bot without one starts as the settings say. A researcher can stay read-only while a note-keeper edits without asking. Stored as `permission` on the bot's note.
+- **Notify me**, on each bot's page: Always, Only when it needs me (the default) or Never. While Obsidian is in the background, a system notice says when the bot needs your OK or has a question, and with Always also when it answered. Secrets in the text are masked; a click brings Obsidian and the chat to the front. Stored as `notify` on the bot's note.
+- The bot type in the schema gains the two fields and their values.
+
 ## 0.39.0
 
 The composer gets the same look as the rest of the chat (Tom, 2026-11-30: "the composer box needs to get the same treatment").

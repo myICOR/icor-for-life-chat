@@ -73,6 +73,8 @@ import type IcorChatPlugin from '../main';
 import type { ActionTarget } from './stream/StreamRenderer';
 import { bindActions } from './actions';
 import type { Bot } from '../bots/format';
+import { BOT_PERMISSIONS } from '../bots/format';
+import { maskSecrets } from '../safety/secrets';
 import { RECENT_CAP, assignedSkills, botInstructions, firstMessagePreamble, leadAgents } from '../bots/instructions';
 import type { LeadAgent } from '../bots/instructions';
 import type { LoggedTurn } from '../bots/conversation';
@@ -932,6 +934,46 @@ export class ChatView extends ItemView {
     this.composer?.setStreaming(false);
   }
 
+  /** A bot chat starts in the bot's own mode (its permission on its page), when it has one and nothing runs yet. */
+  private applyBotMode(): void {
+    const permission = this.bot?.permission;
+    if (!permission || this.session) return;
+    const mode = BOT_PERMISSIONS.find(([k]) => k === permission)?.[2];
+    if (!mode) return;
+    this.permissionMode = mode;
+    this.composer?.setMode(mode);
+  }
+
+  /* NOTIFICATIONS (0.40.0, findings item 4): while Obsidian is in the
+     background, a system notice when the bot needs you, and, if its page
+     says Always, when it answered. Off for a bot set to Never. The words are
+     masked for secrets and short; a click brings Obsidian and the chat up. */
+  private notifyAboutBot(kind: 'need' | 'done', text: string): void {
+    const bot = this.bot;
+    if (!bot || document.hasFocus() || typeof Notification === 'undefined') return;
+    if (bot.notify === 'never' || (kind === 'done' && bot.notify !== 'always')) return;
+    const first = maskSecrets(text.replace(/\s+/g, ' ').trim());
+    const body = kind === 'need' ? first : (first.length > 140 ? `${first.slice(0, 139)}…` : first) || 'Answered.';
+    try {
+      const n = new Notification(kind === 'need' ? `${bot.name} needs you` : `${bot.name} answered`, { body, silent: kind === 'done' });
+      n.onclick = () => {
+        try {
+          const remote = (window as unknown as { require?: (id: string) => { remote?: { getCurrentWindow?: () => { show(): void; focus(): void } } } }).require?.('electron').remote;
+          const win = remote?.getCurrentWindow?.();
+          win?.show();
+          win?.focus();
+        } catch {
+          // Not desktop: the notice still says which bot.
+        }
+        window.focus();
+        void this.app.workspace.revealLeaf(this.leaf);
+        n.close();
+      };
+    } catch {
+      // Notifications not allowed here: the Bots tab and the ribbon still show it.
+    }
+  }
+
   /* ------------------------------------------------------- the new line */
 
   /* NEW (0.37.0): a chat with replies the person has not seen opens on a
@@ -1486,6 +1528,7 @@ export class ChatView extends ItemView {
       const id = (state as { bot?: unknown }).bot;
       if (typeof id === 'string' && id && !this.botId) {
         this.botId = id;
+        this.applyBotMode();
         this.renderBotIntro();
         this.paintCallButton();
         this.paintTabIcon();
@@ -2473,10 +2516,12 @@ export class ChatView extends ItemView {
         break;
       case 'tool-approval':
         registry.setActivity(id, { state: 'need', reason: event.purpose || event.name });
+        this.notifyAboutBot('need', `Needs your OK: ${event.purpose || event.name}`);
         this.voiceNeedsYou(event.purpose || event.name);
         break;
       case 'tool-question':
         registry.setActivity(id, { state: 'need', reason: 'A question for you' });
+        this.notifyAboutBot('need', 'Has a question for you');
         this.voiceNeedsYou('a question');
         break;
       case 'turn-end':
@@ -2486,7 +2531,10 @@ export class ChatView extends ItemView {
              answer the lead asked for (ask_bot) and not one said in a call. */
           const forThePerson = this.relayWaiters.length === 0 && !this.voiceWait;
           const unseen = event.kind === 'turn-end' && forThePerson && !this.isBeingLookedAt();
-          if (unseen) this.noteUnseenTurn();
+          if (unseen) {
+            this.noteUnseenTurn();
+            this.notifyAboutBot('done', event.kind === 'turn-end' ? event.text : '');
+          }
           registry.setActivity(id, { state: 'idle' }, unseen);
         }
         void this.logBotTurns();

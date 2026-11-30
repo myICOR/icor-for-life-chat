@@ -9,6 +9,7 @@ import type { FuzzyMatch } from 'obsidian';
 import type { WorkspaceLeaf } from 'obsidian';
 import { INK_PLUGIN_ATTR, INK_PLUGIN_NAME, VIEW_TYPE_BOT_DETAILS } from '../constants';
 import type IcorChatPlugin from '../main';
+import { BOT_NOTIFY, BOT_PERMISSIONS } from '../bots/format';
 import type { Bot } from '../bots/format';
 import { modelFields, voiceFields } from '../bots/format';
 import { renderWeek } from '../usage/view';
@@ -325,6 +326,17 @@ export class BotDetailsView extends ItemView {
       });
     model('claude', 'Model with Claude Code', 'For example sonnet, opus or a full model id.');
     model('codex', 'Model with Codex', 'A model id Codex knows.');
+    // What it may do on its own, as the mode its chats start in (0.40.0).
+    new Setting(root).setName('What it may do').setDesc('The mode its chats start in. Ask first: it asks before it changes anything. Edit on its own: it edits notes without asking. Plan only: it reads and plans, changes nothing. Full access: it runs anything without asking.').addDropdown((d) => {
+      d.addOption('', 'As in the settings');
+      for (const [k, label] of BOT_PERMISSIONS) d.addOption(k, label);
+      d.setValue(bot.permission ?? '').onChange((v) => void registry.update(bot, { permission: v || null }));
+    });
+    // When it may call you while Obsidian is in the background (0.40.0).
+    new Setting(root).setName('Notify me').setDesc('A system notice while Obsidian is in the background: when it needs your OK or has a question, and with Always also when it answered.').addDropdown((d) => {
+      for (const [k, label] of BOT_NOTIFY) d.addOption(k, label);
+      d.setValue(bot.notify).onChange((v) => void registry.update(bot, { notify: v === 'need' ? null : v }));
+    });
   }
 
   /** Its voice in calls: which voice, how fast, which language. Stored as `voice`, `voice_id`, `voice_speed` and `voice_language` on its note. */
