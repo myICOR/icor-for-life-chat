@@ -3,6 +3,15 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.36.0
+
+Calls you can follow and keep (Tom, 2026-11-30: "during a call I'd like to see the ongoing live transcript between me and the bot", "a summary currently doesn't get created and added to the conversation feed", and "what if we would add the notch overlay? especially if in a call?").
+
+- **A live transcript in the call.** Under the call bar, both sides of the call line by line as it is spoken: the words still being spoken show lighter with a small pulsing dot until the line lands, and a line the voice was cut off in is corrected in place. It follows the newest words unless you scroll up to read, and folds away with one click.
+- **Fixed: a call now gets its recap.** When a call ends, the bot writes a short recap in its own words (what you covered, what you decided, what is still open and who holds it), from the call's words and what its chat actually did during the call, never inventing anything. The recap lands in the chat as a call card with the transcript folded under it, and in that day's conversation note with the transcript in a folded quote. Your next message to the bot takes the recap along, so the bot knows what the call was about, and the card stays in its place when the chat is reopened.
+- **The call at the top of the screen.** During a call on the desktop, a small black island sits at the top centre of the screen, round the notch on a Mac: the bot's face (with a ring while it speaks), what the call is doing and for how long, the words being spoken, mute and hang up. It stays above every app and every desktop, so you can follow and end a call while Obsidian is behind other windows. It is a window of Obsidian's own; no extra app. Setting: Call at the top of the screen (on).
+- The voice agent in your ElevenLabs account is updated on the next call so it sends the words as they are spoken.
+
 ## 0.35.0
 
 Twenty work shapes and faces that float (Tom, 2026-11-30: "with the combination of shadows we can make it even more bobbly? also add 20 more shapes that represent different work areas like the speech buble does").

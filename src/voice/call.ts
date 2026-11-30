@@ -21,6 +21,10 @@ export type CallPhase = 'connecting' | 'listening' | 'thinking' | 'speaking' | '
 export interface CallHandlers {
   phase(phase: CallPhase): void;
   line(line: CallLine): void;
+  /** Words still being spoken (null clears them): the live transcript shows them until the final line lands. */
+  draft(who: CallLine['who'], text: string | null): void;
+  /** A line already shown was corrected (the voice was cut off, or its words were fixed). */
+  changed(line: CallLine): void;
   /** Run the request in the bot's chat; resolves with what the voice should say. */
   askBot(request: string): Promise<string>;
   error(message: string): void;
@@ -112,16 +116,27 @@ export class VoiceCall {
         this.lastInterruption = e.eventId;
         this.stopPlayback();
         return;
+      case 'userDraft':
+        if (e.text.trim()) this.on.draft('you', e.text);
+        return;
+      case 'agentDraft':
+        if (e.text.trim()) this.on.draft('voice', e.text);
+        return;
       case 'user':
+        this.on.draft('you', null);
         if (e.text.trim()) this.addLine('you', e.text);
         if (!this.busy) this.on.phase('thinking');
         return;
       case 'agent':
+        this.on.draft('voice', null);
         if (e.text.trim()) this.addLine('voice', e.text);
         return;
       case 'correction': {
         const last = [...this.lines].reverse().find((l) => l.who === 'voice');
-        if (last && e.text.trim()) last.text = e.text;
+        if (last && e.text.trim()) {
+          last.text = e.text;
+          this.on.changed(last);
+        }
         return;
       }
       case 'tool':

@@ -124,7 +124,39 @@ test('a finished call is written as a quote under its time, for the conversation
   const t0 = new Date(2026, 2, 5, 14, 32).getTime();
   const t1 = new Date(2026, 2, 5, 14, 41).getTime();
   const text = renderCall('Quill', [{ who: 'you', text: 'Plan my day', at: t0 }, { who: 'voice', text: 'Three meetings today.', at: t0 }], t0, t1);
-  assert.equal(text, '**Voice call** · 14:32–14:41\n\n> **You:** Plan my day\n>\n> **Quill:** Three meetings today.\n');
+  assert.equal(text, '**Voice call** · 14:32–14:41 · 9 min\n\n> [!quote]- Transcript\n> **You:** Plan my day\n>\n> **Quill:** Three meetings today.\n');
+  // With the recap: it sits above the folded transcript.
+  const withRecap = renderCall('Quill', [{ who: 'you', text: 'Plan my day', at: t0 }], t0, t1, 'Here is what we covered on the call:\n- **Plan:** three meetings.');
+  assert.match(withRecap, /^\*\*Voice call\*\* · 14:32–14:41 · 9 min\n\nHere is what we covered on the call:\n- \*\*Plan:\*\* three meetings\.\n\n> \[!quote\]- Transcript\n/);
+});
+
+test('a call rides along with the next message and comes back out of it on replay', async () => {
+  const { callContext, splitCallContext, callRecapPrompt, cleanRecap } = await import('./build/pure.mjs');
+  const call = { startedAt: 1000, endedAt: 61000, recap: '- **Plan:** three meetings.', lines: [{ who: 'you', text: 'Plan my day', at: 1000 }] };
+  const sent = `${callContext(call)}\n\nAnd book the dentist.`;
+  const back = splitCallContext(sent);
+  assert.equal(back.rest, 'And book the dentist.');
+  assert.equal(back.calls.length, 1);
+  assert.equal(back.calls[0].startedAt, 1000);
+  assert.equal(back.calls[0].endedAt, 61000);
+  assert.equal(back.calls[0].recap, '- **Plan:** three meetings.');
+  // A prompt with no call is left as it is.
+  assert.deepEqual(splitCallContext('Just a question'), { calls: [], rest: 'Just a question' });
+  // The recap prompt holds both sides and what the chat did, and asks for nothing invented.
+  const { system, prompt } = callRecapPrompt('Quill', call.lines, 1000, 61000, [{ role: 'assistant', text: 'Added three meetings.' }]);
+  assert.match(system, /Never invent/);
+  assert.match(prompt, /Person: Plan my day/);
+  assert.match(prompt, /Quill in the chat: Added three meetings\./);
+  assert.equal(cleanRecap('  '), null);
+  assert.equal(cleanRecap('```\nHere is what we covered.\n```'), 'Here is what we covered.');
+});
+
+test('the live transcript reads the interim words of both sides', async () => {
+  const { parseIncoming, voiceAgentConfig } = await import('./build/pure.mjs');
+  assert.deepEqual(parseIncoming({ type: 'tentative_user_transcript', tentative_user_transcription_event: { user_transcript: 'Plan my', event_id: 3 } }), { kind: 'userDraft', text: 'Plan my' });
+  assert.deepEqual(parseIncoming({ type: 'internal_tentative_agent_response', tentative_agent_response_internal_event: { tentative_agent_response: 'You have three' } }), { kind: 'agentDraft', text: 'You have three' });
+  const events = voiceAgentConfig('t', 'v').conversation_config.conversation.client_events;
+  assert.ok(events.includes('tentative_user_transcript') && events.includes('internal_tentative_agent_response'));
 });
 
 test('the voice never hears "Done." for a turn that did nothing (it said "It\'s open" for a request that failed)', async () => {

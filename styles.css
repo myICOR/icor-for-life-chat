@@ -3032,12 +3032,42 @@ body.theme-light:not(.aic-faces-outline) .aic-ico.is-pale .aic-ico-shape { strok
    The call bar sits on top of the bot's chat while a call is on: the face
    (it listens, thinks, speaks), the name, what is happening and the time,
    the last words said, mute and hang up. Hang up is the one red control. */
-.aic-call-bar { display: flex; align-items: center; gap: 12px; margin: 8px 12px 0; padding: 8px 12px; border: 1px solid var(--aic-hairline-emphasis); border-radius: var(--ik-r-card, 14px); background-color: var(--aic-surface); color: var(--aic-paper); }
+.aic-call { margin: 8px 12px 0; border: 1px solid var(--aic-hairline-emphasis); border-radius: var(--ik-r-card, 14px); background-color: var(--aic-surface); color: var(--aic-paper); overflow: hidden; }
+.aic-call-bar { display: flex; align-items: center; gap: 12px; padding: 8px 12px; }
 .aic-call-bar__face { flex: none; width: 40px; height: 40px; }
 .aic-call-bar__text { flex: 1; min-width: 0; }
 .aic-call-bar__name { font-size: var(--ik-t-read, 15px); }
 .aic-call-bar__status { font-family: var(--aic-body); font-size: var(--ik-t-meta, 12px); color: var(--aic-dim); font-variant-numeric: tabular-nums; }
-.aic-call-bar__line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ik-t-meta, 12px); color: var(--aic-dim); }
+/* The live transcript under the call bar (0.36.0): both sides, a line per turn, the words still being spoken lighter until they land. */
+.aic-call-live { border-top: 1px solid var(--aic-hairline); }
+.aic-root .aic-call-live__toggle { display: flex; align-items: center; justify-content: flex-start; gap: 6px; width: 100%; padding: 6px 12px; border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--aic-dim); font-size: var(--ik-t-meta, 12px); cursor: pointer; }
+.aic-root .aic-call-live__toggle:hover { color: var(--aic-paper); background: none; }
+.aic-call-live__chev svg { width: 14px; height: 14px; transition: transform 160ms var(--aic-ease); }
+.aic-call-live.is-closed .aic-call-live__chev svg { transform: rotate(-90deg); }
+.aic-call-live.is-closed .aic-call-live__list { display: none; }
+.aic-call-live__list { max-height: min(240px, 38vh); overflow-y: auto; padding: 2px 12px 10px; display: flex; flex-direction: column; gap: 8px; scroll-behavior: smooth; }
+.aic-call-live__empty { color: var(--aic-dim); font-size: var(--ik-t-meta, 12px); }
+.aic-call-live__row { display: grid; grid-template-columns: minmax(48px, max-content) 1fr; gap: 10px; align-items: baseline; }
+.aic-call-live__who { font-size: var(--ik-t-meta, 12px); color: var(--aic-dim); white-space: nowrap; }
+.aic-call-live__row.is-voice .aic-call-live__who { color: var(--aic-paper); }
+.aic-call-live__text { font-size: var(--ik-t-ui, 13.5px); line-height: 1.45; overflow-wrap: anywhere; }
+.aic-call-live__row.is-draft .aic-call-live__text { color: var(--aic-dim); }
+.is-draft > .aic-call-live__text::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: currentcolor; vertical-align: middle; animation: aic-call-live-pulse 1.1s ease-in-out infinite; }
+@keyframes aic-call-live-pulse { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
+/* A call in the feed (0.36.0): when and how long, the bot's recap, the words folded. */
+.aic-call-card { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--aic-hairline-emphasis); border-radius: var(--ik-r-card, 14px); background-color: var(--aic-surface); }
+.aic-call-card__head { display: flex; align-items: center; gap: 8px; }
+.aic-call-card__icon svg { width: 14px; height: 14px; color: var(--aic-dim); }
+.aic-call-card__title { font-size: var(--ik-t-ui, 13.5px); color: var(--aic-paper); }
+.aic-call-card__meta { margin-left: auto; font-size: var(--ik-t-meta, 12px); color: var(--aic-dim); font-variant-numeric: tabular-nums; }
+.aic-call-card__recap { margin-top: 6px; font-size: var(--ik-t-ui, 13.5px); }
+.aic-call-card__recap > :first-child { margin-top: 0; }
+.aic-call-card__recap > :last-child { margin-bottom: 0; }
+.aic-call-card.is-writing .aic-call-card__recap { color: var(--aic-dim); }
+.aic-call-card__words { margin-top: 8px; }
+.aic-call-card__words > summary { cursor: pointer; font-size: var(--ik-t-meta, 12px); color: var(--aic-dim); }
+.aic-call-card__words[open] > summary { margin-bottom: 8px; }
+.aic-call-card__words .aic-call-live__row + .aic-call-live__row { margin-top: 6px; }
 .aic-call-bar__mute.is-on { color: var(--aic-paper); background: var(--aic-track); }
 .aic-root .aic-call-bar__end { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background-color: var(--aic-destructive); color: var(--aic-on-marker); box-shadow: none; cursor: pointer; }
 .aic-call-bar__end svg { width: 18px; height: 18px; }
