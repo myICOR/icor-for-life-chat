@@ -47,3 +47,27 @@ export function registerBotTabIcon(app: App, bot: Bot): string | null {
 export function restoreBotTabIcons(app: App): void {
   for (const [id, svg] of Object.entries(stored(app))) if (id.startsWith('aic-bot-face-') && typeof svg === 'string') addIcon(id, svg);
 }
+
+/**
+ * Chat tabs Obsidian has not loaded yet (it defers background tabs): each
+ * one that talks to a bot gets the bot's face and name in its header, and a
+ * plain chat its own icon and title, without loading the chat. The
+ * placeholder's `icon` and `title` are not public API, so this does nothing
+ * when they are not there.
+ */
+export function paintSleepingTabs(app: App, viewType: string, botById: (id: string) => Bot | null): void {
+  app.workspace.iterateAllLeaves((leaf) => {
+    const lazy = leaf as unknown as { isDeferred?: boolean; updateHeader?: () => void };
+    if (!lazy.isDeferred || leaf.view.getViewType() !== viewType) return;
+    const view = leaf.view as unknown as { icon?: unknown; title?: unknown; state?: { bot?: unknown } };
+    if (typeof view.icon !== 'string') return;
+    const id = typeof view.state?.bot === 'string' ? view.state.bot : null;
+    const bot = id ? botById(id) : null;
+    const icon = bot ? (registerBotTabIcon(app, bot) ?? 'bot') : id ? 'bot' : 'messages-square';
+    const title = bot?.name ?? (id ?? 'AI chat');
+    if (view.icon === icon && view.title === title) return;
+    view.icon = icon;
+    if (typeof view.title === 'string') view.title = title;
+    lazy.updateHeader?.();
+  });
+}

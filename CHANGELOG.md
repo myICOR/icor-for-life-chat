@@ -3,6 +3,11 @@
 Notable changes per release. Older releases are described in their commit
 messages (`git log --grep='^0\.'`) and on the GitHub releases page.
 
+## 0.28.2
+
+- **The colour swatches show their colours.** Obsidian's own button style painted them grey and square; they are round, in their colours, six to a row, and the chosen one is ringed.
+- **Sleeping bot tabs show their face and name too.** A chat tab Obsidian has not loaded yet showed a ghost and "icor-chat-view". Once the bots are read, each such tab gets its bot's face and name (a plain chat its own icon and "AI chat"), without loading the chat.
+
 ## 0.28.1
 
 - **A bot's tab keeps its face after a restart.** Obsidian draws a tab it has not loaded yet from the icon it saved, before the plugin has read any bot, so those tabs showed a ghost. Every bot's face icon is now kept in the vault's local storage and registered first thing at load, and every bot's icon is ready as soon as the bots are read.

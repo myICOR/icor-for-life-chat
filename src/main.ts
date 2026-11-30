@@ -10,7 +10,7 @@
  * Independent implementation from a behavioural specification; no code is
  * inherited from any other repository. */
 
-import { registerBotTabIcon, restoreBotTabIcons } from './bots/tabIcon';
+import { paintSleepingTabs, registerBotTabIcon, restoreBotTabIcons } from './bots/tabIcon';
 import { FileSystemAdapter, Menu, Notice, Platform, Plugin, TFile, normalizePath } from 'obsidian';
 import type { WorkspaceLeaf } from 'obsidian';
 /* `node:os` is NOT imported at module scope on purpose (2026-09-06, mobile
@@ -916,7 +916,10 @@ export default class IcorChatPlugin extends Plugin {
   private async startBots(): Promise<void> {
     await this.bots.start((ref) => this.registerEvent(ref));
     // Every bot's face as an icon, now and whenever a bot changes, so tabs asleep can show it too.
-    const icons = () => { for (const bot of this.bots.bots) registerBotTabIcon(this.app, bot); };
+    const icons = () => {
+      for (const bot of this.bots.bots) registerBotTabIcon(this.app, bot);
+      paintSleepingTabs(this.app, VIEW_TYPE_CHAT, (id) => this.bots.byId(id));
+    };
     icons();
     this.registerEvent(this.bots.on('changed', icons));
     /* A vault with bots, or with a Bots folder waiting for its first one (an
