@@ -23,7 +23,7 @@
  * with reduced motion nothing moves. One animation loop serves every face; it
  * draws nothing for a face that is not on screen and sleeps when none is. */
 
-import { LEAD_COLOUR, isPale, botColour, botShape, eyeAt, figureGeometry, homePose, lightOnOutline, outlineBox, turned, trembled, tearPath, dPath, type Pt, type FigureGeometry } from './face';
+import { LEAD_COLOUR, isPale, botColour, botShape, eyeAt, figureGeometry, homePose, turned, trembled, tearPath, dPath, type Pt, type FigureGeometry } from './face';
 
 export type FaceState = 'idle' | 'rest' | 'work' | 'think' | 'need' | 'happy' | 'confused' | 'angry' | 'sad';
 
@@ -340,9 +340,8 @@ function frame(f: Live, dt: number): void {
   const lx = Math.max(-1.2, Math.min(1.2, f.gx.x));
   const ly = Math.max(-1.2, Math.min(1.2, f.gy.x));
   // The whole face turns toward the look: the outline, the marker and the eyes, on a domed plate in perspective.
-  const outline = drawn.map((p) => { const q = turned(p, lx, ly); return [q[0], q[1]] as Pt; });
-  f.ln.setAttribute('d', dPath(outline));
-  placeLight(f.light, outline, f.tilt);
+  f.ln.setAttribute('d', dPath(drawn.map((p) => { const q = turned(p, lx, ly); return [q[0], q[1]] as Pt; })));
+  placeLight(f.light, lx, ly);
   placeDetails(g, f.details, lx, ly);
   if (tail && target) {
     const m = turned(target, lx, ly);
@@ -377,31 +376,29 @@ function placeEyes(g: FigureGeometry, eyes: SVGGElement[], pus: SVGGraphicsEleme
   });
 }
 
-interface FaceLight { lit: SVGRadialGradientElement; shine: SVGEllipseElement; spark: SVGCircleElement; at: [number, number, number, number, number, number]; rest: [number, number, number, number] }
+interface FaceLight { lit: SVGRadialGradientElement; shine: SVGEllipseElement; spark: SVGCircleElement; at: [number, number, number, number, number, number] }
 
 /**
- * The light on a face whose outline is now `line` (already turned), rolled
- * `roll` degrees: from one lamp above and to the left that stays put, so the
- * soft light and the shine keep their place against the outline and their
- * angle on screen while the eyes and the face turn under them.
+ * The light on a face turned toward (`lx`, `ly`): the shine and the centre
+ * of the soft light sit on the domed face like the eyes do, so they travel
+ * round with it, and the shine narrows the way the turn foreshortens it.
  */
-function placeLight(l: FaceLight, line: readonly Pt[], roll: number): void {
+function placeLight(l: FaceLight, lx: number, ly: number): void {
   const [gx, gy, sx, sy, rx, ry] = l.at;
-  const box = outlineBox(line);
-  const c = lightOnOutline([gx, gy], l.rest, box, roll);
+  const c = turned([gx, gy], lx, ly);
   l.lit.setAttribute('cx', c[0].toFixed(2));
   l.lit.setAttribute('cy', c[1].toFixed(2));
-  const [x, y] = lightOnOutline([sx, sy], l.rest, box, roll);
+  const [x, y, k] = turned([sx, sy], lx, ly);
   l.shine.setAttribute('cx', x.toFixed(2));
   l.shine.setAttribute('cy', y.toFixed(2));
-  l.shine.setAttribute('rx', rx.toFixed(2));
-  l.shine.setAttribute('ry', ry.toFixed(2));
-  l.shine.setAttribute('transform', `rotate(${(-30 - roll).toFixed(2)} ${x.toFixed(2)} ${y.toFixed(2)})`);
-  // A second, smaller glint beside the shine, as on a bubble, on the same side of it on screen.
-  const [px, py] = lightOnOutline([sx + rx * 1.55, sy + ry * 1.5], l.rest, box, roll);
+  l.shine.setAttribute('rx', (rx * k * (1 - 0.3 * Math.abs(lx))).toFixed(2));
+  l.shine.setAttribute('ry', (ry * k * (1 - 0.25 * Math.abs(ly))).toFixed(2));
+  l.shine.setAttribute('transform', `rotate(${(-30 + lx * 14).toFixed(2)} ${x.toFixed(2)} ${y.toFixed(2)})`);
+  // A second, smaller glint beside the shine, as on a bubble.
+  const [px, py, pk] = turned([sx + rx * 1.55, sy + ry * 1.5], lx, ly);
   l.spark.setAttribute('cx', px.toFixed(2));
   l.spark.setAttribute('cy', py.toFixed(2));
-  l.spark.setAttribute('r', (ry * 0.42).toFixed(2));
+  l.spark.setAttribute('r', (ry * 0.42 * pk).toFixed(2));
 }
 
 /** A work shape's inner lines on a face turned toward (`lx`, `ly`). */
@@ -544,7 +541,7 @@ export class BotFace {
     el('rect', { x: -20, y: -20, width: 140, height: 140, fill: `url(#${id}-l)` }, light);
     this.details = g.details.map(() => el('path', { class: 'aic-face__detail', 'clip-path': `url(#${id}-c)` }, this.fig));
     this.shadow = this.root.querySelector<SVGEllipseElement>('.aic-face__shadow')!;
-    this.light = { lit, shine: el('ellipse', { class: 'aic-face__shine' }, light), spark: el('circle', { class: 'aic-face__shine' }, light), at: [x0 + w * 0.32, y0 + h * 0.26, x0 + w * 0.3, y0 + h * 0.2, Math.max(3.5, w * 0.09), Math.max(2, w * 0.05)], rest: [x0 + w / 2, y0 + h / 2, w, h] };
+    this.light = { lit, shine: el('ellipse', { class: 'aic-face__shine' }, light), spark: el('circle', { class: 'aic-face__shine' }, light), at: [x0 + w * 0.32, y0 + h * 0.26, x0 + w * 0.3, y0 + h * 0.2, Math.max(3.5, w * 0.09), Math.max(2, w * 0.05)] };
     g.eyes.forEach((e, i) => {
       const eye = el('g', { class: 'aic-face__eye', transform: `translate(${e.x} ${e.y}) scale(${e.scale})` }, this.fig);
       if (e.square) el('rect', { class: 'aic-face__pu', x: -e.r * 0.9, y: -e.r * 0.9, width: e.r * 1.8, height: e.r * 1.8 }, eye);
@@ -586,10 +583,9 @@ export class BotFace {
     const { gx, gy, roll } = this.home;
     const line = this.subjectPts ?? this.g.pts;
     this.fig.setAttribute('transform', `rotate(${roll.toFixed(2)} 50 50)`);
-    const outline = line.map((p) => { const q = turned(p, gx, gy); return [q[0], q[1]] as Pt; });
-    this.fig.querySelector<SVGPathElement>('.aic-face__ln')?.setAttribute('d', dPath(outline));
+    this.fig.querySelector<SVGPathElement>('.aic-face__ln')?.setAttribute('d', dPath(line.map((p) => { const q = turned(p, gx, gy); return [q[0], q[1]] as Pt; })));
     placeEyes(this.g, Array.from(this.fig.querySelectorAll<SVGGElement>('.aic-face__eye')), Array.from(this.fig.querySelectorAll<SVGGraphicsElement>('.aic-face__pu')), gx, gy, 1, this.g.eyes.map((e) => e.scale));
-    placeLight(this.light, outline, roll);
+    placeLight(this.light, gx, gy);
     placeDetails(this.g, this.details, gx, gy);
   }
 

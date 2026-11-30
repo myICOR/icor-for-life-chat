@@ -2,6 +2,11 @@
 
 All notable changes to ICOR AI Chat. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.0.2] - 2026-11-30
+
+### Changed
+- The light on the faces moves with them again, as before 0.45.2: the shine travels round the domed face, narrows as it turns and tilts with it. Tom found the fixed lamp of 0.45.2 stiff ("no longer organical at all anymore and it was better before").
+
 ## [1.0.1] - 2026-11-30
 
 ### Changed
