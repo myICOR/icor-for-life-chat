@@ -22,6 +22,7 @@ import type { RenderHost, StreamFace } from './stream/StreamRenderer';
 import type { FaceState } from '../bots/faceView';
 import type { SubagentBus, SubagentTranscript } from '../state/subagents';
 import { HELPER_WORD, roundState, workedFor } from '../state/subagents';
+import { winOf } from './dom';
 
 export { HELPER_WORD, roundState, workedFor } from '../state/subagents';
 
@@ -70,8 +71,7 @@ export class SubagentInline {
     this.teardown();
     this.agentId = agentId;
     this.deps.bus.markOpened(agentId);
-    const el = this.root.ownerDocument.createElement('div');
-    el.className = 'aic-subinline';
+    const el = winOf(this.root).createDiv({ cls: 'aic-subinline' });
     this.root.insertBefore(el, this.scroller);
     this.el = el;
     this.root.addClass('is-in-helper');

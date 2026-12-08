@@ -7,9 +7,11 @@
  * anywhere and nothing new lands in the vault: the work files go in a temp folder outside it, removed when done, and
  * the video stays where it is.
  *
- * Node modules are reached with `require()` inside the functions: this file is on the view's static import graph,
- * and Obsidian mobile, which has no Node, evaluates the bundle too (test/mobile-load.test.mjs). On a phone there is
- * no ffmpeg: the chip says so. */
+ * Node modules come from desktop/node.ts inside the functions: this file is on the view's static import graph, and
+ * Obsidian mobile, which has no Node, evaluates the bundle too (test/mobile-load.test.mjs). On a phone there is no
+ * ffmpeg: the chip says so. */
+
+import { nodeOrNull } from '../desktop/node';
 
 /** The kinds of video the chat takes. */
 export const VIDEO_EXTENSIONS = ['mp4', 'mov', 'm4v', 'webm'] as const;
@@ -104,29 +106,10 @@ interface Node {
   cp: typeof import('node:child_process');
 }
 
-/** A Node module: `require` in Obsidian's CommonJS bundle, Node's own lookup in an ES module (the tests). */
-function builtin<T>(id: string): T {
-  try {
-    if (typeof require === 'function') return require(id) as T;
-  } catch {
-    // an ES module's stand-in for require: use Node's own lookup below
-  }
-  const get = (globalThis as { process?: { getBuiltinModule?: (id: string) => unknown } }).process?.getBuiltinModule;
-  if (!get) throw new Error('no Node here');
-  return get(id) as T;
-}
-
+/** Node's modules on the computer (desktop/node.ts), or null on a phone. */
 function node(): Node | null {
-  try {
-    return {
-      fs: builtin<typeof import('node:fs')>('node:fs'),
-      path: builtin<typeof import('node:path')>('node:path'),
-      os: builtin<typeof import('node:os')>('node:os'),
-      cp: builtin<typeof import('node:child_process')>('node:child_process'),
-    };
-  } catch {
-    return null;
-  }
+  const n = nodeOrNull();
+  return n ? { fs: n.fs, path: n.path, os: n.os, cp: n.childProcess } : null;
 }
 
 /** A program's full path, or null when it is not on this computer. */
@@ -285,8 +268,8 @@ export function removeTempVideo(file: string): void {
 /** A dropped file's place on disk (Electron), or null when it has none (pasted from the clipboard). */
 export function pathOfFile(file: File): string | null {
   try {
-    const electron = require('electron') as { webUtils?: { getPathForFile?: (f: File) => string } };
-    const p = electron.webUtils?.getPathForFile?.(file);
+    const req = (window as unknown as { require?: (id: string) => { webUtils?: { getPathForFile?: (f: File) => string } } }).require;
+    const p = req?.('electron')?.webUtils?.getPathForFile?.(file);
     if (p) return p;
   } catch {
     // not Electron, or too old for webUtils

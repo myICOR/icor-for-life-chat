@@ -38,11 +38,11 @@ export async function recentWithin<T extends RecentRow>(
     },
     () => cache.get(key) ?? [],
   );
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timer: number | undefined;
   const late = new Promise<typeof LATE>((resolve) => {
-    timer = setTimeout(() => resolve(LATE), waitMs);
+    timer = window.setTimeout(() => resolve(LATE), waitMs);
   });
   const first = await Promise.race([fresh, late]);
-  if (timer !== undefined) clearTimeout(timer);
+  if (timer !== undefined) window.clearTimeout(timer);
   return first === LATE ? (cache.get(key) ?? []) : first;
 }

@@ -7,12 +7,13 @@
 type NodeHttp = typeof import('node:http');
 type Server = ReturnType<NodeHttp['createServer']>;
 import type { Redirector } from './oauth';
+import { nodeModules } from '../desktop/node';
 
 const PAGE = '<!doctype html><meta charset="utf-8"><title>Signed in</title><body style="font:15px system-ui;padding:40px;background:#111;color:#eee">You are signed in. You can close this tab and go back to Obsidian.</body>';
 
 export async function loopbackRedirector(timeoutMs = 5 * 60_000, httpModule?: NodeHttp): Promise<Redirector> {
-  // Required, not imported: Obsidian's window loads Node modules through require (desktop only). The tests pass theirs.
-  const http = httpModule ?? ((window as unknown as { require: (id: string) => unknown }).require('node:http') as NodeHttp);
+  // From desktop/node.ts, loaded on the computer only (2.0.2). The tests pass theirs.
+  const http = httpModule ?? nodeModules().http;
   let resolveUrl: (url: string) => void = () => undefined;
   let rejectUrl: (error: Error) => void = () => undefined;
   const got = new Promise<string>((resolve, reject) => {
@@ -36,8 +37,8 @@ export async function loopbackRedirector(timeoutMs = 5 * 60_000, httpModule?: No
   });
   const address = server.address();
   const port = typeof address === 'object' && address ? address.port : 0;
-  // Plain timers: this also runs in the tests, outside a window.
-  const timer = setTimeout(() => rejectUrl(new Error('The sign-in took too long (five minutes). Try again.')), timeoutMs);
+  // The main window's timer: a network wait, tied to no view (the tests give Node a `window` for it).
+  const timer = window.setTimeout(() => rejectUrl(new Error('The sign-in took too long (five minutes). Try again.')), timeoutMs);
   let closed = false;
   return {
     uri: `http://127.0.0.1:${port}/callback`,
@@ -45,7 +46,7 @@ export async function loopbackRedirector(timeoutMs = 5 * 60_000, httpModule?: No
     close: () => {
       if (closed) return;
       closed = true;
-      clearTimeout(timer);
+      window.clearTimeout(timer);
       rejectUrl(new Error('The sign-in was closed.'));
       server.close();
       server.closeAllConnections?.();

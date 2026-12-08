@@ -18,7 +18,7 @@ const __icorWrapTimer = (make) => (...args) => {
 };
 const __icorUnwrapTimer = (clear) => (handle) =>
   clear(handle instanceof __IcorTimer ? handle.id : handle);
-const setTimeout = __icorWrapTimer(globalThis.setTimeout.bind(globalThis));
-const setInterval = __icorWrapTimer(globalThis.setInterval.bind(globalThis));
-const clearTimeout = __icorUnwrapTimer(globalThis.clearTimeout.bind(globalThis));
-const clearInterval = __icorUnwrapTimer(globalThis.clearInterval.bind(globalThis));
+const setTimeout = __icorWrapTimer((...a) => window.setTimeout(...a));
+const setInterval = __icorWrapTimer((...a) => window.setInterval(...a));
+const clearTimeout = __icorUnwrapTimer((...a) => window.clearTimeout(...a));
+const clearInterval = __icorUnwrapTimer((...a) => window.clearInterval(...a));

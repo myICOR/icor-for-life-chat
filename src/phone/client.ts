@@ -196,14 +196,14 @@ export class PhoneClient {
 
 function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('no answer in time')), ms);
+    const timer = window.setTimeout(() => reject(new Error('no answer in time')), ms);
     p.then(
       (v) => {
-        clearTimeout(timer);
+        window.clearTimeout(timer);
         resolve(v);
       },
       (e: unknown) => {
-        clearTimeout(timer);
+        window.clearTimeout(timer);
         reject(e instanceof Error ? e : new Error(String(e)));
       },
     );

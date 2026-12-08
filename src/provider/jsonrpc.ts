@@ -19,9 +19,9 @@
  * turn), but a client that assumes the pipe is infinite is a client that
  * hangs the day a large image is attached. */
 
-import { spawn } from 'node:child_process';
-import type { ChildProcessWithoutNullStreams } from 'node:child_process';
-import { createInterface } from 'node:readline';
+import { nodeModules } from '../desktop/node';
+
+type ChildProcessWithoutNullStreams = import('node:child_process').ChildProcessWithoutNullStreams;
 
 export interface RpcFrame {
   jsonrpc?: string;
@@ -91,6 +91,7 @@ export class JsonRpcProcess {
   start(launch: RpcLaunch): void {
     if (this.child) return;
     this.label = launch.label ?? launch.cliPath;
+    const { childProcess: { spawn }, readline: { createInterface } } = nodeModules();
     const child = spawn(launch.cliPath, launch.args ?? [], {
       cwd: launch.cwd,
       env: launch.env,

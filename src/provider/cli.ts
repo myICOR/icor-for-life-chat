@@ -10,24 +10,17 @@
  * `resolveCliPath`, which is the one place that touches the filesystem. That
  * split is what lets the resolution rules be tested headless.
  *
- * This file's own top-level `node:fs` / `node:path` imports are safe on
- * Obsidian mobile (2026-09-06, mobile hardening): this file is no longer
- * imported eagerly by anything mobile loads. `ChatView.ts` and `main.ts` used
- * to import `splitExtraPath` straight from here, which pulled these two
- * builtins in the instant the plugin loaded on every platform; that one
- * function moved to `./extraPath.ts`, which has no import of its own, and
- * this file is now reached only through `provider/registry.ts`'s lazy
- * `require('./claude')` / `require('./codex')` / `require('./cli')` (the
- * last one for `ChatView.ts`'s Remote Control terminal lookup, 0.13.0) - a
- * call that on mobile is written but never executed. See registry.ts's
- * header for the whole shape. */
+ * `node:fs` and `node:path` come from `desktop/node.ts` (2.0.2), loaded once
+ * on the computer, never as a top-of-file import: this file is reached only
+ * through `provider/registry.ts`'s runtimes, loaded on the computer only.
+ * See registry.ts's header for the whole shape. */
 
-import { closeSync, existsSync, openSync, readSync, statSync } from 'node:fs';
-import { posix, win32 } from 'node:path';
+import { nodeModules } from '../desktop/node';
 
 /** Join for the TARGET platform, not the host, so the Windows rules are
  * assertable from a Mac and the resolver has one code path. */
 function joinFor(platform: Platform, ...parts: string[]): string {
+  const { posix, win32 } = nodeModules().path;
   return platform === 'win32' ? win32.join(...parts) : posix.join(...parts);
 }
 
@@ -197,6 +190,7 @@ export function looksRunnable(head: Uint8Array, path = ''): boolean {
  */
 export function isRunnableFile(path: string): boolean {
   try {
+    const { closeSync, existsSync, openSync, readSync, statSync } = nodeModules().fs;
     if (!existsSync(path) || !statSync(path).isFile()) return false;
     const fd = openSync(path, 'r');
     try {

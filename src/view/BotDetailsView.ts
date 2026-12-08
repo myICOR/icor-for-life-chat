@@ -381,7 +381,7 @@ export class BotDetailsView extends ItemView {
       .setName('Speed')
       .setDesc(`${current.speed.toFixed(2)}×. ElevenLabs allows ${SPEED_MIN} to ${SPEED_MAX}.`)
       .addSlider((s) =>
-        s.setLimits(SPEED_MIN, SPEED_MAX, 0.05).setValue(current.speed).setDynamicTooltip().onChange((v) => write({ ...current, speed: v })),
+        s.setLimits(SPEED_MIN, SPEED_MAX, 0.05).setValue(current.speed).onChange((v) => write({ ...current, speed: v })),
       );
     new Setting(root).setName('Language').addDropdown((d) => {
       for (const l of VOICE_LANGUAGES) d.addOption(l.id, l.label);

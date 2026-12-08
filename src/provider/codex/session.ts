@@ -17,8 +17,7 @@
  * reached. The first signed-in turn is the first live measurement of that
  * path, and `hooks.onRawMessage` records it. */
 
-import { existsSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { nodeModules } from '../../desktop/node';
 import { serveObsidianTools } from './toolServer';
 import { codexKey, codexServerConfig } from './mcpConfig';
 import { CodexRpc, RpcError } from './rpc';
@@ -475,6 +474,7 @@ export class CodexSession implements ProviderSession {
  *  servers their own Codex config names (names only). Never throws: on any doubt, nothing extra is reached. */
 function readCodexReach(computerUse: boolean, env: NodeJS.ProcessEnv): { computerUse: boolean; computerUseClient: string | null; configServers: string[] } {
   try {
+    const { fs: { existsSync, readFileSync }, os: { homedir } } = nodeModules();
     const home = env.CODEX_HOME || process.env.CODEX_HOME || `${homedir()}/.codex`;
     const client = codexComputerUseClient(home);
     let configServers: string[] = [];
@@ -492,6 +492,7 @@ function readCodexReach(computerUse: boolean, env: NodeJS.ProcessEnv): { compute
 /** A program on the chat's PATH, or null. */
 function findOnPath(name: string, env: NodeJS.ProcessEnv): string | null {
   try {
+    const { existsSync } = nodeModules().fs;
     for (const dir of (env.PATH ?? process.env.PATH ?? '').split(':')) {
       if (dir && existsSync(`${dir}/${name}`)) return `${dir}/${name}`;
     }

@@ -25,6 +25,7 @@ import { BotFace } from '../bots/faceView';
 import { botFaceIn } from '../bots/faceIn';
 import { StreamRenderer } from './stream/StreamRenderer';
 import { Composer } from './composer/Composer';
+import { winOf } from './dom';
 
 const hhmm = (ms: number): string => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -261,8 +262,7 @@ export class GroupView extends ItemView {
     const header = this.containerEl.querySelector<HTMLElement>(':scope > .view-header');
     if (!header) return;
     header.querySelector('.aic-tabhead')?.remove();
-    const el = this.containerEl.ownerDocument.createElement('div');
-    el.className = 'aic-tabhead';
+    const el = winOf(this.containerEl).createDiv({ cls: 'aic-tabhead' });
     el.setAttr(INK_PLUGIN_ATTR, INK_PLUGIN_NAME);
     const titleBox = header.querySelector('.view-header-title-container');
     if (titleBox) titleBox.before(el);

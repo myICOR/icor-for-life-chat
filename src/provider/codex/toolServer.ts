@@ -7,12 +7,16 @@
  * so a web page cannot reach it. JSON in, JSON out: the streamable-HTTP shape
  * of MCP without the stream, which is all a tool call needs. */
 
-// Types only: the module itself is imported when the first Codex chat starts (desktop).
-import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import { nodeModules } from '../../desktop/node';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { obsidianServer } from '../claude/obsidianTools';
 import type { ObsidianBridge } from '../types';
+
+// Types only: `node:http` itself comes from desktop/node.ts, loaded on the computer.
+type IncomingMessage = import('node:http').IncomingMessage;
+type Server = import('node:http').Server;
+type ServerResponse = import('node:http').ServerResponse;
 
 type Id = string | number;
 
@@ -74,9 +78,7 @@ async function ensureServer(): Promise<void> {
   if (server) return;
   if (starting) return starting;
   starting = (async () => {
-    // Required, not imported: Obsidian's window loads Node modules through require (desktop only).
-    const http = require('node:http') as typeof import('node:http');
-    const srv = http.createServer((req, res) => void handle(req, res));
+    const srv = nodeModules().http.createServer((req, res) => void handle(req, res));
     await new Promise<void>((resolve, reject) => {
       srv.once('error', reject);
       srv.listen(0, '127.0.0.1', () => resolve());

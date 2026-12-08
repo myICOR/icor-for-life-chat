@@ -14,7 +14,7 @@ import { streamView } from './streamBlocks';
 import { Component, MarkdownRenderer, Menu, TFile, setIcon, setTooltip } from 'obsidian';
 import type { App } from 'obsidian';
 import type { ChatEvent, ToolQuestion, StepItem, ToolStatus, TurnContext, TurnImage } from '../../model/types';
-import { dot, kicker, ownKeyCostLine, plainAge } from '../dom';
+import { dot, kicker, ownKeyCostLine, plainAge, winOf } from '../dom';
 import { stepTimeWords } from '../../model/format';
 import { activitySummary } from '../../model/activity';
 import type { BoundAction } from '../actions';
@@ -1099,8 +1099,7 @@ export class StreamRenderer {
             live.openEl = null;
             live.openShown = '';
           } else {
-            part = el.ownerDocument.createElement('div');
-            part.className = 'aic-sblock';
+            part = winOf(el).createDiv({ cls: 'aic-sblock' });
             await this.renderMarkdown(part, text);
             if (live.closed) return;
             el.insertBefore(part, live.openEl);
@@ -1113,8 +1112,7 @@ export class StreamRenderer {
             live.openEl?.remove();
             live.openEl = null;
           } else {
-            const fresh = el.ownerDocument.createElement('div');
-            fresh.className = 'aic-sblock is-open';
+            const fresh = winOf(el).createDiv({ cls: 'aic-sblock is-open' });
             await this.renderMarkdown(fresh, view.open);
             if (live.closed) return;
             if (live.openEl) live.openEl.replaceWith(fresh);
@@ -1157,7 +1155,7 @@ export class StreamRenderer {
        page first, then in one step in place of what was drawn while it grew.
        It is the same markup, so nothing moves; and the block is never empty
        for the length of a render, which it was. */
-    const whole = el.ownerDocument.createElement('div');
+    const whole = winOf(el).createDiv();
     await this.renderMarkdown(whole, source);
     this.liveRows(whole);
     el.replaceChildren(...Array.from(whole.childNodes));
@@ -1171,7 +1169,7 @@ export class StreamRenderer {
      rest of the item as quiet meta on the right. A row opens its note. Anything else stays the list the bot wrote. */
   private liveRows(root: HTMLElement): void {
     for (const list of Array.from(root.querySelectorAll<HTMLElement>(':scope > ul, :scope > ol'))) {
-      const items = Array.from(list.children).filter((c): c is HTMLElement => c instanceof HTMLElement && c.tagName === 'LI');
+      const items = Array.from(list.children).filter((c): c is HTMLElement => c.instanceOf(HTMLElement) && c.tagName === 'LI');
       const parsed = items.map((li) => {
         const first = li.firstElementChild;
         const lead = (li.textContent ?? '').trimStart();
@@ -1181,8 +1179,7 @@ export class StreamRenderer {
         return { li, link, href, file, leadsWithNote: !!link && file instanceof TFile };
       });
       if (!liveRowsWanted(parsed)) continue;
-      const box = root.ownerDocument.createElement('div');
-      box.className = 'aic-live';
+      const box = winOf(root).createDiv({ cls: 'aic-live' });
       box.setAttr('role', 'list');
       for (const p of parsed) {
         if (!p.link || !(p.file instanceof TFile)) continue;
@@ -1249,8 +1246,7 @@ export class StreamRenderer {
     else this.answerRows.get(target.blockId)?.remove();
     if (actions.length === 0) return;
     this.holdForMenu(host, actions, target);
-    const row = host.ownerDocument.createElement('div');
-    row.className = `aic-msgrow ${user ? 'is-user' : 'is-answer'}`;
+    const row = winOf(host).createDiv({ cls: `aic-msgrow ${user ? 'is-user' : 'is-answer'}` });
     row.setAttr('role', 'toolbar');
     row.setAttr('aria-label', user ? 'Actions for your message' : 'Actions for this answer');
     if (user) host.appendChild(row);
@@ -1534,8 +1530,7 @@ export class StreamRenderer {
       let face: StreamFace | null = null;
       if (this.callbacks.face) {
         if (!this.turnFace) {
-          const wrap = this.column.ownerDocument.createElement('span');
-          wrap.className = 'aic-thinking-face';
+          const wrap = winOf(this.column).createSpan({ cls: 'aic-thinking-face' });
           const made = this.callbacks.face(wrap, WORKING_FACE, workingFaceState(label), false);
           if (made) this.turnFace = { wrap, face: made, shown: workingFaceState(label), at: performance.now(), want: null, timer: null, subject: null, wantSubject: null };
         }

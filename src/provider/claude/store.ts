@@ -11,9 +11,7 @@ import {
   resolveSettings,
 } from '@anthropic-ai/claude-agent-sdk';
 
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { nodeModules } from '../../desktop/node';
 
 import { Normalizer, userTextOf } from './normalize';
 import { spliceHelper } from './helperRounds';
@@ -238,6 +236,8 @@ async function spliceHelpers(sessionId: string, dir: string, entries: Array<{ ev
  */
 function readHelperFile(sessionId: string, dir: string, agentId: string): { records: unknown[]; parent: string | null } | null {
   try {
+    const { fs: { existsSync, readdirSync, readFileSync }, os: { homedir }, path: paths } = nodeModules();
+    const join = (...parts: string[]): string => paths.join(...parts);
     const name = `agent-${agentId}.jsonl`;
     const roots = [process.env.CLAUDE_CONFIG_DIR, join(homedir(), '.claude')].filter((r): r is string => typeof r === 'string' && r.length > 0);
     let path: string | null = null;

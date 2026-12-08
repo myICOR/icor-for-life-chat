@@ -20,17 +20,15 @@
  *
  * Neither runtime can exist on mobile anyway - both are CLIs the plugin
  * spawns as a child process, and mobile cannot spawn one - so the fix asks
- * for nothing neither runtime already had: `claudeModule()`/`codexModule()`
- * below call a plain `require()` of the real folder, but only from INSIDE a
- * function, so esbuild wraps that whole subtree (the SDK included) in a
- * lazy-init chunk that is never even reached unless something actually
- * calls a method on the provider. `main.ts` never calls `install()` or
- * `detect()` for either runtime off the desktop (`Platform.isDesktopApp`
- * guards both in `onload()`/`refreshDetections()`), and the mobile view
- * opens the own-key engine instead of `Provider.open()`, so on mobile this
- * `require()` is written but never executed. `test/mobile-load.test.mjs`
- * measures exactly that against the built `main.js`, not just this file's
- * shape.
+ * for nothing neither runtime already had: `loadRuntimes()` below brings in
+ * the real folders with a dynamic `import()` (2.0.2; a `require()` before),
+ * so esbuild wraps that whole subtree (the SDK included) in a lazy-init chunk
+ * that only runs when it is called. `main.ts` calls it from `onload()` once
+ * Node's modules are loaded (desktop/node.ts), which is on the computer only;
+ * on a phone it is written but never executed, and `claudeModule()`,
+ * `codexModule()` and `cliModule()` answer with an error in words instead.
+ * `test/mobile-load.test.mjs` measures exactly that against the built
+ * `main.js`, not just this file's shape.
  *
  * The three plain facts every metadata reader needs (id, display name,
  * install line) do NOT need the lazy load: they come from `./claude/meta`
@@ -47,33 +45,45 @@ import type {
 } from './types';
 import { isProviderId } from './types';
 import type { ModelChoice, PermissionModeName } from '../model/types';
+import { nodeOrNull } from '../desktop/node';
 
 let claudeReal: typeof import('./claude') | null = null;
-/** The real, SDK-and-`node:fs`-carrying module. Required exactly once, and
- * only by a caller that already knows it is on the desktop. */
-function claudeModule(): typeof import('./claude') {
-  claudeReal ??= require('./claude') as typeof import('./claude');
-  return claudeReal;
-}
-
 let codexReal: typeof import('./codex') | null = null;
-function codexModule(): typeof import('./codex') {
-  codexReal ??= require('./codex') as typeof import('./codex');
-  return codexReal;
-}
-
 /** `./cli` the same way (0.13.0 merge, Flint finding 2): `ChatView.ts`
  * resolves a Linux terminal emulator for Remote Control with
  * `resolveExecutable`, and a static import of `./cli` there would evaluate
- * its `node:fs` / `node:path` on mobile the instant the plugin loads. The
- * one caller runs on the desktop only; this is the door it goes through. */
+ * it on mobile the instant the plugin loads. The one caller runs on the
+ * desktop only; `cliModule()` is the door it goes through. */
 let cliReal: typeof import('./cli') | null = null;
+
+/** Loads the two runtimes and `./cli`, once, after Node's modules (desktop/node.ts); nothing where Node is not. */
+export async function loadRuntimes(): Promise<boolean> {
+  if (!nodeOrNull()) return false;
+  cliReal ??= await import('./cli');
+  claudeReal ??= await import('./claude');
+  codexReal ??= await import('./codex');
+  return true;
+}
+
+const ON_A_COMPUTER = 'This runs on a computer with Obsidian\'s desktop app: phones and tablets cannot start Claude Code or Codex.';
+
+/** The real, SDK-carrying module, loaded by `loadRuntimes()` on the computer. */
+function claudeModule(): typeof import('./claude') {
+  if (!claudeReal) throw new Error(ON_A_COMPUTER);
+  return claudeReal;
+}
+
+function codexModule(): typeof import('./codex') {
+  if (!codexReal) throw new Error(ON_A_COMPUTER);
+  return codexReal;
+}
+
 export function cliModule(): typeof import('./cli') {
-  cliReal ??= require('./cli') as typeof import('./cli');
+  if (!cliReal) throw new Error(ON_A_COMPUTER);
   return cliReal;
 }
 
-/** A `SessionStore` whose every method defers its own `require()` the same
+/** A `SessionStore` whose every method defers its own module lookup the same
  * way the provider's own methods do. Store methods are already `Promise`s,
  * so forwarding costs nothing a caller can observe. */
 function lazyStore(load: () => typeof import('./claude') | typeof import('./codex'), real: () => Provider['store']): SessionStore {

@@ -10,6 +10,8 @@
  * input, never as an argument, so it never shows in the list of running processes. Nothing here hands a key to a view
  * or a bot: the store reads it only to give it to Claude Code. */
 
+import { nodeModules } from '../desktop/node';
+
 /** The account every item is filed under, beside the service name the person and scripts see. */
 export const MAC_KEYCHAIN_ACCOUNT = 'icor-holista-ai';
 
@@ -94,7 +96,7 @@ export class MacKeychain {
 export function nodeSecurityRunner(isMac: boolean, isDesktop: boolean): SecurityRunner | null {
   if (!isMac || !isDesktop) return null;
   return (args, stdin) => new Promise<SecurityResult>((resolve, reject) => {
-    const { spawn } = require('node:child_process') as typeof import('node:child_process');
+    const { spawn } = nodeModules().childProcess;
     const child = spawn('/usr/bin/security', args, { stdio: ['pipe', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';

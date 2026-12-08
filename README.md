@@ -291,6 +291,41 @@ There is no prompt box, because your vault already has one: its `AGENTS.md`.
 - **Before a breaking update** changes your notes, it tells you what changes,
   makes a backup in `.icor-for-life/backups/` and waits for your OK.
 
+**On your computer (never on a phone or tablet), it also reaches outside the
+vault, because Claude Code and Codex are programs there:**
+
+- **Starts programs** (Node's `child_process`): `claude` and `codex` with your
+  vault as their folder; `ffmpeg`, `ffprobe` and `whisper-cli` for a video you
+  drop in; `npx @playwright/mcp` for the browser in a Codex chat, when you turn
+  it on; macOS's `/usr/bin/security` for a connector key you keep in the Mac
+  Keychain; a terminal window (`osascript`, `cmd` or your Linux terminal) for
+  Remote Control; `open -a "Google Chrome"` when you choose Chrome for links.
+  Never a shell line it made up, and never a file from your vault.
+- **Reads files outside the vault** (Node's `fs`): finds the programs above on
+  your `PATH` and in the usual install folders; reads Claude Code's own
+  session files in `~/.claude/` (or `CLAUDE_CONFIG_DIR`) and Codex's
+  `~/.codex/config.toml`; looks whether Tailscale and Chrome's helper are
+  installed. It writes outside the vault only in the system's temporary
+  folder (the stills of a video, the files of a Linear comment), and removes
+  a video's work files when done.
+- **Reads this computer's facts** (Node's `os` and the environment): your home
+  folder, the system, `PATH` and the variables the two programs need (handed
+  to them, with your keys added only for the chat that may use them); the
+  computer's name and its network addresses, only for "Use from your phone".
+  The bundled Claude Agent SDK reads the same kind of facts to start Claude
+  Code.
+- **Opens local ports** (Node's `http`): the phone window's port, when you
+  turn it on; a one-time `127.0.0.1` address while you sign in to a
+  connector; a `127.0.0.1` address that gives a Codex chat the Obsidian tools.
+- **Uses the clipboard** only when you click Copy (a command, a link, a
+  message, the phone's pairing link).
+- **Lists the notes in your vault** (Obsidian's own file list) for the `@` and
+  `[[` pickers, the folder pickers, your bots and their conversations.
+- **Code that compiles code**: the bundled Claude Agent SDK carries
+  `new Function` / `Function(...)` inside its own bundled libraries (the JSON
+  schema validator of its MCP server, and polyfills). The plugin's own code
+  never evaluates a string as code.
+
 **The plugin itself makes no network calls on the default engine.** Your
 command line tool (Claude Code or Codex) talks to its own service under your
 own account. The plugin never downloads or installs code: updates come only

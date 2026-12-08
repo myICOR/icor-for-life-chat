@@ -48,48 +48,12 @@ export default defineConfig([
       }],
     },
   },
-  {
-    /* THE THIRD FILE-SCOPED EXEMPTION, with its reason (2026-09-06, mobile
-       hardening, Felix).
-
-       `manifest.json` dropped `isDesktopOnly`, so `main.js` is now evaluated
-       on Obsidian mobile too, and mobile has no Node runtime at all. These
-       three files are exactly the ones where a plain top-of-file `import`
-       from a Node builtin, or from the Claude/Codex provider folders (which
-       themselves import the Agent SDK and more builtins), would run the
-       instant the plugin loads, on every platform, before a single
-       `Platform.isDesktopApp` check anywhere in the product gets to run:
-       `main.ts`'s own `homeDir` getter (`node:os`), `provider/cli.ts`'s path
-       resolution (`node:fs` / `node:path`, reached directly by `ChatView.ts`
-       for `splitExtraPath`, not only by the two providers), and
-       `provider/registry.ts`'s lazy loaders for `./claude` and `./codex`.
-       `remoteControl/adapters.ts` joined the list at the 0.13.0 merge
-       (Flint finding 2): its `spawnDetached` reaches `node:child_process`
-       and is on `ChatView.ts`'s static import graph. `web/openers.ts` joined it with the browser
-       setting (0.44.0): `node:fs` and `node:os` for the Chrome helper check, reached only on
-       the desktop, inside the function. `provider/codex/toolServer.ts` joined at 0.45.0: it
-       serves the Obsidian tools to a Codex chat over `node:http`, only once a Codex chat
-       starts (Obsidian's window cannot `import()` a node: module).
-
-       The fix in every case is the same shape: keep the call, drop the
-       static `import`, and reach for the module with a plain `require()`
-       INSIDE the function that already only runs on the desktop or already
-       only runs once something has actually asked for the runtime -
-       `@typescript-eslint/no-require-imports` exists to keep CommonJS out of
-       an ESM codebase, and this is the one place the codebase needs the
-       opposite of what a static `import` gives it: a `require()` that does
-       NOT run until asked. `test/mobile-load.test.mjs` measures the outcome
-       against the built bundle, proven to fail before this fix landed.
-       `phone/server.ts` and `phone/tailscale.ts` joined at 1.1.0: the phone
-       window's server and its look at Tailscale, both desktop only, both
-       reached only after `Platform.isDesktopApp` built the host. `connectors/macKeychain.ts` joined at
-       1.8.0-test.13: macOS's `security` tool for a connector's key in the Mac Keychain, reached only on a
-       Mac desktop, inside the function. */
-    files: ['src/connectors/macKeychain.ts', 'src/main.ts', 'src/provider/cli.ts', 'src/provider/registry.ts', 'src/remoteControl/adapters.ts', 'src/web/openers.ts', 'src/provider/codex/toolServer.ts', 'src/phone/server.ts', 'src/phone/tailscale.ts', 'src/media/video.ts'],
-    rules: {
-      '@typescript-eslint/no-require-imports': 'off',
-    },
-  },
+  /* THE THIRD FILE-SCOPED EXEMPTION LEFT WITH 2.0.2. It let ten files reach Node's modules with a plain `require()`
+     inside a desktop-only function, so `main.js` still loaded on Obsidian mobile, which has no Node. Those modules now
+     load once, from `onload()`, in src/desktop/node.ts: a dynamic `import()` behind `Platform.isDesktop`, which both
+     the directory's no-nodejs-modules and no-require-imports accept (esbuild.config.mjs turns it into a `require()`
+     inside that function). The Claude Code and Codex runtimes load the same way (provider/registry.ts
+     `loadRuntimes()`). `test/mobile-load.test.mjs` still measures the built bundle. */
   {
     /* THE SECOND FILE-SCOPED EXEMPTION, with its reason.
        The own-key engine's mobile transport (`chat-mobile-engine-spec-v1.md`

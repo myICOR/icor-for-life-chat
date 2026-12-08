@@ -70,7 +70,7 @@ import { authSourceFromApiKeySource } from './authSource';
 import { pluginWriteDeny, secretReadDeny, sharedConfigWriteDeny } from '../../safety/secrets';
 import { PLUGIN_ID } from '../../constants';
 import { SEARCH_REDIRECT, VAULT_SEARCH, bashAllowRules, isWordSearch, shellDecision, vaultSearchTools } from '../../safety/readOnlyShell';
-import { existsSync, readFileSync } from 'node:fs';
+import { nodeModules } from '../../desktop/node';
 
 export type { SessionConfig, SessionHooks, SessionImage } from '../types';
 
@@ -200,7 +200,7 @@ export class ChatSession implements ProviderSession {
       } catch {
         return null;
       }
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      await new Promise((resolve) => window.setTimeout(resolve, 500));
     }
   }
   private pump: Promise<void> | null = null;
@@ -262,7 +262,7 @@ export class ChatSession implements ProviderSession {
          message sent mid-turn is handed to the AI (measured 3 Dec 2026, SDK
          0.3.226: the queued message starts at the running turn's next model
          call). The well's QUEUED mark comes off then, not at the turn's end. */
-      const uuid = globalThis.crypto?.randomUUID?.();
+      const uuid = window.crypto?.randomUUID?.();
       if (uuid && opts.key !== undefined) this.sentKeys.set(uuid, opts.key);
       this.input.push({
         type: 'user',
@@ -522,6 +522,7 @@ export class ChatSession implements ProviderSession {
         if (toolName === 'Bash') {
           const rules = vaultBashRules(config.cwd);
           const base = config.cwd.replace(/\/+$/, '');
+          const { existsSync } = nodeModules().fs;
           const search = vaultSearchTools({ search: existsSync(`${base}/_System/Tools/in-obsidian.py`), findEntity: existsSync(`${base}/_System/Tools/find-entity.py`) }, rules);
           // The first search across folders by words goes through Obsidian's own search instead (1.5.11).
           if (search.search && !this.searchTried && this.searchRedirects < 2 && isWordSearch(asWritten.command)) {
@@ -610,7 +611,7 @@ export class ChatSession implements ProviderSession {
 function vaultBashRules(cwd: string): string[] {
   const read = (name: string): string | null => {
     try {
-      return readFileSync(`${cwd.replace(/\/+$/, '')}/.claude/${name}`, 'utf8');
+      return nodeModules().fs.readFileSync(`${cwd.replace(/\/+$/, '')}/.claude/${name}`, 'utf8');
     } catch {
       return null;
     }
