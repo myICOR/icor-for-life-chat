@@ -2,6 +2,10 @@
 
 All notable changes to ICOR AI Chat. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.0.1] - 2026-12-08
+
+- **The Bots tab is in the left sidebar again**, as a tab beside ICOR Interface's navigation, where members keep their bots. A new vault gets it there with the navigation still in front, and a Bots tab you moved somewhere else stays where you put it. 2.0.0 opened it in the right sidebar and moved a left Bots tab to the right the first time you opened it; neither happens any more.
+
 ## [2.0.0] - 2026-12-08
 
 The ICOR for Life 3.0 launch version, and the first under the new name: ICOR Holista AI is now **ICOR Agents**, with Holista still leading your bots. Your settings, keys, bots and conversations carry over untouched.
