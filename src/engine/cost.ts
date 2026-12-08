@@ -37,14 +37,36 @@ export interface AnthropicPriceRow {
 }
 
 export const ANTHROPIC_PRICES: readonly AnthropicPriceRow[] = [
+  /* platform.claude.com/docs/en/about-claude/pricing, read 2026-12-01. A
+     spending limit is only as true as this table, so a model it misses is
+     refused while a limit is on (usage/limits.ts), never guessed. */
+  { prefix: 'claude-fable-5-2', displayName: 'Claude Fable 5.2', inputPerMTok: 8, outputPerMTok: 40, cacheReadPerMTok: 0.2 },
+  { prefix: 'claude-fable-5-1', displayName: 'Claude Fable 5.1', inputPerMTok: 10, outputPerMTok: 50, cacheReadPerMTok: 0.25 },
+  { prefix: 'claude-fable-5', displayName: 'Claude Fable 5', inputPerMTok: 10, outputPerMTok: 50, cacheReadPerMTok: 1 },
+  { prefix: 'claude-mythos-5-2', displayName: 'Claude Mythos 5.2', inputPerMTok: 8, outputPerMTok: 40, cacheReadPerMTok: 0.2 },
+  { prefix: 'claude-mythos-5-1', displayName: 'Claude Mythos 5.1', inputPerMTok: 10, outputPerMTok: 50, cacheReadPerMTok: 0.25 },
+  { prefix: 'claude-mythos-5', displayName: 'Claude Mythos 5', inputPerMTok: 10, outputPerMTok: 50, cacheReadPerMTok: 1 },
+  { prefix: 'claude-opus-5-5', displayName: 'Claude Opus 5.5', inputPerMTok: 4, outputPerMTok: 20, cacheReadPerMTok: 0.2 },
   { prefix: 'claude-opus-5', displayName: 'Claude Opus 5', inputPerMTok: 5, outputPerMTok: 25, cacheReadPerMTok: 0.5 },
+  { prefix: 'claude-sonnet-5-5', displayName: 'Claude Sonnet 5.5', inputPerMTok: 2, outputPerMTok: 10, cacheReadPerMTok: 0.1 },
   { prefix: 'claude-sonnet-5', displayName: 'Claude Sonnet 5', inputPerMTok: 2, outputPerMTok: 10, cacheReadPerMTok: 0.2 },
+  // Haiku 5.5 is priced by prompt length: see LONG_PROMPT below.
+  { prefix: 'claude-haiku-5-5', displayName: 'Claude Haiku 5.5', inputPerMTok: 0.1, outputPerMTok: 0.5, cacheReadPerMTok: 0.01 },
   { prefix: 'claude-haiku-4-5', displayName: 'Claude Haiku 4.5', inputPerMTok: 1, outputPerMTok: 5, cacheReadPerMTok: 0.1 },
   // Older generations, kept for a member who pins an older model explicitly.
+  { prefix: 'claude-opus-4-5', displayName: 'Claude Opus 4.5', inputPerMTok: 5, outputPerMTok: 25, cacheReadPerMTok: 0.5 },
+  { prefix: 'claude-opus-4-6', displayName: 'Claude Opus 4.6', inputPerMTok: 5, outputPerMTok: 25, cacheReadPerMTok: 0.5 },
+  { prefix: 'claude-opus-4-7', displayName: 'Claude Opus 4.7', inputPerMTok: 5, outputPerMTok: 25, cacheReadPerMTok: 0.5 },
+  { prefix: 'claude-opus-4-8', displayName: 'Claude Opus 4.8', inputPerMTok: 5, outputPerMTok: 25, cacheReadPerMTok: 0.5 },
   { prefix: 'claude-opus-4', displayName: 'Claude Opus 4', inputPerMTok: 15, outputPerMTok: 75, cacheReadPerMTok: 1.5 },
   { prefix: 'claude-sonnet-4', displayName: 'Claude Sonnet 4', inputPerMTok: 3, outputPerMTok: 15, cacheReadPerMTok: 0.3 },
   { prefix: 'claude-haiku-4', displayName: 'Claude Haiku 4', inputPerMTok: 0.8, outputPerMTok: 4, cacheReadPerMTok: 0.08 },
 ];
+
+/** Haiku 5.5 over 100,000 prompt tokens (input and cache reads together) pays these instead. */
+const LONG_PROMPT: Record<string, { above: number; row: Omit<AnthropicPriceRow, 'prefix' | 'displayName'> }> = {
+  'claude-haiku-5-5': { above: 100_000, row: { inputPerMTok: 0.5, outputPerMTok: 2.5, cacheReadPerMTok: 0.05 } },
+};
 
 function rowFor(model: string): AnthropicPriceRow | null {
   const m = model.trim().toLowerCase();
@@ -66,8 +88,10 @@ export function estimateAnthropicCost(
   outputTokens: number,
   cacheReadTokens: number,
 ): number | null {
-  const row = rowFor(model);
-  if (!row) return null;
+  const found = rowFor(model);
+  if (!found) return null;
+  const long = LONG_PROMPT[found.prefix];
+  const row = long && inputTokens + cacheReadTokens > long.above ? { ...found, ...long.row } : found;
   const input = (inputTokens / 1_000_000) * row.inputPerMTok;
   const output = (outputTokens / 1_000_000) * row.outputPerMTok;
   const cacheRead = (cacheReadTokens / 1_000_000) * row.cacheReadPerMTok;

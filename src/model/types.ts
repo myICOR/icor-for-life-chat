@@ -53,6 +53,8 @@ export interface TurnImage {
   mediaType: string;
   /** Raw base64, no `data:` prefix. The same payload the SDK's image block took. */
   data: string;
+  /** A sent video (1.8.0-test.18): a URL that plays it, live only (a blob of the file); `data` is then its still, if any. */
+  video?: string;
 }
 
 /** One context chip on a sent turn. The label is what the chip says. */
@@ -85,6 +87,13 @@ export interface RateLimitFacts {
 }
 
 export type ToolStatus = 'running' | 'done' | 'failed' | 'awaiting-approval';
+
+/** One step of the bot's list: what it is, its words while it runs ("Reading the notes"), where it stands. */
+export interface StepItem {
+  text: string;
+  active: string;
+  status: 'pending' | 'active' | 'done';
+}
 
 export type ChatEventBody =
   | {
@@ -131,6 +140,9 @@ export type ChatEventBody =
          control that the pin tray recognises. Optional for the same reason
          `contexts` is: older transcripts never wrote it. */
       key?: string;
+      /* Who handed this message over when the person did not type it: another
+         ICOR plugin through api.relay (1.4.2). The well says so above the words. */
+      via?: string;
     }
   | { kind: 'text-open'; blockId: string }
   | { kind: 'text-delta'; blockId: string; text: string }
@@ -153,6 +165,8 @@ export type ChatEventBody =
        * input cannot disagree about it. */
       purpose: string;
       input: Record<string, unknown>;
+      /** When the call started (ms), as stored: a replay's row shows its real time (1.8.0-test.15). Absent live. */
+      at?: number;
     }
   | {
       kind: 'tool-result';
@@ -162,6 +176,8 @@ export type ChatEventBody =
       detail: string;
       /** The result body, capped at `RESULT_OUTPUT_CAP` characters. The opened row reads it. */
       output: string;
+      /** When the result came (ms), as stored (1.8.0-test.15). Absent live. */
+      at?: number;
     }
   /* `purpose` is optional here only because two producers exist: the live
    * broker, which knows the input and can derive it, and a stored transcript
@@ -182,8 +198,28 @@ export type ChatEventBody =
       description: string;
       /** The prompt the orchestrating agent wrote, when the CLI reports it. */
       task: string;
+      /** When it began, for a replayed helper (ms). Live events leave it out: now is the time. */
+      at?: number;
     }
-  | { kind: 'subagent-end'; agentId: string; ok: boolean }
+  | { kind: 'subagent-end'; agentId: string; ok: boolean; at?: number }
+  /* THE BOT'S OWN STEP LIST (1.8.0-test.9, feedback: "show the bot's steps, as Claude Desktop does"). The whole list as
+   * it stands now, every time it changes: Claude's TodoWrite `todos`, Codex's `turn/plan/updated` plan. `key` is the
+   * call or turn that said it. One card per turn shows the latest. */
+  | { kind: 'steps'; key: string; steps: StepItem[] }
+  /* WHAT THE CLI SAYS ABOUT A SUBAGENT AFTER IT OPENED (1.8.0). `background`:
+   * it runs in the background, so its spawn tool's result ("launched") and the
+   * end of the parent's turn are not its end; only its own task notification
+   * is. `taskId`: the CLI's id for it, which is what stops it (Query.stopTask). */
+  | { kind: 'subagent-update'; agentId: string; background?: boolean; taskId?: string }
+  /* A HELPER CONTINUED (1.8.0-test.8, Asana "a continued helper disappears from the chat"). The bot wrote to a
+   * helper that had reported (Claude: SendMessage, and the CLI answered "resumed"; Codex: the helper's thread took
+   * a new turn) and it works again: a new round of the SAME helper. `agentId` is the helper as the chat knows it
+   * (its spawn's tool-use id); `via` is the call that continued it, whose row says so; `task` is what it was
+   * asked this time. Its round ends with its next notification. Only ever made from a real resume, never guessed. */
+  | { kind: 'subagent-resume'; agentId: string; via: string; task: string; description: string; at?: number }
+  /* A message to a helper that is still at work (the CLI: "queued for delivery at its next tool round"): no new
+   * chip and no new round, the words go into its work where it will read them. */
+  | { kind: 'subagent-message'; agentId: string; via: string; text: string; description: string; at?: number }
   /* A BACKGROUND TASK that is not a subagent: a Bash call the model sent with
    * `run_in_background`, or a task the CLI started on its own. Its tool
    * result arrives at once ("Command running in background") and the real
@@ -201,6 +237,8 @@ export type ChatEventBody =
       /** The CLI's own summary of the outcome, or a progress line. Empty when it sent none. */
       summary: string;
       outputFile: string;
+      /** When it was said (ms), as stored (1.8.0-test.21): a replayed background step ends at its notification. */
+      at?: number;
     }
   | { kind: 'compact-boundary'; preTokens: number; postTokens: number | null }
   | { kind: 'rate-limit'; facts: RateLimitFacts }
@@ -210,11 +248,17 @@ export type ChatEventBody =
    * that says the thread began then. `startedAt` is null when the record does
    * not carry one, and null means the readout is absent - never a substitute. */
   | { kind: 'session-restored'; startedAt: number | null }
+  /* A message sent while a turn ran was handed to the AI (1.8.0-test.7): the
+     CLI's command_lifecycle "started" for it, or Codex taking it into the
+     running turn (turn/steer) or starting its turn. `key` is the well's key. */
+  | { kind: 'user-delivered'; key: string }
   | {
       kind: 'turn-end';
       usage: TurnUsage;
       /** From the provider's own modelUsage record, or null. Never a guess. */
       contextWindow: number | null;
+      /** What this conversation holds now, when the provider says it apart from its running totals (Codex: the last turn's usage). */
+      contextTokens?: number;
       durationMs: number;
       isError: boolean;
       text: string;
@@ -222,7 +266,10 @@ export type ChatEventBody =
   | { kind: 'aborted' }
   | { kind: 'error'; message: string };
 
-export type ChatEvent = ChatEventBody & { stream: StreamId };
+/* `seen`: when the event reached the plugin, live (ms), stamped once where the session hands it over (1.8.0-test.21,
+ * ICOR-68). A helper's work is kept and drawn again when its view opens; drawn with "now" as each step's start and end,
+ * every row read "0 ms". Its real times are when its call and its result came. Absent on a replay and on old events. */
+export type ChatEvent = ChatEventBody & { stream: StreamId; seen?: number };
 
 export type ChatStatus = 'idle' | 'streaming' | 'error';
 
@@ -233,6 +280,8 @@ export interface SubagentState {
   status: 'running' | 'done' | 'failed' | 'orphaned';
   startedAt: number;
   endedAt: number | null;
+  /** It runs in the background: the end of a turn does not end it. */
+  background?: boolean;
 }
 
 export interface ChatState {

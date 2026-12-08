@@ -11,12 +11,24 @@
  * Both are appended to as the chat goes and never rewritten. No H1: the file
  * name is the title. Pure. */
 
+import { parseDelivered, threadCallout } from './botMessages';
+import { parsePickup, pickupLine } from '../connectors/pickup';
+import { linearByline, linearHeadline, parseLinear } from '../linear/inbox';
+
 export interface LoggedTurn {
   role: 'user' | 'assistant';
   text: string;
   at: number;
-  /** Link texts of the notes this answer read or changed. */
+  /** Link texts of the notes this answer created or edited (1.4.3: "Changed:"). */
+  changed?: string[];
+  /** Link texts of the notes this answer only read (1.4.3: "Read:"). */
+  read?: string[];
+  /** Before 1.4.3, read and changed together ("Worked on:"). Still written when it is all a turn carries. */
   touched?: string[];
+  /** A request another plugin handed over: who, instead of "You" (1.4.2). */
+  via?: string;
+  /** Side threads this answer held (1.8.0-test.25): messages it sent other bots, each a folded callout, before its words. */
+  threads?: string[];
 }
 
 const pad = (n: number): string => String(n).padStart(2, '0');
@@ -94,14 +106,65 @@ export interface RenderOptions {
 export function renderTurns(turns: readonly LoggedTurn[], opts: RenderOptions): string {
   const out: string[] = [];
   const speaker = opts.botLink ? `[[${opts.botLink}]]` : 'AI';
-  for (const t of turns) {
+  const links = (list: readonly string[]) => [...new Set(list)].map((l) => `[[${l}]]`).join(' · ');
+  const worked = (t: LoggedTurn): string[] => {
+    const lines: string[] = [];
+    if (t.changed?.length) lines.push(`Changed: ${links(t.changed)}`);
+    const onlyRead = (t.read ?? []).filter((l) => !(t.changed ?? []).includes(l));
+    if (onlyRead.length) lines.push(`Read: ${links(onlyRead)}`);
+    if (!t.changed?.length && !t.read?.length && t.touched?.length) lines.push(`Worked on: ${links(t.touched)}`);
+    return lines;
+  };
+  for (let i = 0; i < turns.length; i++) {
+    const t = turns[i]!;
     const text = t.text.trim();
     if (!text) continue;
-    const who = `**${t.role === 'user' ? 'You' : speaker}**`;
-    out.push(t.at > 0 ? `${who} · ${timeOf(t.at)}` : who, '', t.role === 'user' ? opts.linkify(text) : text, '');
-    if (t.role === 'assistant' && t.touched?.length) {
-      out.push(`Worked on: ${[...new Set(t.touched)].map((l) => `[[${l}]]`).join(' · ')}`, '');
+    /* A MESSAGE FROM ANOTHER BOT IS A SIDE THREAD (1.8.0-test.25, ICOR-74): the message and this bot's answer to it
+       (the assistant turns that follow it) in one folded callout, so the person's own thread reads on around it. */
+    const delivered = t.role === 'user' ? parseDelivered(text) : null;
+    if (delivered) {
+      const answers: LoggedTurn[] = [];
+      while (i + 1 < turns.length && turns[i + 1]!.role === 'assistant') answers.push(turns[++i]!);
+      const answer = answers.map((a) => a.text.trim()).filter(Boolean).join('\n\n');
+      out.push(threadCallout({
+        dir: 'from',
+        other: `[[${delivered.from.bot}]]${delivered.fromSessionName ? ` · ${delivered.fromSessionName}` : ''}`,
+        self: speaker,
+        request: delivered.text,
+        answer: answer || null,
+        state: answer ? 'answered' : 'unanswered',
+        at: t.at,
+      }));
+      // What the answer changed or read stays on lines of their own (ICOR Focus reads them at the start of a line).
+      for (const a of answers) {
+        for (const callout of a.threads ?? []) out.push(callout);
+        for (const line of worked(a)) out.push(line, '');
+      }
+      continue;
     }
+    const who = t.role === 'user' && t.via ? `**Handed over by ${t.via}**` : `**${t.role === 'user' ? 'You' : speaker}**`;
+    // A connector connected, told to the bot by the chat (1.8.0-test.13): one line, not the person's words.
+    const pickup = t.role === 'user' ? parsePickup(text) : null;
+    if (pickup) {
+      out.push(`*${pickupLine(pickup, opts.botLink ? `[[${opts.botLink}]]` : null)}*`, '');
+      continue;
+    }
+    // Work from Linear (1.8.0-test.14): the issue, who asked, the comment quoted; not the person's words.
+    const linear = t.role === 'user' ? parseLinear(text) : null;
+    if (linear) {
+      const head = `**${linearHeadline(linear)}**${t.at > 0 ? ` · ${timeOf(t.at)}` : ''}`;
+      out.push(head, '', `*${linearByline(linear, opts.botLink ? `[[${opts.botLink}]]` : null)}*`, '');
+      if (linear.comment) out.push(...linear.comment.split('\n').map((l) => `> ${l}`), '');
+      continue;
+    }
+    // The side threads this answer opened with other bots (1.8.0-test.25), folded, before its words.
+    if (t.role === 'assistant') for (const callout of t.threads ?? []) out.push(callout);
+    out.push(t.at > 0 ? `${who} · ${timeOf(t.at)}` : who, '', t.role === 'user' ? opts.linkify(text) : text, '');
+    if (t.role !== 'assistant') continue;
+    /* CHANGED AND READ, apart (1.4.3, for ICOR Focus: a note the AI only read
+       is not work done with AI). A turn from before carries one list: it
+       keeps its "Worked on:" line, which Focus still reads as before. */
+    for (const line of worked(t)) out.push(line, '');
   }
   return out.join('\n');
 }
@@ -142,7 +205,7 @@ export function lastLine(noteText: string): string {
   const lines = body
     .split('\n')
     .map((l) => l.trim())
-    .filter((l) => l && !/^\*\*[^*]+\*\*( · \d{2}:\d{2})?$/.test(l) && !l.startsWith('Worked on:') && !l.startsWith('Helpers:') && !l.startsWith('>'));
+    .filter((l) => l && !/^\*\*[^*]+\*\*( · \d{2}:\d{2})?$/.test(l) && !/^(Worked on|Changed|Read):/.test(l) && !l.startsWith('Helpers:') && !l.startsWith('>'));
   const line = lines[lines.length - 1] ?? '';
   return line.replace(/\[\[([^\]|]+\|)?([^\]]+)\]\]/g, '$2').replace(/[*_`#>[\]]/g, '').replace(/\s+/g, ' ').trim().slice(0, 160);
 }
@@ -151,7 +214,11 @@ export function lastLine(noteText: string): string {
 const FILE_TOOLS: Record<string, readonly string[]> = {
   Read: ['file_path', 'path'], Edit: ['file_path'], MultiEdit: ['file_path'], Write: ['file_path'], NotebookEdit: ['notebook_path'],
   read_note: ['path'], write_note: ['path'], edit_note: ['path'],
+  mcp__obsidian__canvas_edit: ['path'], mcp__obsidian__read_open: ['path'],
 };
+
+/** The ones among them that create or change the file; the rest only read it. */
+const CHANGING_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'write_note', 'edit_note', 'mcp__obsidian__canvas_edit']);
 
 export interface ToolCallLike {
   kind: string;
@@ -166,8 +233,39 @@ export interface ToolCallLike {
  * (`.obsidian/`, `.claude/`) and the ones in `skip` are left out.
  */
 export function touchedPaths(events: readonly ToolCallLike[], vaultPath: string, skip: readonly string[] = []): string[] {
-  const base = vaultPath.replace(/\\/g, '/').replace(/\/+$/, '');
+  const { changed, read } = workedFiles(events, vaultPath, skip);
+  const all = [...changed, ...read];
+  // In the order first touched, as before 1.4.3.
+  return orderSeen(events, vaultPath).filter((p) => all.includes(p));
+}
+
+/**
+ * The vault files a run of events created or edited (`changed`), and the ones
+ * it only read (`read`), vault-relative, once each, in the order first seen
+ * (1.4.3). A file read and then edited is changed. Hidden, outside and
+ * skipped files are left out, as in touchedPaths.
+ */
+export function workedFiles(events: readonly ToolCallLike[], vaultPath: string, skip: readonly string[] = []): { changed: string[]; read: string[] } {
+  const changed: string[] = [];
+  const read: string[] = [];
+  for (const { rel, name } of fileCalls(events, vaultPath)) {
+    if (skip.includes(rel)) continue;
+    if (CHANGING_TOOLS.has(name)) {
+      if (!changed.includes(rel)) changed.push(rel);
+    } else if (!read.includes(rel)) read.push(rel);
+  }
+  return { changed, read: read.filter((p) => !changed.includes(p)) };
+}
+
+function orderSeen(events: readonly ToolCallLike[], vaultPath: string): string[] {
   const out: string[] = [];
+  for (const { rel } of fileCalls(events, vaultPath)) if (!out.includes(rel)) out.push(rel);
+  return out;
+}
+
+function fileCalls(events: readonly ToolCallLike[], vaultPath: string): Array<{ rel: string; name: string }> {
+  const base = vaultPath.replace(/\\/g, '/').replace(/\/+$/, '');
+  const out: Array<{ rel: string; name: string }> = [];
   for (const e of events) {
     if (e.kind !== 'tool-call' || !e.name) continue;
     const keys = FILE_TOOLS[e.name];
@@ -189,8 +287,7 @@ export function touchedPaths(events: readonly ToolCallLike[], vaultPath: string,
     }
     rel = rel.replace(/^\.\//, '');
     if (!rel || rel.split('/').some((part) => part.startsWith('.') || part === '..')) continue;
-    if (skip.includes(rel) || out.includes(rel)) continue;
-    out.push(rel);
+    out.push({ rel, name: e.name });
   }
   return out;
 }

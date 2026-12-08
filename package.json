@@ -1,8 +1,9 @@
 {
   "name": "icor-for-life-chat",
-  "version": "1.0.2",
+  "version": "2.0.0",
   "private": true,
-  "description": "ICOR for Life - AI Chat - a chat panel inside your Obsidian vault.",
+  "description": "Run your Claude Code and Codex agents in a panel in your vault, led by Holista, working from its AGENTS.md, skills and schema, or on your own API key. Part of the ICOR for Life suite. Works best with the free ICOR for Life folder from myicor.com.",
+  "author": "Paperless Movement S.L.",
   "license": "PolyForm-Shield-1.0.0",
   "type": "module",
   "scripts": {
@@ -12,10 +13,12 @@
     "test": "node --test test/*.test.mjs",
     "gate": "npm run typecheck && npm run build && npm run lint && npm test",
     "pretest": "node test/build.mjs",
-    "lint": "eslint src styles.css"
+    "lint": "eslint src styles.css",
+    "fixture:resume": "node tools/resume-fixture.mjs"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "0.3.226"
+    "@anthropic-ai/claude-agent-sdk": "0.3.226",
+    "qrcode-generator": "2.0.4"
   },
   "devDependencies": {
     "@eslint/css": "^1.4.0",

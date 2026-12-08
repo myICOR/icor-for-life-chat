@@ -23,7 +23,7 @@ import type { BotVoice } from '../voice/protocol';
 const IMAGE = /\.(png|jpe?g|gif|webp|svg|avif)$/i;
 /* Shapes kept out of the picker: Holista's knot and Jev's squiggle belong to
    those two assistants. A file that names one still draws it. */
-/* Pictures as pictures (Tom, 2026-11-29): each row shows the picture, its name without the extension, the folder it
+/* Pictures as pictures (feedback, 2026-11-29): each row shows the picture, its name without the extension, the folder it
    is in, and its type as a badge (PNG, SVG). The row is INKLINE's shared picker row (.ink-pick, 1.14.5), so every
    picker in the suite can show its content the same way. Newest first; search still reads the whole path. */
 class ImagePicker extends FuzzySuggestModal<TFile> {
@@ -160,8 +160,8 @@ export class BotDetailsView extends ItemView {
     }
     head.createDiv({ cls: 'aic-bot-details__name', text: bot.name });
     if (bot.lead) head.createDiv({ cls: 'aic-bot-details__tag ik-chip', text: 'Lead' });
-    // The page's one marker (INKLINE kit, 0.31.0).
-    const open = head.createEl('button', { cls: 'ik-btn ik-btn--marker', text: `Talk to ${bot.name}` });
+    // The page's one action, calm (INKLINER, 1.4.0): no marker fill.
+    const open = head.createEl('button', { cls: 'ik-btn', text: `Talk to ${bot.name}` });
     open.addEventListener('click', () => void this.plugin.openBot(bot.id));
 
     this.whoSection(root, bot);
@@ -232,7 +232,7 @@ export class BotDetailsView extends ItemView {
     if (bot.avatar) pic.addButton((b) => b.setButtonText('Use the drawn face').onClick(() => void registry.update(bot, { avatar: null })));
     if (bot.avatar) return;
 
-    // Colour (Tom, 2026-11-30: "let me also pick colors"): a swatch, any colour, or the one the name picks.
+    // Colour (feedback, 2026-11-30: "let me also pick colors"): a swatch, any colour, or the one the name picks.
     const current = botColour(bot.name, bot.color, botShape(bot.name, bot.face, bot.lead), bot.lead);
     const colour = new Setting(root).setName('Colour').setDesc(bot.color ? (BOT_COLOURS.find(([, hex]) => hex.toLowerCase() === current.toLowerCase())?.[0] ?? current) : bot.lead ? 'The marker, as the lead' : 'Picked by the name');
     const swatches = colour.controlEl.createDiv({ cls: 'aic-bot-details__swatches' });

@@ -1,4 +1,4 @@
-/* THE CALL AT THE TOP OF THE SCREEN (0.36.0). Tom, 2026-11-30: "what if we
+/* THE CALL AT THE TOP OF THE SCREEN (0.36.0). Feedback, 2026-11-30: "what if we
  * would add the notch overlay? especially if in a call?" While a call is on,
  * a small black island sits at the top centre of the screen, round the
  * notch on a Mac that has one: the bot's face, its name, what the call is
@@ -63,7 +63,7 @@ export interface IslandSetup {
 
 export class CallIsland {
   /**
-   * CLOSE ANY CALL WINDOW LEFT ON SCREEN (Tom, 2026-11-30: "I'm stuck in a
+   * CLOSE ANY CALL WINDOW LEFT ON SCREEN (feedback, 2026-11-30: "I'm stuck in a
    * call… it's still talking to me"). A call window belongs to the chat that
    * opened it; when AI Chat is reloaded under a call that chat is gone and
    * nothing would close it. Run when AI Chat starts and when it stops: no

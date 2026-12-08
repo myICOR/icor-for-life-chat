@@ -1,6 +1,6 @@
 /* A BOT'S JOURNAL (0.29.0). Each bot keeps its own journal beside its note:
  * `<Bot folder>/Journal/YYYY-MM-DD <Name> journal.md`, one note a day, an
- * entry for each insight from its own area of work (Tom, 2026-11-30: "does
+ * entry for each insight from its own area of work (feedback, 2026-11-30: "does
  * each bot has it's own journal too? so they pro actively note down insights
  * from within their area of expertise" ... "after each conversation").
  *

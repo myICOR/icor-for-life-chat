@@ -1,4 +1,4 @@
-/* ONE RUN WITHOUT TOOLS ON CODEX (0.44.0, Tom: bring Codex up to Claude
+/* ONE RUN WITHOUT TOOLS ON CODEX (0.44.0, feedback: bring Codex up to Claude
  * Code's level for bots). The journal, a call's recap and a drafted role use
  * it as they use Claude's: an ephemeral thread that can read nothing it is not
  * given (read-only sandbox, no approvals), the system words as developer
@@ -43,7 +43,7 @@ export function reflectOnCodex(launch: RpcLaunch, model: string | undefined, sys
     void (async () => {
       try {
         rpc.start(launch);
-        await rpc.request('initialize', { clientInfo: { name: 'icor-for-life-chat', title: 'ICOR AI Chat', version: '0.0.0' }, capabilities: { experimentalApi: false } });
+        await rpc.request('initialize', { clientInfo: { name: 'icor-for-life-chat', title: 'ICOR Agents', version: '0.0.0' }, capabilities: { experimentalApi: false } });
         rpc.notify('initialized', {});
         const started = (await rpc.request('thread/start', {
           cwd: launch.cwd, ephemeral: true, sandbox: 'read-only', approvalPolicy: 'never', developerInstructions: system, ...(model ? { model } : {}),

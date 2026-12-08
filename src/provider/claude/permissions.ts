@@ -98,6 +98,14 @@ export class ApprovalBroker {
     this.questions.get(toolUseId)?.(answer);
   }
 
+  /** A stopped turn (1.8.0-test.13): every outstanding request denied and every question unanswered, and the broker
+   *  stays open, so the session's next turn asks again. Before, Stop closed it for good and every later tool that
+   *  needed an OK was denied without a card (found live: a connector's first tool after a stopped turn). */
+  cancelPending(): void {
+    for (const entry of Array.from(this.pending.values())) entry.resolve('deny');
+    for (const settle of Array.from(this.questions.values())) settle(null);
+  }
+
   /** Resolve every outstanding request as a denial, and every question as
    *  unanswered. Idempotent. */
   close(): void {

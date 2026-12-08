@@ -14,6 +14,8 @@
  * No Obsidian import, on purpose: pure, so node:test measures it.
  */
 
+import { hideKnown } from './knownSecrets';
+
 const MASK = '…[masked]';
 const keep = (s: string, n = 4) => s.slice(0, n) + MASK;
 
@@ -37,7 +39,8 @@ const BEARER = /\b(Bearer|Basic)\s+([A-Za-z0-9._~+/=-]{12,})/g;
 
 export function maskSecrets(text: string): string {
   if (!text) return text;
-  let out = text;
+  // The person's own keys first, by value (1.8.0-test.34, ICOR-81): they have no shape to be found by.
+  let out = hideKnown(text);
   for (const shape of TOKEN_SHAPES) out = out.replace(shape, (m) => (m.includes(MASK) ? m : keep(m, 6)));
   out = out.replace(BEARER, (_m, kind: string, value: string) => (value.includes(MASK) ? _m : `${kind} ${keep(value)}`));
   out = out.replace(JSON_PAIR, (m, head: string, value: string, tail: string) => (value.includes(MASK) ? m : head + keep(value) + tail));
@@ -64,6 +67,26 @@ export function maskSecretsDeep<T>(value: T): T {
  * their schema there and their AGENTS.md points the agent at it. Claude
  * Code permission rules, handed to the session as disallowed tools. The
  * config folder comes from Vault#configDir: it is not always `.obsidian`. */
+/* THE PLUGIN'S OWN FILES ARE NEVER WRITTEN BY A BOT (security review, 1.8.0-test.35): keys.json and connectors.json say
+ * which bots may use what; a bot's file tools may not change them (who may use a key is also kept in the keychain, which
+ * wins). Claude Code permission rules, handed to the session as disallowed tools. */
+export function pluginWriteDeny(configDir: string | undefined, pluginId: string): string[] {
+  const dir = (configDir ?? '').replace(/^\.\//, '').replace(/\/+$/, '');
+  if (!dir || dir.includes('..') || !/^[a-z0-9-]+$/.test(pluginId)) return [];
+  return ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].map((tool) => `${tool}(./${dir}/plugins/${pluginId}/**)`);
+}
+
+/* NO BOT PLANTS A HOOK OR A SERVER FOR ANOTHER (second security review, 1.8.0-test.35): every bot's Claude Code session
+ * loads the vault's own `.claude/settings.json` (its hooks) and `.mcp.json` (its servers), and those run inside that
+ * bot's process, with its keys. A bot's file tools may not write them; the person edits them by hand. A shell command
+ * or a Codex chat can still write files, so this is a guard, not a wall. */
+export function sharedConfigWriteDeny(): string[] {
+  const files = ['./.claude/settings.json', './.claude/settings.local.json', './.mcp.json'];
+  const rules: string[] = [];
+  for (const tool of ['Write', 'Edit', 'MultiEdit']) for (const f of files) rules.push(`${tool}(${f})`);
+  return rules;
+}
+
 export function secretReadDeny(configDir?: string): string[] {
   const paths = ['**/.env', '**/.env.*'];
   const dir = (configDir ?? '').replace(/^\.\//, '').replace(/\/+$/, '');

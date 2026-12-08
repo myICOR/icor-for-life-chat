@@ -22,6 +22,7 @@ import { codexModeLabel } from './modes';
 import { configureLaunch, setHandshakeVersion, stopService, withService } from './service';
 import { CODEX_INSTALL_HINT } from './host';
 import { CODEX_DISPLAY_NAME, CODEX_ID, CODEX_INSTALLATION } from './meta';
+import { maskedHooks, withKeyEnv } from '../keyEnv';
 import { buildChildEnv, candidatePathsFor, resolveExecutable, isRunnableFile } from '../cli';
 import type { PathEnvironment } from '../cli';
 import type { DetectEnvironment, Detection, Provider, SessionConfig, SessionHooks } from '../types';
@@ -163,7 +164,8 @@ export const codexProvider: Provider = {
     const pathEnv = pathEnvironment(config.detect);
     const cliPath = resolveExecutable('codex', config.cliPath, pathEnv, isRunnableFile, CODEX_INSTALL_HINT);
     if (config.pluginVersion) setHandshakeVersion(config.pluginVersion);
-    return new CodexSession(config, { cliPath, cwd: config.cwd, env: buildChildEnv(process.env, pathEnv) }, hooks);
+    // The chat's keys go into this chat's own app-server only, and whatever comes back has them hidden (ICOR-81).
+    return new CodexSession(config, { cliPath, cwd: config.cwd, env: withKeyEnv(buildChildEnv(process.env, pathEnv), config.keyEnv) }, maskedHooks(hooks));
   },
 
   dispose(): void {

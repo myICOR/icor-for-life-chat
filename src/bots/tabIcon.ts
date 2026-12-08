@@ -1,5 +1,5 @@
 /* A BOT'S FACE ON ITS TAB (0.28.1). A bot's chat tab shows the bot's still
- * face in its colour (Tom, 2026-11-30: "the small icon for the tab with the
+ * face in its colour (feedback, 2026-11-30: "the small icon for the tab with the
  * bot chat shows a static version of the bot shape and color"). Obsidian
  * draws a tab it has not loaded yet from the icon id it saved with the
  * layout, before the plugin has read any bot, so every face icon is also
@@ -55,16 +55,18 @@ export function restoreBotTabIcons(app: App): void {
  * placeholder's `icon` and `title` are not public API, so this does nothing
  * when they are not there.
  */
-export function paintSleepingTabs(app: App, viewType: string, botById: (id: string) => Bot | null): void {
+export function paintSleepingTabs(app: App, viewType: string, botById: (id: string) => Bot | null, nestedName?: (bot: string, nested: string) => string | null): void {
   app.workspace.iterateAllLeaves((leaf) => {
     const lazy = leaf as unknown as { isDeferred?: boolean; updateHeader?: () => void };
     if (!lazy.isDeferred || leaf.view.getViewType() !== viewType) return;
-    const view = leaf.view as unknown as { icon?: unknown; title?: unknown; state?: { bot?: unknown } };
+    const view = leaf.view as unknown as { icon?: unknown; title?: unknown; state?: { bot?: unknown; nested?: unknown } };
     if (typeof view.icon !== 'string') return;
     const id = typeof view.state?.bot === 'string' ? view.state.bot : null;
     const bot = id ? botById(id) : null;
     const icon = bot ? (registerBotTabIcon(app, bot) ?? 'bot') : id ? 'bot' : 'messages-square';
-    const title = bot?.name ?? (id ?? 'AI chat');
+    // A sleeping nested session's tab says its name too, as it does awake (1.8.0-test.5).
+    const nested = id && typeof view.state?.nested === 'string' && nestedName ? nestedName(id, view.state.nested) : null;
+    const title = `${bot?.name ?? (id ?? 'Agents')}${nested ? ` · ${nested}` : ''}`;
     if (view.icon === icon && view.title === title) return;
     view.icon = icon;
     if (typeof view.title === 'string') view.title = title;

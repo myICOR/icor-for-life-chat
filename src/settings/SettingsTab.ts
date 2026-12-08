@@ -1,68 +1,80 @@
-/* Plumbing only. Nothing here changes what the model says or how it thinks:
- * the vault's own CLAUDE.md governs behaviour, and the plugin never injects a
- * prompt of its own beyond the one opt-in structured-replies constant.
+/* THE SETTINGS TAB, on the ICOR kit's settings page (1.7.0, the INKLINER settings pass).
  *
- * TWO RENDER PATHS, ONE TABLE. Obsidian 1.13 renders this tab from
- * `getSettingDefinitions()` and indexes it for settings search - the directory
- * review flagged that this tab did neither, so its settings were invisible to
- * search for every user on 1.13. Older Obsidian calls `display()`. The floor is
- * 1.7.2, so both stay, and both are driven from `settingDefinitions()` in
- * definitions.ts so they cannot disagree. `display()` is deprecated on 1.13 and
- * is never called there once definitions are returned; it is the fallback and
- * nothing else, which is exactly the case the deprecation notice carves out. */
+ * Page order: the header ("ICOR Agents · Talk with your bots about your notes."), "Start here" (the AI engine block,
+ * then Model and Thinking), Conversations, Bots, Phone (and "Away from home"), Voice calls, Connectors, Keys, Saved
+ * conversations, and the folded Advanced last (programs, permissions, folders, your own key, the phone's port).
+ * The rows and their words come from `definitions.ts`; the engine, phone, voice and connector sections write
+ * elsewhere (localStorage, voice.json, the keychain) and draw themselves.
+ *
+ * TWO RENDER PATHS, ONE PAGE. Obsidian 1.13 and newer draw a tab from `getSettingDefinitions()` and index only
+ * those for the settings search; `display()` is not called there. The kit's `searchableSettings` (kit 1.1.4) gives
+ * both: one definition draws the kit's page, and every setting follows as an ordinary definition, with the page's
+ * name and subline and the control Obsidian draws in a search result (`searchRows` in definitions.ts). In the tab only
+ * the page shows; the kit's CSS hides Obsidian's rows. Before 1.13, `display()` draws the same page. A change from a
+ * search result and from the page goes through the same `setControlValue`. Nothing here touches `document` or
+ * `window`: Obsidian 1.16 draws phone settings in their own document, so everything goes through the element. */
 
-import { Notice, PluginSettingTab, Setting } from 'obsidian';
+import { FuzzySuggestModal, Menu, Modal, Platform, PluginSettingTab, Setting, setIcon, setTooltip, ItemView, Scope } from 'obsidian';
 import type { App } from 'obsidian';
-import { INK_PLUGIN_ATTR, INK_PLUGIN_NAME } from '../constants';
+import { INK_PLUGIN_ATTR, INK_PLUGIN_NAME, PLUGIN_ID } from '../constants';
 import type IcorChatPlugin from '../main';
-import { availableProviders } from '../provider/registry';
-import { controlKeys, isAction, isNote, settingDefinitions, validateRetention } from './definitions';
-import type { ActionDefinition, ControlSpec, DefinitionInput, GroupDefinition, ItemDefinition } from './definitions';
-import { offerInstall } from '../provider/install';
+import { availableProviders, providerFor } from '../provider/registry';
+import { controlKeys, searchRows, settingDefinitions } from './definitions';
+import type { ControlDefinition, DefinitionInput, GroupDefinition, GroupId } from './definitions';
 import { EngineSettingsSection } from './EngineSection';
 import { VoiceSettingsSection } from './VoiceSection';
 import { ConnectorsSection } from './ConnectorsSection';
-import { addFolderPicker } from './folderPicker';
+import { KeysSection } from './KeysSection';
+import { LinearInboxSection } from './LinearInboxSection';
+import { PhoneSettingsSection } from './PhoneSection';
 import { browserFindings } from '../web/openers';
+import {
+  advanced, folderPicker, group, header, openObsidianTab, searchableSettings, select, setRow, settingsPage, toggleRow, useObsidian,
+  type KitObsidian,
+} from '../icor-kit';
+import { HEADER_LINKS, PLUGIN_LEDE, PLUGIN_TITLE, TERMINAL_ID, retentionOptions } from './copy';
 
-/* The 1.13 shapes, derived from the class rather than imported by name.
-   `SettingDefinitionItem` and friends are `@since 1.13.0`, and the manifest
-   gate convicts a named import newer than the floor - correctly, since the
-   floor is a promise to 1.7.2 users. A type derived from a method that already
-   exists on the parent class is the same shape without the false promise. */
+/* The 1.13 shapes, derived from the class rather than imported by name: `SettingDefinitionItem` is `@since 1.13.0`,
+   and the manifest gate convicts a named import newer than the floor. */
 type Definitions = ReturnType<PluginSettingTab['getSettingDefinitions']>;
-type Definition = Definitions[number];
-/* A group, and what a group may hold: narrower than the top-level union (a
-   group cannot nest a page), so the item mapper is typed to it directly rather
-   than widened and cast back down. */
-type Group = Extract<Definition, { type: 'group' | 'list' }>;
-type GroupItem = NonNullable<Group['items']>[number];
+
+/** Obsidian's FuzzySuggestModal is abstract in its types; the kit sets the three methods it needs on the instance. */
+useObsidian({ Setting, Modal, setIcon, setTooltip, Menu, Platform, ItemView, Scope: Scope as unknown as KitObsidian['Scope'], FuzzySuggestModal: FuzzySuggestModal as unknown as KitObsidian['FuzzySuggestModal'] });
 
 export class ChatSettingsTab extends PluginSettingTab {
-  /* `chat-mobile-engine-spec-v1.md` §3 - the own-key engine's whole settings
-   * block. Its own class, not a row in `settingDefinitions()`'s table: it
-   * reads and writes `OwnKeySettings` (per-device `localStorage`, never
-   * `data.json`), which is exactly the thing that table's hygiene test
-   * exists to keep OUT of a `ChatSettings` row. See EngineSection.ts's
-   * header for the whole reasoning. One instance, mounted on both render
-   * paths below, so the key field's reveal/testing state survives a
-   * search-driven re-render on 1.13 the way any other row's state would. */
   private readonly engineSection: EngineSettingsSection;
-  /** Voice calls (0.19): the switch, the ElevenLabs key, the agent, the voices. Kept in voice.json and the keychain, not in a ChatSettings row. */
   private readonly voiceSection: VoiceSettingsSection;
   private readonly connectorsSection: ConnectorsSection;
+  private readonly keysSection: KeysSection;
+  private readonly linearSection: LinearInboxSection;
+  private readonly phoneSection: PhoneSettingsSection;
 
   constructor(app: App, private readonly plugin: IcorChatPlugin) {
     super(app, plugin);
-    this.engineSection = new EngineSettingsSection(app);
+    this.engineSection = new EngineSettingsSection(app, {
+      detections: () => plugin.detections,
+      authSource: () => plugin.authSource(),
+      signInFailed: () => plugin.signInFailed,
+      subscriptionFound: () => plugin.detectedProviders().some((p) => plugin.detections[p.id]?.signedIn !== false),
+      pairedWith: () => plugin.phoneClient?.host()?.name ?? null,
+      installPage: () => providerFor('claude')?.installation.page ?? 'https://claude.com/claude-code',
+      install: () => plugin.installRuntime('claude'),
+      signIn: () => plugin.signInRuntime(),
+      recheck: () => plugin.refreshDetections(),
+      usageRows: () => plugin.usage.rows(),
+      redraw: () => this.redraw(),
+    });
     this.voiceSection = new VoiceSettingsSection(plugin);
     this.connectorsSection = new ConnectorsSection(plugin);
+    this.keysSection = new KeysSection(plugin);
+    this.linearSection = new LinearInboxSection(plugin);
+    this.phoneSection = new PhoneSettingsSection(plugin);
   }
 
   private input(): DefinitionInput {
     return {
       settings: this.plugin.settings,
-      catalog: this.plugin.modelCatalog,
+      catalog: this.plugin.settingsModelCatalog,
       defaultArchiveFolder: this.plugin.defaultArchiveFolder(),
       providers: availableProviders().map((p) => ({ id: p.id, displayName: p.displayName })),
       detections: this.plugin.detections,
@@ -71,280 +83,193 @@ export class ChatSettingsTab extends PluginSettingTab {
     };
   }
 
-  /* Both render paths end here when the settings window closes. The pasted
-     key's draft lives in `engineSection`, not in the DOM Obsidian tears down,
-     so it is cleared by hand (Vex A-2, 0.13.0). */
+  /** While the page is open: draw it again when a detection run finishes (Codex found, Claude Code installed). */
+  private offDetections: (() => void) | null = null;
+
   override hide(): void {
+    this.offDetections?.();
+    this.offDetections = null;
     this.engineSection.discardDraft();
     this.voiceSection.discard();
+    this.phoneSection.discard();
     super.hide();
   }
 
   /* ------------------------------------------------ 1.13: declarative */
 
+  /** Obsidian 1.13 and newer: the page, and every setting beside it for the settings search (kit 1.1.4). In the tab
+   *  only the page shows; a search result is Obsidian's own row, read and written through the setters below. */
   override getSettingDefinitions(): Definitions {
-    return [this.engineGroup(), ...settingDefinitions(this.input()).map((group) => this.toGroup(group)), this.voiceGroup(), this.connectorsGroup()];
+    return searchableSettings(this, {
+      name: PLUGIN_TITLE,
+      draw: (el: HTMLElement) => this.drawPage(el),
+      rows: searchRows(this.input(), Platform.isDesktopApp),
+    }) as Definitions;
   }
 
-  /**
-   * The one group `definitions.ts` never carries, because it is Obsidian-
-   * dependent, stateful, and writes somewhere other than `data.json` - see
-   * `EngineSection.ts`'s header. Built as a single `render`-only item, the
-   * same escape hatch a note item already uses (`toItem`'s `isNote` branch)
-   * to take over `setting.settingEl`'s DOM wholesale rather than being
-   * bound to one `ControlSpec`.
-   */
-  private engineGroup(): Group {
-    return {
-      type: 'group',
-      heading: '00 · AI engine on this device',
-      cls: 'aic-settings-group',
-      items: [
-        {
-          name: '',
-          render: (setting: Setting) => {
-            setting.setName('');
-            setting.settingEl.addClass('aic-settings-engine-host');
-            this.engineSection.render(setting.settingEl);
-          },
-        },
-      ],
-    };
-  }
-
-  /** Connectors (0.42.0): what the bots have, and adding one with its key. */
-  private connectorsGroup(): Group {
-    return {
-      type: 'group',
-      heading: '05 · Connectors',
-      cls: 'aic-settings-group',
-      items: [
-        {
-          name: '',
-          render: (setting: Setting) => {
-            setting.setName('');
-            setting.settingEl.addClass('aic-settings-engine-host', 'aic-settings-voice-host');
-            this.connectorsSection.render(setting.settingEl);
-          },
-        },
-      ],
-    };
-  }
-
-  /** Voice calls, last: optional, and its own class like the engine group. */
-  private voiceGroup(): Group {
-    return {
-      type: 'group',
-      heading: '04 · Voice calls',
-      cls: 'aic-settings-group',
-      items: [
-        {
-          name: '',
-          render: (setting: Setting) => {
-            setting.setName('');
-            // Its own rows stack inside this one item, so the item is a block, not Obsidian's flex row.
-            setting.settingEl.addClass('aic-settings-engine-host', 'aic-settings-voice-host');
-            this.voiceSection.render(setting.settingEl);
-          },
-        },
-      ],
-    };
-  }
-
-  private toGroup(group: GroupDefinition): Group {
-    return {
-      type: 'group' as const,
-      heading: `${group.index} · ${group.heading}`,
-      cls: 'aic-settings-group',
-      items: group.items.map((item) => this.toItem(item)),
-    };
-  }
-
-  private toItem(item: ItemDefinition): GroupItem {
-    if (isAction(item)) {
-      return {
-        name: item.name,
-        desc: item.desc,
-        render: (setting: Setting) => this.renderActions(setting, item),
-      };
-    }
-    if (isNote(item)) {
-      const text = item.desc;
-      return {
-        name: item.name,
-        desc: text,
-        render: (setting: Setting) => {
-          setting.setName('');
-          setting.settingEl.addClass('aic-settings-note');
-          setting.descEl.setText(text);
-        },
-      };
-    }
-    const c = item.control;
-    /* A folder field has no declarative control in 1.13, so it renders
-       itself, exactly as on the fallback path, and saves through the same
-       `saveSettings` the framework's own controls go through. */
-    if (c.type === 'folder') {
-      return {
-        name: item.name,
-        desc: item.desc,
-        render: (setting: Setting) => {
-          setting.setName(item.name);
-          if (item.desc) setting.setDesc(item.desc);
-          this.bindFolder(setting, c);
-        },
-      };
-    }
-    const control =
-      c.type === 'number'
-        ? { ...c, validate: validateRetention }
-        : c;
-    return { name: item.name, desc: item.desc, control };
-  }
-
-  /* The framework reads and writes through these on 1.13. `saveSettings`
-     rather than `saveData`, because saving also repaints the readout strip in
-     every open pane: a fact switched on here has to appear without another
-     message being sent, and that repaint lives in saveSettings. */
   override getControlValue(key: string): unknown {
-    return this.record()[key];
+    const v = (this.plugin.settings as unknown as Record<string, string | number | boolean | undefined>)[key];
+    // Days to keep is a number on disk and a choice in the search result.
+    return key === 'archiveRetentionDays' ? String(typeof v === 'number' ? v : 0) : v;
   }
 
-  /* Every ChatSettings value is a string, a number or a boolean, and typing the
-     record that way is what makes `String(...)` below honest: there is no
-     object here to stringify into '[object Object]'. */
-  private record(): Record<string, string | number | boolean> {
-    return this.plugin.settings as unknown as Record<string, string | number | boolean>;
-  }
-
+  /** One setting, from the page or a search result: stored, then saved (which repaints every open chat). */
   override async setControlValue(key: string, value: unknown): Promise<void> {
-    Object.assign(this.plugin.settings, { [key]: value });
+    const v = key === 'archiveRetentionDays' ? Math.max(0, Math.trunc(Number(value)) || 0) : value;
+    Object.assign(this.plugin.settings, { [key]: v });
     await this.plugin.saveSettings();
-    /* The archive-folder description names the layout's default, and a layout
-       change makes it stale until the tab is next opened. The 1.13 answer is
-       `this.update()`, and it is deliberately NOT called: `update` is
-       @since 1.13.0, the floor is 1.7.2, and the API lint convicts the call
-       against that floor - rightly, a floor is a promise. `getSettingDefinitions`
-       is re-run on every open, so the text catches up the next time the tab is
-       shown. A stale description for one open beats a false floor. */
   }
 
   /* ----------------------------------------- < 1.13: imperative fallback */
 
   override display(): void {
-    const { containerEl } = this;
-    containerEl.empty();
-    containerEl.addClass('aic-settings');
-    containerEl.setAttr(INK_PLUGIN_ATTR, INK_PLUGIN_NAME);
-    const engineHead = containerEl.createDiv({ cls: 'aic-settings-section' });
-    engineHead.createSpan({ cls: 'aic-settings-index', text: '00' });
-    engineHead.createSpan({ cls: 'aic-settings-name', text: 'AI engine on this device' });
-    this.engineSection.render(containerEl.createDiv({ cls: 'aic-settings-engine-host' }));
-    for (const group of settingDefinitions(this.input())) {
-      const head = containerEl.createDiv({ cls: 'aic-settings-section' });
-      head.createSpan({ cls: 'aic-settings-index', text: group.index });
-      head.createSpan({ cls: 'aic-settings-name', text: group.heading });
-      for (const item of group.items) this.renderItem(containerEl, item);
-    }
-    const voiceHead = containerEl.createDiv({ cls: 'aic-settings-section' });
-    voiceHead.createSpan({ cls: 'aic-settings-index', text: '04' });
-    voiceHead.createSpan({ cls: 'aic-settings-name', text: 'VOICE CALLS' });
-    this.voiceSection.render(containerEl.createDiv({ cls: 'aic-settings-engine-host' }));
-    const connHead = containerEl.createDiv({ cls: 'aic-settings-section' });
-    connHead.createSpan({ cls: 'aic-settings-index', text: '05' });
-    connHead.createSpan({ cls: 'aic-settings-name', text: 'CONNECTORS' });
-    this.connectorsSection.render(containerEl.createDiv({ cls: 'aic-settings-engine-host' }));
+    this.containerEl.empty();
+    this.drawPage(this.containerEl);
   }
 
-  private renderItem(parent: HTMLElement, item: ItemDefinition): void {
-    if (isNote(item)) {
-      parent.createDiv({ cls: 'aic-settings-note', text: item.desc });
-      return;
-    }
-    if (isAction(item)) {
-      this.renderActions(new Setting(parent).setName(item.name).setDesc(item.desc), item);
-      return;
-    }
-    const row = new Setting(parent).setName(item.name);
-    if (item.desc) row.setDesc(item.desc);
-    this.bind(row, item.control);
+  /** The page again, in place: Obsidian's rows for the search (1.13+) stay where they are. */
+  private redraw(): void {
+    const root = this.containerEl;
+    if (!root.isConnected) return;
+    Array.from(root.children).find((c) => c.classList.contains('ik-set'))?.remove();
+    this.drawPage(root);
   }
 
-  /* The buttons of an install row. `install` never installs: it hands the
-     vendor's line over (see provider/install.ts); `recheck` reruns detection
-     and repaints, so a runtime installed a minute ago is found without a
-     restart. The 1.13 declarative path cannot repaint through `update()`
-     (below the floor), so the fallback tab is re-displayed and the 1.13 tab
-     asks the member to reopen it. */
-  private renderActions(setting: Setting, item: ActionDefinition): void {
-    setting.settingEl.addClass('aic-settings-actions');
-    for (const action of item.actions) {
-      setting.addButton((b) => {
-        b.setButtonText(action.label).setIcon(action.icon);
-        if (action.run === 'install') b.setCta();
-        b.onClick(() => void this.runAction(action));
-      });
+  /* --------------------------------------------------------------- the page */
+
+  /** The page, into the tab. Never empties it: on Obsidian 1.13+ the search's own rows are there too. */
+  private drawPage(root: HTMLElement): void {
+    this.phoneSection.discard();
+    this.voiceSection.discard();
+    /* What detection found decides the engine block, the Codex chip and "Engine for new chats". Detection runs on its
+       own; a page drawn before it finished showed neither until it was opened again (1.7.4). */
+    this.offDetections?.();
+    this.offDetections = this.plugin.onDetections(() => this.redraw());
+    root.addClass('aic-settings');
+    const page = settingsPage(root, PLUGIN_ID);
+    page.setAttr(INK_PLUGIN_ATTR, INK_PLUGIN_NAME);
+    const input = this.input();
+    const groups = new Map(settingDefinitions(input).map((g) => [g.id, g] as [GroupId, GroupDefinition]));
+    const rows = (id: GroupId, into: HTMLElement) => { for (const item of groups.get(id)?.items ?? []) if (item.shown !== false) this.row(into, item); };
+
+    const terminal = this.terminalDep();
+    header(page, {
+      title: PLUGIN_TITLE, lede: PLUGIN_LEDE, icon: 'bot', place: 'var(--ik-place-refine, var(--color-orange))',
+      version: this.plugin.manifest.version, links: HEADER_LINKS,
+      ...(terminal ? { deps: [terminal] } : {}),
+    });
+
+    // Start here: the engine block, then the choices that change every answer
+    const start = group(page, { name: 'Start here' });
+    const engineHost = start.el.createDiv({ cls: 'aic-set-engine' });
+    start.el.insertBefore(engineHost, start.body);
+    this.engineSection.renderBlock(engineHost);
+    rows('start', start.body);
+
+    const talk = group(page, { name: groups.get('conversations')?.heading ?? 'Conversations' });
+    /* The Web viewer note goes under the browser row itself, drawn right after it: since 1.8.0-test.12 that row is no
+       longer the group's last (Claude in Chrome follows), and the note sat under the wrong setting (1.8.0-test.12.1). */
+    for (const item of groups.get('conversations')?.items ?? []) {
+      if (item.shown === false) continue;
+      this.row(talk.body, item);
+      if ('key' in item.control && item.control.key === 'webBrowser') this.browserWarning(talk.body, input);
     }
+
+    const bots = group(page, { name: groups.get('bots')?.heading ?? 'Bots' });
+    rows('bots', bots.body);
+
+    const phone = group(page, { name: groups.get('phone')?.heading ?? 'Phone' });
+    if (Platform.isDesktopApp) rows('phone', phone.body);
+    const away = page.createDiv({ cls: 'aic-set-away' });
+    this.phoneSection.render(phone.body, away);
+    if (!phone.body.childElementCount || !phone.body.querySelector('.setting-item')) phone.el.remove();
+
+    this.voiceSection.render(page.createDiv({ cls: 'aic-set-voice' }));
+    this.connectorsSection.render(page.createDiv({ cls: 'aic-set-connectors' }));
+    this.keysSection.render(page.createDiv({ cls: 'aic-set-keys' }));
+    this.linearSection.render(page.createDiv({ cls: 'aic-set-linear' }));
+
+    const saved = group(page, { name: groups.get('saved')?.heading ?? 'Saved conversations' });
+    rows('saved', saved.body);
+
+    // Advanced, folded and last
+    const adv = advanced(page, { pluginId: PLUGIN_ID, sub: 'Programs, permissions, folders and keys' });
+    for (const id of ['adv-programs', 'adv-permissions', 'adv-folders'] as const) {
+      const g = groups.get(id);
+      if (!g || (id === 'adv-programs' && !Platform.isDesktopApp)) continue;
+      rows(id, group(adv.body, { name: g.heading }).body);
+    }
+    this.engineSection.renderAdvanced(adv.body);
+    this.phoneSection.renderAdvanced(adv.body);
   }
 
-  private async runAction(action: ActionDefinition['actions'][number]): Promise<void> {
-    const provider = availableProviders().find((p) => p.id === action.provider);
-    if (!provider) return;
-    if (action.run === 'install') {
-      await offerInstall(this.app, provider, this.plugin.vaultPath);
-      return;
-    }
-    if (action.run === 'page') {
-      window.open(provider.installation.page, '_blank');
-      return;
-    }
-    await this.plugin.refreshDetections();
-    const found = this.plugin.detections[action.provider]?.found === true;
-    new Notice(found ? `${provider.displayName} found. Reopen the settings tab to see it.` : `${provider.displayName} is still not found.`);
-    this.display();
+  /** ICOR Terminal, when installed: Continue chats on your phone and Install type their line into it. */
+  private terminalDep(): { name: string; on: boolean; turnOn?: () => unknown } | null {
+    const plugins = (this.app as App & { plugins?: { manifests?: Record<string, unknown>; enabledPlugins?: Set<string>; enablePluginAndSave?: (id: string) => Promise<unknown> } }).plugins;
+    if (!plugins?.manifests?.[TERMINAL_ID]) return null;
+    const on = plugins.enabledPlugins?.has(TERMINAL_ID) === true;
+    return { name: 'ICOR Terminal', on, turnOn: async () => { await plugins.enablePluginAndSave?.(TERMINAL_ID); this.redraw(); } };
   }
 
-  private bindFolder(row: Setting, c: Extract<ControlSpec, { type: 'folder' }>): void {
-    addFolderPicker(this.app, row, String(this.record()[c.key] ?? ''), c.placeholder, (path) => {
-      Object.assign(this.plugin.settings, { [c.key]: path });
-      void this.plugin.saveSettings();
+  /** Obsidian's Web viewer is off: say so under the browser row (the last row drawn when this is called), with the button that turns it on (H9). */
+  private browserWarning(body: HTMLElement, input: DefinitionInput): void {
+    if (input.browser?.webViewer !== false) return;
+    const row = body.querySelectorAll('.ik-set-row');
+    const last = row[row.length - 1];
+    const info = last?.querySelector('.setting-item-info');
+    if (!info) return;
+    const warn = info.createDiv({ cls: 'aic-set-warn' });
+    warn.createSpan({ text: 'Obsidian\'s Web viewer is off.' });
+    const b = warn.createEl('button', { cls: 'ik-btn ik-btn--ghost ik-btn--sm', text: 'Turn on Web viewer' });
+    b.addEventListener('click', () => {
+      const core = (this.app as App & { internalPlugins?: { getPluginById?: (id: string) => { enable?: () => unknown } | null; saveConfig?: () => unknown } }).internalPlugins;
+      const viewer = core?.getPluginById?.('webviewer');
+      if (viewer?.enable) {
+        void Promise.resolve(viewer.enable()).then(() => { core?.saveConfig?.(); }).then(() => { this.redraw(); });
+      } else {
+        openObsidianTab(this.app, 'plugins');
+      }
     });
   }
 
-  private bind(row: Setting, c: ControlSpec): void {
-    const settings = this.record();
-    const save = async (value: unknown): Promise<void> => {
-      Object.assign(this.plugin.settings, { [c.key]: value });
-      await this.plugin.saveSettings();
-    };
+  /** One row from the table, on the kit, saving through `saveSettings` (which also repaints every open chat). */
+  private row(into: HTMLElement, item: ControlDefinition): void {
+    const c = item.control;
+    const record = this.plugin.settings as unknown as Record<string, string | number | boolean>;
+    // The same setter as a search result's control, so a change behaves the same from either place.
+    const save = (value: string | number | boolean): Promise<void> => this.setControlValue(c.key, value);
+    const words = { name: item.name, ...(item.sub ? { sub: item.sub } : {}), ...(item.info ? { info: item.info } : {}) };
     switch (c.type) {
       case 'toggle':
-        row.addToggle((t) => t.setValue(settings[c.key] === true).onChange((v) => void save(v)));
+        toggleRow<Setting>(into, { ...words, value: record[c.key] === true, onChange: (v) => save(v) });
         return;
       case 'text':
-        row.addText((t) => {
+        setRow<Setting>(into, words).addText((t) => {
           if (c.placeholder) t.setPlaceholder(c.placeholder);
-          t.setValue(String(settings[c.key] ?? '')).onChange((v) => void save(v));
+          t.inputEl.setAttr('spellcheck', 'false');
+          t.setValue(String(record[c.key] ?? '')).onChange((v) => void save(v));
         });
         return;
-      case 'folder':
-        this.bindFolder(row, c);
-        return;
       case 'textarea':
-        row.addTextArea((t) => t.setValue(String(settings[c.key] ?? '')).onChange((v) => void save(v)));
+        setRow<Setting>(into, { ...words, stack: true }).addTextArea((t) => {
+          t.inputEl.rows = c.rows ?? 3;
+          t.inputEl.setAttr('spellcheck', 'false');
+          t.setValue(String(record[c.key] ?? '')).onChange((v) => void save(v));
+        });
         return;
       case 'dropdown':
-        row.addDropdown((d) => d.addOptions(c.options).setValue(String(settings[c.key] ?? '')).onChange((v) => void save(v)));
+        select(setRow<Setting>(into, words), { label: item.name, options: Object.entries(c.options), value: String(record[c.key] ?? ''), onChange: (v) => save(v) });
         return;
-      case 'number':
-        row.addText((t) =>
-          t.setValue(String(settings[c.key] ?? 0)).onChange((v) => {
-            const n = Number.parseInt(v, 10);
-            void save(validateRetention(n) === undefined ? n : 0);
-          }),
-        );
+      case 'days': {
+        const stored = Number(record[c.key] ?? 0);
+        select(setRow<Setting>(into, words), { label: item.name, options: retentionOptions(Number.isFinite(stored) ? stored : 0), value: String(stored), onChange: (v) => save(Math.max(0, Math.trunc(Number(v)) || 0)) });
         return;
-      default:
+      }
+      case 'folder':
+        folderPicker(setRow<Setting>(into, words), {
+          app: this.app, value: String(record[c.key] ?? ''), defaultValue: '', emptyText: c.placeholder ? `Default: ${c.placeholder.split('/').pop()}` : 'Default',
+          onChange: (p) => save(p),
+        });
         return;
     }
   }

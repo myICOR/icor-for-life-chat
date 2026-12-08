@@ -37,6 +37,8 @@ export const INK_PLUGIN_NAME = 'icor-for-life-chat';
  * find-and-replace. */
 export const VIEW_TYPE_CHAT = 'icor-chat-view';
 export const VIEW_TYPE_SUBAGENT = 'icor-chat-subagent-view';
+/** A group: several bots in one conversation, each answering from its own context (1.8.0-test.3). */
+export const VIEW_TYPE_GROUP = 'icor-chat-group-view';
 /** The Bots tab in the left sidebar, and a bot's details in the right one. */
 export const VIEW_TYPE_BOTS = 'icor-chat-bots-view';
 export const VIEW_TYPE_BOT_DETAILS = 'icor-chat-bot-details-view';
@@ -49,7 +51,7 @@ export const SDK_VERSION = '0.3.226';
 /** Where conversations are saved when the settings name no folder and the vault is not an ICOR for Life vault. */
 export const ARCHIVE_FOLDER_DEFAULT = 'AI Sessions';
 /** The subfolder of an ICOR for Life vault's Databases room that conversations are saved in by default
- * (Tom, 2026-11-26: "if ICOR for Life scaffold is installed, it should be placed in the /databases folder"). */
+ * (feedback, 2026-11-26: "if ICOR for Life scaffold is installed, it should be placed in the /databases folder"). */
 export const ARCHIVE_SUBFOLDER_DATABASES = 'AI Sessions';
 /** Where conversations go in an ICOR for Life vault's AI folder (`09 AI/Conversations`). */
 export const ARCHIVE_SUBFOLDER_AI = 'Conversations';

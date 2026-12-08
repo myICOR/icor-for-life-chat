@@ -10,12 +10,22 @@
  * Independent implementation from a behavioural specification; no code is
  * inherited from any other repository. */
 
+import { nestedKey, parseKey, sessionName } from './bots/sessions';
+import { deleteNeedsConfirm } from './bots/sessionList';
+import type { SessionAction } from './bots/sessionList';
+import { ConfirmModal } from './view/ConfirmModal';
+import { SessionSwitcher } from './view/SessionSwitcher';
 import { CallIsland } from './voice/island';
 import { hangUpAll } from './voice/call';
-import { paintSleepingTabs, registerBotTabIcon, restoreBotTabIcons } from './bots/tabIcon';
-import { botIdOfViewState, extraBotTabs } from './bots/tabs';
-import { FileSystemAdapter, Menu, Notice, Platform, Plugin, TFile, normalizePath } from 'obsidian';
+import { botTabIconId, paintSleepingTabs, registerBotTabIcon, restoreBotTabIcons } from './bots/tabIcon';
+import { botIdOfViewState, botOfKey, extraBotTabs } from './bots/tabs';
+import { FileSystemAdapter, Menu, Notice, Platform, Plugin, TFile, normalizePath, requestUrl } from 'obsidian';
+import { sessionStateOf, statusCounts } from './state/sessionState';
+import { PhoneHost } from './phone/host';
+import { PhoneClient } from './phone/client';
+import { PAIR_ACTION, offerFromParams } from './phone/protocol';
 import type { WorkspaceLeaf } from 'obsidian';
+import { keyLabel } from './view/stream/quotes';
 /* `node:os` is NOT imported at module scope on purpose (2026-09-06, mobile
  * hardening): this file is the plugin's entry point, loaded on every
  * platform including Obsidian mobile, which has no Node runtime at all. A
@@ -24,41 +34,64 @@ import type { WorkspaceLeaf } from 'obsidian';
  * it off the desktop, where `Platform.isDesktopApp` guards it. */
 import { UsageLog } from './usage/store';
 import { ConnectorStore } from './connectors/store';
+import { ApiKeyStore } from './keys/store';
+import { updateGuard, type BreakingChange, type UpdateGuard } from './icor-kit';
+import { isConversationNote, renderHiddenEmbeds } from './view/hiddenEmbeds';
+import { LinearInbox, POLL_MS } from './linear/poller';
+import { MacKeychain, nodeSecurityRunner } from './connectors/macKeychain';
 import { LogoCache } from './connectors/logoCache';
 import { UsageModal } from './usage/view';
-import { BOT_SESSIONS_FILE, INK_PLUGIN_ATTR, INK_PLUGIN_NAME, VIEW_TYPE_BOTS, VIEW_TYPE_BOT_DETAILS, VIEW_TYPE_CHAT, VIEW_TYPE_SUBAGENT } from './constants';
+import { BOT_SESSIONS_FILE, INK_PLUGIN_ATTR, INK_PLUGIN_NAME, VIEW_TYPE_BOTS, VIEW_TYPE_BOT_DETAILS, VIEW_TYPE_CHAT, VIEW_TYPE_GROUP, VIEW_TYPE_SUBAGENT } from './constants';
+import { GroupView } from './view/GroupView';
 import { BotRegistry } from './bots/registry';
+import type { Bot } from './bots/format';
+import { newBotName } from './bots/format';
 import { VoiceService } from './voice/elevenlabs';
-import { BotsView, NewBotModal } from './view/BotsView';
+import { BotsView } from './view/BotsView';
 import { BotDetailsView } from './view/BotDetailsView';
 import { SubagentView } from './view/SubagentView';
 import { SubagentBus } from './state/subagents';
+import { botsNavItem } from './bots/navItem';
+import { contextHost, navChanged as navChangedOf, nameSleepingTabs, type ContextPartHandle } from './icor-kit';
+import { startSessionPart } from './view/SessionPart';
+import type { NavItem } from './icor-kit';
+import { BackgroundRegistry } from './state/background';
 import { ReplyActionRegistry } from './view/actions';
 import type { RenderHost } from './view/stream/StreamRenderer';
 
 import { availableProviders, missingProviderMessage, providerFor, providerMaturity } from './provider/registry';
-import { catalogFor, parseCatalogCache, withCatalog } from './model/catalogCache';
+import { catalogFor, parseCatalogCache, settingsCatalog, withCatalog } from './model/catalogCache';
 import type { CatalogCache } from './model/catalogCache';
 import { needsAdoption } from './view/leafRoute';
 import { providerFromFrontmatter, resumableSessionId } from './archive/resume';
-import { shortAge } from './view/dom';
+import { plainAge } from './view/dom';
+import { recentWithin } from './model/recentSessions';
+import type { RecentRow } from './model/recentSessions';
+import { ConnectAppModal } from './view/ConnectAppModal';
+import type { ConnectStep } from './view/ConnectAppModal';
+import { iconFromInitialize, signIn } from './connectors/oauth';
+import type { Http } from './connectors/oauth';
+import { loopbackRedirector } from './connectors/loopback';
+import { SessionHost } from './view/sessionHost';
 import { ChatView } from './view/ChatView';
+import { friendlyModelName } from './model/format';
 import { routeChatLeaf } from './view/leafRoute';
 import { terminalHoldsSession, terminalLeafFor } from './view/handoff';
 import { ChatSettingsTab } from './settings/SettingsTab';
 import { DEFAULT_SETTINGS, archiveRoot, pathSettingKey, settingsFrom } from './model/settings';
 import { detectAiFolder, detectDatabasesRoom } from './vault/databases';
 import { ARCHIVE_FOLDER_LEGACY, ARCHIVE_SUBFOLDER_DATABASES } from './constants';
-import { offerInstall } from './provider/install';
+import { offerConnectorSignIn, offerInstall, offerSignIn } from './provider/install';
 import type { ChatSettings } from './model/settings';
 import type { ModelChoice } from './model/types';
 import type { AuthSource, DetectEnvironment, Detection, Provider, ProviderId } from './provider/types';
+import { isProviderId } from './provider/types';
 import { splitExtraPath } from './provider/extraPath';
 import { artifactEntryPath } from './web/artifact';
 import { openPageInBrowser, openWebLink } from './web/openers';
 import { handoverText } from './archive/handover';
 import { parseHeldSessions } from './remoteControl/held';
-import { OWN_KEY_STORAGE_KEY, effectiveBackend, loadOwnKeySettings, migratePlaintextKeys, secretStorageOf } from './engine';
+import { OWN_KEY_STORAGE_KEY, effectiveBackend, effectiveEngine, loadOwnKeySettings, migratePlaintextKeys, secretStorageOf } from './engine';
 
 /* The file-explorer BLOCK this plugin used to inject above the file tree - a
  * whole panel section, not an icon. It is gone for good; the name survives
@@ -72,13 +105,111 @@ const RETIRED_LAUNCHER_CLASS = 'aic-launcher';
 const RIBBON_SESSION_LIMIT = 6;
 
 /** The launcher's tooltip and its menu's token-carrier class. */
-const INK_RIBBON_TOOLTIP = 'AI chat';
+const INK_RIBBON_TOOLTIP = 'ICOR Agents';
 const RIBBON_MENU_CLASS = 'aic-menu';
 
+/** What AI Chat can do on this device, for other plugins (api.capabilities). */
+export interface SuiteCapabilities {
+  ready: boolean;
+  seesPictures: boolean;
+  engine: 'subscription' | 'own-key' | 'phone';
+}
+
+/** Where the Codex model last picked in the plugin is kept on this computer. */
+const CODEX_MODEL_KEY = 'icor-chat-codex-model';
+
+/** 1.8.0-test.29: set once a Bots tab beside the app navigation was moved to the right sidebar. */
+const BOTS_MOVED_KEY = 'icor-chat-bots-moved-right';
+
+/** The breaking changes of Holista AI's updates, newest last (ICOR kit 1.12.3's update guard). None yet. */
+export const BREAKING_CHANGES: BreakingChange[] = [];
+
 export default class IcorChatPlugin extends Plugin {
+  /** Context's Session part (test.23, ICOR-71). */
+  sessionPart: ContextPartHandle | null = null;
   override settings: ChatSettings = { ...DEFAULT_SETTINGS };
+  /**
+   * THE SUITE'S DOOR IN (1.4.0, the ICOR for Life 3.0 suite contract): other
+   * ICOR plugins, Focus and Canvases first, reach AI Chat here as
+   * `app.plugins.plugins["icor-for-life-chat"].api`. They feature-detect each
+   * method and hide their AI buttons when it is missing; AI Chat needs none
+   * of them. openWith never sends: the person reads the prompt and presses
+   * Send themselves.
+   */
+  readonly api = {
+    version: '1.1',
+    openWith: (opts: { bot?: string; prompt?: string; notes?: string[] }): Promise<boolean> => this.openWith(opts ?? {}),
+    isReady: (): boolean => this.isReady(),
+    /* 1.1 (the suite's consolidation, 2 Dec 2026): what ICOR Ink's "To text"
+       needs, so it stops reaching into this plugin's own methods. */
+    relay: (opts: { prompt: string; notes?: string[]; bot?: string }): Promise<string> => this.relayFromSuite(opts ?? { prompt: '' }),
+    capabilities: (): SuiteCapabilities => this.capabilities(),
+    /* 1.8.0-test.19 (ICOR-67): the Holista AI row and its bots in ICOR Interface's App navigation (bots/navItem.ts);
+       1.8.0-test.22 (ICOR-72): each bot's own face and its sessions, the group rooms, opened in a new tab on ⌘-click. */
+    navItem: (): NavItem | null => (this.bots ? this.navItemNow() : null),
+  };
+  /** The App navigation's item (kit 1.6.1): the bots with their faces and sessions, and the rooms. */
+  private navItemNow(): NavItem {
+    const bots = this.bots;
+    return botsNavItem({
+      bots: bots.bots,
+      activity: (key) => bots.activity.get(key),
+      open: (id) => { if (id) void this.openBot(id); },
+      nestedOf: (bot) => bots.listedNestedOf(bot),
+      groups: bots.groups,
+      membersOf: (group) => bots.membersOf(group),
+      touchedAt: (key) => bots.touchedAt(key),
+      // The still face its tab wears (registered with the bots, bots/tabIcon.ts); a bot with a picture has none.
+      faceIcon: (b) => { const bot = bots.byId(b.id); return bot ? botTabIconId(bot) : null; },
+      faceSrc: (b) => {
+        const bot = bots.byId(b.id);
+        const file = bot?.avatar ? this.app.vault.getAbstractFileByPath(bot.avatar) : null;
+        return file instanceof TFile ? this.app.vault.getResourcePath(file) : null;
+      },
+      openNested: (bot, id) => { void this.openNested(bot, id); },
+      openGroup: (id) => { void this.openGroup(id); },
+    });
+  }
+
+  /** A turn here failed because Claude Code is not signed in; cleared by the next good turn or Check again. */
+  signInFailed = false;
   /** One bus per vault: a subagent transcript outlives the chip that opened it. */
   readonly subagents = new SubagentBus();
+  /** Chats at work with no tab showing them (1.8.0-test.7): closing a tab never stops a session. */
+  readonly host = new SessionHost<ChatView>();
+  /* WHAT RUNS IN THE BACKGROUND, per session (1.8.0-test.17, ICOR-57): the "Running" row's list, kept for the plugin's
+     lifetime and written to the plugin's folder, so a reload brings it back (what the reload stopped, as stopped). */
+  readonly background = new BackgroundRegistry(`${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, {
+    read: async () => {
+      const file = this.backgroundFile;
+      return (await this.app.vault.adapter.exists(file)) ? this.app.vault.adapter.read(file) : null;
+    },
+    write: (text) => this.app.vault.adapter.write(this.backgroundFile, text),
+    writeSync: (text) => {
+      if (!Platform.isDesktopApp) throw new Error('no sync write here');
+      const fs = require('node:fs') as typeof import('node:fs');
+      const path = require('node:path') as typeof import('node:path');
+      fs.writeFileSync(path.join(this.vaultPath, this.backgroundFile), text);
+    },
+    later: (fn, ms) => {
+      const t = window.setTimeout(fn, ms);
+      return () => window.clearTimeout(t);
+    },
+  });
+
+  private get backgroundFile(): string {
+    return normalizePath(`${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/background-work.json`);
+  }
+  /** The plugin is going: a view that closes now ends its session instead of being parked. */
+  unloading = false;
+
+  override unload(): void {
+    // Written as it stands before the chats close: what runs now was stopped by this reload, and says so after it.
+    this.background.freeze();
+    this.unloading = true;
+    this.host.releaseAll();
+    super.unload();
+  }
   /* EVERY ACTION A REPLY OFFERS, from one list. The view registers the
      built-ins (copy, insert, save, edit and resend, regenerate); anything
      else registers here and the bar draws them all alike. */
@@ -91,6 +222,10 @@ export default class IcorChatPlugin extends Plugin {
    * `found: false` was looked for and is not there. The two are different
    * answers and the settings tab prints them differently. */
   detections: Partial<Record<ProviderId, Detection>> = {};
+  /** Each runtime's recent sessions as its list answered last (1.8.0-test.33): the launcher menu shows these when a list is slow. */
+  private recentSessions = new Map<string, RecentRow[]>();
+  /** The list asked for and not answered yet, per runtime: a hover and the menu share it (1.8.0-test.33). */
+  private recentLoads = new Map<string, Promise<RecentRow[]>>();
 
   /**
    * The desktop auth truth (`chat-mobile-engine-spec-v1.md` §4), as the LAST
@@ -126,7 +261,7 @@ export default class IcorChatPlugin extends Plugin {
   modelCatalog: ModelChoice[] = [];
 
   /* THE LAST CATALOGUE EACH RUNTIME REPORTED, on disk beside data.json so a
-   * model can be chosen before the first message of a new session (Tom,
+   * model can be chosen before the first message of a new session (feedback,
    * 2026-09-06). Measured data only: written when a session's own catalogue
    * call answers, never seeded. Its own file rather than a setting, because a
    * setting is something the user chose and this is something the runtime
@@ -135,7 +270,7 @@ export default class IcorChatPlugin extends Plugin {
 
   /* THE LAST COMMAND LIST EACH RUNTIME REPORTED (its built-in commands and
    * skills), beside data.json, so "/" lists them before a new tab's session
-   * has said anything (Tom, 2026-11-29: "/ lists nothing"). Measured only:
+   * has said anything (feedback, 2026-11-29: "/ lists nothing"). Measured only:
    * written when a session reports its list, never seeded. */
   private commandCache: Record<string, string[]> = {};
 
@@ -189,14 +324,28 @@ export default class IcorChatPlugin extends Plugin {
   usage!: UsageLog;
   /** The plugin's own connectors and what the last chat saw (src/connectors/). */
   connectors!: ConnectorStore;
+  /** The person's API keys for the bots (Settings → Keys, 1.8.0-test.34, ICOR-81). */
+  keys!: ApiKeyStore;
   /** Connector logos, fetched once from each service's own address (src/connectors/logos.ts). */
   logos!: LogoCache;
+  /** Each Linear-connected bot's own Linear inbox, checked about once a minute (1.8.0-test.14, ICOR-40). */
+  linearInbox!: LinearInbox;
 
   /* VOICE CALLS (src/voice/): the ElevenLabs key, agent and voices. Off
      until switched on in the settings. Set in onload. */
   voice!: VoiceService;
+  /** The phone window (1.1.0): on a computer, what serves its bots to a paired phone; null on a phone. */
+  phoneHost: PhoneHost | null = null;
+  /** The phone window on a phone or tablet: the paired computer; null on a computer. */
+  phoneClient: PhoneClient | null = null;
+  /** The ICOR kit's update guard (kit 1.12.3): a breaking update waits for the person's OK. */
+  guard!: UpdateGuard;
 
   override async onload(): Promise<void> {
+    /* THE UPDATE GUARD (ICOR kit 1.12.3, 1.8.0-test.34): before anything reads or writes, it reads the last version
+       that ran. A breaking update waits for the person's OK, with a backup first; no change is listed yet. */
+    this.guard = updateGuard(this, { changes: BREAKING_CHANGES, views: [VIEW_TYPE_CHAT, VIEW_TYPE_GROUP, VIEW_TYPE_BOTS, VIEW_TYPE_BOT_DETAILS] });
+    await this.guard.check();
     // A call window an earlier copy of AI Chat left on screen goes first.
     CallIsland.sweep();
     // Before the layout comes back: a bot's tab that is not loaded yet draws its face from these.
@@ -226,17 +375,43 @@ export default class IcorChatPlugin extends Plugin {
     }
     void this.refreshDetections();
 
-    this.connectors = new ConnectorStore(this.app, normalizePath(`${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/connectors.json`));
-    void this.connectors.load();
+    // A connector's key in Obsidian's keychain, the Mac Keychain, or both (1.8.0-test.13, ICOR-34).
+    this.connectors = new ConnectorStore(this.app, normalizePath(`${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/connectors.json`), new MacKeychain(nodeSecurityRunner(Platform.isMacOS, Platform.isDesktopApp)));
+    // The person's API keys (1.8.0-test.34, ICOR-81): keys.json beside connectors.json, the keys in Obsidian's keychain.
+    this.keys = new ApiKeyStore(this.app, normalizePath(`${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/keys.json`));
+    void this.keys.load();
+    void this.connectors.load().then(() => {
+      // The connectors' keys are hidden by value too, wherever they would show.
+      this.keys.alsoHide(() => this.connectors.all.map((c) => ({ value: this.connectors.keyForInbox(c.name) ?? '', label: `the key for ${c.name}` })));
+      return this.refreshSignIns();
+    });
+    this.registerEvent(this.connectors.on('changed', () => this.keys.refreshMask()));
+    // A key added, changed or taken from a bot: open chats take it when idle.
+    this.registerEvent(this.keys.on('changed', () => this.pushKeysToChats()));
+    /* A conversation note in reading view shows files from hidden folders (`.work/`) as the chat does (1.8.0-test.34,
+       ICOR-84): only in notes of `type: conversation`, every other note is left as Obsidian draws it. */
+    this.registerMarkdownPostProcessor((el, ctx) => {
+      if (isConversationNote(ctx.frontmatter)) renderHiddenEmbeds(el, this.app, ctx.sourcePath, { chat: false });
+    });
+    // A signed-in app's access is renewed before it runs out (1.8.0-test.7).
+    this.registerInterval(window.setInterval(() => void this.refreshSignIns(), 10 * 60_000));
     this.logos = new LogoCache(this.app, normalizePath(`${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/connector-logos.json`));
     this.usage = new UsageLog(this.app, normalizePath(`${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/usage.jsonl`));
+    await this.background.load();
     this.bots = new BotRegistry(this.app, normalizePath(`${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/${BOT_SESSIONS_FILE}`), () => this.archiveFolder());
+    this.linearInbox = this.makeLinearInbox();
     this.voice = new VoiceService(this.app, normalizePath(`${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/voice.json`));
     await this.voice.load();
+    this.setUpPhoneWindow();
     this.registerView(VIEW_TYPE_CHAT, (leaf) => new ChatView(leaf, this));
     this.registerView(VIEW_TYPE_SUBAGENT, (leaf) => new SubagentView(leaf, this));
+    this.registerView(VIEW_TYPE_GROUP, (leaf) => new GroupView(leaf, this));
     this.registerView(VIEW_TYPE_BOTS, (leaf) => new BotsView(leaf, this));
     this.registerView(VIEW_TYPE_BOT_DETAILS, (leaf) => new BotDetailsView(leaf, this));
+    // test.23 (ICOR-71): Context in the right sidebar. Holista AI hosts it only when no other ICOR plugin does, and adds
+    // its Session part (the bot details, beside the bot's chat); the old Bot details tab closes once the part is there
+    contextHost(this);
+    this.sessionPart = startSessionPart(this);
 
     this.addCommand({ id: 'open-bots', name: 'Open bots', callback: () => void this.revealBots() });
     this.addCommand({
@@ -250,9 +425,42 @@ export default class IcorChatPlugin extends Plugin {
       },
     });
     this.addCommand({ id: 'new-bot', name: 'New bot', callback: () => void this.newBotViaLead() });
+    /* SWITCH SESSION (1.8.0-test.24, ICOR-73): the header's switcher from the keyboard, for the bot's chat in front (or
+       the chat tab used last). No default key. */
+    this.addCommand({
+      id: 'switch-session',
+      name: 'Switch session',
+      checkCallback: (checking) => {
+        const view = [this.activeChatView(), ...this.chatViews()].find((v) => v?.heldBotId) ?? null;
+        if (!view) return false;
+        if (!checking) view.openSessionSwitcher();
+        return true;
+      },
+    });
+    /* STOP ALL BOTS (1.8.0-test.18, plan §5): every chat at work stops its turn, in a tab or in the background. No
+       default key; the person may give it one in Obsidian's hotkeys. */
+    this.addCommand({
+      id: 'stop-all-bots',
+      name: 'Stop all bots',
+      checkCallback: (checking) => {
+        const busy = this.chatViews().filter((v) => v.isBusy);
+        if (!busy.length) return false;
+        if (!checking) {
+          for (const v of busy) v.stopTurn();
+          new Notice(busy.length === 1 ? 'Stopped 1 bot.' : `Stopped ${busy.length} bots.`);
+        }
+        return true;
+      },
+    });
     this.addCommand({ id: 'open-artifact', name: 'Open artifact', callback: () => void this.openArtifact() });
     this.addCommand({ id: 'show-usage', name: 'Show usage this week', callback: () => this.showUsage() });
-    this.addCommand({ id: 'new-bot-form', name: 'New bot from a form', callback: () => new NewBotModal(this).open() });
+    /* NO DIALOG FIRST (1.8.0-test.27, ICOR-77): the form went; a blank bot is made at once and named in its chat's head. */
+    this.addCommand({ id: 'new-blank-bot', name: 'New blank bot', callback: () => void this.newBot() });
+    this.addCommand({
+      id: 'new-group',
+      name: 'New group',
+      callback: () => void this.newGroup([this.activeChatView(), ...this.chatViews()].find((v) => v?.bot)?.bot?.id ?? null),
+    });
     this.addCommand({
       id: 'talk-to-lead',
       name: 'Talk to the lead bot',
@@ -270,9 +478,24 @@ export default class IcorChatPlugin extends Plugin {
       callback: () => void this.openChat(),
     });
 
+    /* QUOTE THE SELECTED WORDS (1.8.0-test.11): words selected in a bot's answer go to the top of the message box as
+       a quote. A command, so it can be rebound in Obsidian's Hotkeys; its default is a key Obsidian and macOS leave
+       free (⌥⌘Q; ⌘⇧Q is the Mac's own Log Out). Offered only while words in an answer are selected. */
+    this.addCommand({
+      id: 'quote-selection',
+      name: 'Quote the selected words in your message',
+      hotkeys: [{ modifiers: ['Mod', 'Alt'], key: 'Q' }],
+      checkCallback: (checking) => {
+        const view = this.quotableChat();
+        if (!view) return false;
+        if (!checking) view.quoteSelection();
+        return true;
+      },
+    });
+
     /* THE HAND-OFF TO THE TERMINAL (contract: icor-terminal/docs/handoff.md).
        Enabled only when the active chat can be handed over; the reason it
-       cannot is on the header action's own label. Renamed 2026-09-07 (Tom):
+       cannot is on the header action's own label. Renamed 2026-09-07 (feedback):
        the id, and every hotkey bound to it, is unchanged - only the palette
        words moved to match the other two hand-off commands below. */
     this.addCommand({
@@ -287,7 +510,7 @@ export default class IcorChatPlugin extends Plugin {
     });
 
     /* THE HAND-OFF TO REMOTE CONTROL, its two directions as two commands
-       (Tom, 2026-09-07, sidebar fix step 2): a sidebar hides the header icon
+       (feedback, 2026-09-07, sidebar fix step 2): a sidebar hides the header icon
        that offers either one, so a keyboard user needs a path that never
        depended on seeing it. Same eligibility the header icon and the pane
        menu read - `canContinueOnPhoneNow()` / `isHandedOffToPhone()` wrap the
@@ -372,7 +595,7 @@ export default class IcorChatPlugin extends Plugin {
     /* ONE VISIBLE ENTRY POINT: OBSIDIAN'S OWN RIBBON.
      *
      * The ribbon is Obsidian's place for a plugin entry, and since 0.17.2 it
-     * is this plugin's only one (Tom, 2026-11-23): the icon that also sat in
+     * is this plugin's only one (feedback, 2026-11-23): the icon that also sat in
      * the file explorer's tool-button row is gone, and a member reorders or
      * hides the robot in Settings, Appearance, Ribbon menu like any other
      * plugin's icon. It is not the only route: `open-chat` is a command, so
@@ -380,6 +603,9 @@ export default class IcorChatPlugin extends Plugin {
      * the icon on unload. */
     const ribbon = this.addRibbonIcon('bot', INK_RIBBON_TOOLTIP, (evt) =>
       void this.openLauncherMenu({ x: evt.clientX, y: evt.clientY }));
+    /* 1.8.0-test.33: a pointer on its way to the robot asks for the recent sessions, so a slow list (Codex) has
+       answered by the click and the menu shows it fresh. One question per runtime at a time; the answers only land in the cache. */
+    this.registerDomEvent(ribbon, 'pointerenter', () => this.warmRecentSessions());
     /* How many bots wait on the person (0.37.0, "2 need you"): a small count
        on the robot, so it shows from anywhere in Obsidian. */
     const paintRibbon = () => {
@@ -391,16 +617,70 @@ export default class IcorChatPlugin extends Plugin {
     };
     this.registerEvent(this.bots.on('activity', paintRibbon));
     this.registerEvent(this.bots.on('changed', paintRibbon));
+    /* The App navigation's bot rows follow (1.8.0-test.19, the nav contract): one event per change, after the paint. */
+    const navChanged = () => navChangedOf(this.app, this.manifest.id);
+    this.registerEvent(this.bots.on('activity', navChanged));
+    this.registerEvent(this.bots.on('changed', navChanged));
+    // 1.8.0-test.22: a new message in a session's notes reorders the navigation's sessions (the newest first).
+    this.registerEvent(this.bots.on('touched', navChanged));
+    /* THE STATUS BAR COUNT (1.8.0-test.18, plan §5): "1 needs you · 2 working", across every bot, nested session and
+       group; nothing when nothing waits or works. A click opens the Bots tab. Desktop only (a phone has no status bar). */
+    if (Platform.isDesktopApp) {
+      const status = this.addStatusBarItem();
+      status.addClass('aic-status-count', 'mod-clickable');
+      status.setAttr(INK_PLUGIN_ATTR, INK_PLUGIN_NAME);
+      status.addEventListener('click', () => void this.revealBots());
+      const paintStatus = () => {
+        const states = [...(this.bots?.activity.values() ?? [])].map((a) => sessionStateOf(a));
+        const { text, need } = statusCounts(states);
+        status.setText(text);
+        status.toggleClass('is-need', need > 0);
+        status.toggleClass('is-empty', !text);
+        status.setAttr('aria-label', text ? `${text}. Open the bots.` : '');
+      };
+      this.registerEvent(this.bots.on('activity', paintStatus));
+      this.registerEvent(this.bots.on('changed', paintStatus));
+      paintStatus();
+    }
 
     // An in-place upgrade from a build that injected into the file tree
     // leaves its node behind, and its stylesheet is gone.
     this.app.workspace.onLayoutReady(() => {
       this.sweepRetiredLauncher();
-      void this.startBots();
+      void this.bringPanesOutOfDrawers().then(() => this.startBots()).then(() => this.startLinearInbox());
     });
   }
 
+  /**
+   * ON A PHONE, A CHAT OR A BOT'S DETAILS SAVED IN A SIDEBAR MOVES TO A TAB.
+   * paneLeaf and botLeaf open new ones full screen there, but a layout saved
+   * by an earlier build (or synced from a computer) still holds chats in the
+   * right drawer, and revealing one would bring the drawer and its strip of
+   * note back. Each is moved once, at layout-ready, before anything has run
+   * in it: its view state goes to a new main tab and the drawer leaf closes
+   * first, so no session ever has two panes. The Bots tab stays in the left
+   * drawer: it is a navigator, like Files.
+   */
+  private async bringPanesOutOfDrawers(): Promise<void> {
+    if (!Platform.isPhone) return;
+    const ws = this.app.workspace;
+    for (const type of [VIEW_TYPE_CHAT, VIEW_TYPE_BOT_DETAILS]) {
+      for (const leaf of ws.getLeavesOfType(type)) {
+        if (leaf.getRoot() === ws.rootSplit) continue;
+        const state = leaf.getViewState();
+        leaf.detach();
+        await ws.getLeaf('tab').setViewState({ ...state, active: false });
+      }
+    }
+  }
+
   override onunload(): void {
+    SessionSwitcher.closeAny();
+    for (const trash of [...this.pendingTrash]) void trash();
+    this.background.freeze();
+    this.unloading = true;
+    this.host.releaseAll();
+    void this.phoneHost?.stop();
     // No call outlives AI Chat: the chats hang up as they close, and this catches any call or call window left.
     hangUpAll();
     CallIsland.sweep();
@@ -411,9 +691,113 @@ export default class IcorChatPlugin extends Plugin {
     document.body.removeClass('aic-faces-outline', 'aic-faces-light', 'aic-faces-shadow');
   }
 
+  /* ------------------------------------------------------- connected apps */
+
+  /** HTTP for the sign-in, through Obsidian (no browser CORS in the way). */
+  private readonly oauthHttp: Http = async (req) => {
+    const r = await requestUrl({ url: req.url, method: req.method, ...(req.headers ? { headers: req.headers } : {}), ...(req.body !== undefined ? { body: req.body } : {}), throw: false });
+    let text = '';
+    try {
+      text = r.text;
+    } catch {
+      text = '';
+    }
+    return { status: r.status, headers: r.headers, text };
+  };
+
+  /** "Connect an app", from a chat's button or its + menu (1.8.0-test.7). */
+  openConnectApp(): void {
+    new ConnectAppModal(this.app, (name, url, onStep) => this.connectApp(name, url, onStep), (url) => this.connectors.all.some((c) => c.url === url && c.auth === 'oauth')).open();
+  }
+
+  /**
+   * Sign in to an app's MCP server and add it for every bot (connectors/oauth.ts).
+   * The tokens go into the keychain only. Returns a problem in words, or null.
+   */
+  async connectApp(name: string, url: string, onStep: (step: ConnectStep) => void): Promise<string | null> {
+    if (!Platform.isDesktopApp) return 'Signing in to an app works on a computer. Connect it there; your phone uses the same chats.';
+    try {
+      const redirector = await loopbackRedirector();
+      const grant = await signIn({
+        http: this.oauthHttp,
+        serverUrl: url,
+        redirector,
+        openBrowser: (address) => window.open(address),
+        onStep,
+      });
+      onStep('icon');
+      const icon = await this.serverIcon(url, grant.tokens.access_token);
+      const taken = this.connectors.all.filter((c) => c.url !== url).map((c) => c.name);
+      let unique = name;
+      for (let n = 2; taken.includes(unique); n += 1) unique = `${name} ${n}`;
+      const problem = await this.connectors.addSignedIn({ name: unique, kind: 'http', url, key: { place: 'bearer' }, addedAt: Date.now(), auth: 'oauth', ...(icon ? { icon } : {}) }, grant);
+      if (problem) return problem;
+      await this.pushConnectorsToChats();
+      return null;
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  /** The server's own icon from its answer to initialize: a data URL as it is, an https icon on its own site fetched once now. */
+  private async serverIcon(url: string, token: string): Promise<string | null> {
+    try {
+      const res = await this.oauthHttp({
+        url, method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'ICOR Agents', version: this.manifest.version } } }),
+      });
+      const src = iconFromInitialize(res.text);
+      if (!src) return null;
+      if (src.startsWith('data:image/')) return src;
+      if (new URL(src).hostname !== new URL(url).hostname) return null;
+      const img = await requestUrl({ url: src, method: 'GET', throw: false });
+      const type = (img.headers['content-type'] ?? '').split(';')[0]!.trim();
+      if (img.status !== 200 || !/^image\//.test(type) || img.arrayBuffer.byteLength > 200_000) return null;
+      const bytes = new Uint8Array(img.arrayBuffer);
+      let bin = '';
+      for (const b of bytes) bin += String.fromCharCode(b);
+      return `data:${type};base64,${btoa(bin)}`;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Every chat view there is: the ones in tabs and the ones at work in the background (1.8.0-test.18). */
+  chatViews(): ChatView[] {
+    const views = new Set<ChatView>();
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_CHAT)) if (leaf.view instanceof ChatView) views.add(leaf.view);
+    for (const key of this.host.keys()) {
+      const v = this.host.peek(key);
+      if (v) views.add(v);
+    }
+    return [...views];
+  }
+
+  /** Every running chat takes the connectors as they are now (Claude Code at once; Codex from its next chat). */
+  async pushConnectorsToChats(): Promise<void> {
+    for (const v of this.chatViews()) await v.refreshConnectors();
+  }
+
+  /** A key added, changed or taken from a bot: each open chat takes it into its process when it is idle (ICOR-81). */
+  pushKeysToChats(): void {
+    for (const v of this.chatViews()) v.refreshKeys();
+  }
+
+  private async refreshSignIns(): Promise<void> {
+    if (!this.connectors.all.some((c) => c.auth === 'oauth')) return;
+    const { failed, renewed } = await this.connectors.refreshSignIns(this.oauthHttp);
+    if (failed.length) new Notice(`Sign in to ${failed.join(', ')} again: the access ran out (Connect an app, in a chat's + menu).`);
+    if (renewed) await this.pushConnectorsToChats();
+  }
+
   /** The week's usage, all bots (0.38.0). */
   showUsage(): void {
-    new UsageModal(this.app, () => this.usage.rows(), (id) => this.bots.byId(id)?.name ?? id).open();
+    const limits = (): { dailyUsd: number; monthlyUsd: number } => {
+      const s = loadOwnKeySettings(this.app);
+      return { dailyUsd: s.dailyLimitUsd, monthlyUsd: s.monthlyLimitUsd };
+    };
+    new UsageModal(this.app, () => this.usage.rows(), (id) => this.bots.byId(id)?.name ?? id, limits).open();
   }
 
   /** Filled or outline faces and their light and shadow, everywhere at once (faces, tab icons, settings): one class on the body the styles read. */
@@ -422,6 +806,8 @@ export default class IcorChatPlugin extends Plugin {
     body.toggleClass('aic-faces-outline', s.botFaceLook === 'outline');
     body.toggleClass('aic-faces-light', s.botFaceLight);
     body.toggleClass('aic-faces-shadow', s.botFaceShadow);
+    // Simple mode hides the working steps by a class, so switching back shows every one of them, live and replayed (1.8.0-test.7).
+    body.toggleClass('aic-simple', s.simpleMode === true);
   }
 
   private sweepRetiredLauncher(): void {
@@ -436,7 +822,32 @@ export default class IcorChatPlugin extends Plugin {
    * default until it has a setting of its own.
    */
   modelFor(provider: ProviderId): string {
-    return provider === 'claude' ? this.settings.model : '';
+    if (provider === 'claude') return this.settings.model;
+    /* A NEW CODEX SESSION STARTS ON A MODEL THE PERSON'S PLAN HAS (1.8.0-test.4): the one last picked in the plugin,
+       else the first of the list Codex itself reported (model-catalog.json), never Codex's own default from its config
+       file, which may not be on the plan (gpt-6.1-sol was not, on ChatGPT). */
+    const picked = this.app.loadLocalStorage(CODEX_MODEL_KEY) as unknown;
+    const listed = catalogFor(this.catalogCache, 'codex') ?? [];
+    if (typeof picked === 'string' && picked && (listed.length === 0 || listed.some((m) => m.value === picked))) return picked;
+    return listed[0]?.value ?? '';
+  }
+
+  /** The model a new session on this app starts on, in words ("GPT-6-Luna", "Opus 5.5"); null when it is the app's own default. */
+  modelNameFor(provider: ProviderId): string | null {
+    const id = this.modelFor(provider);
+    if (!id || id === 'default') return null;
+    return this.modelLabel(provider, id);
+  }
+
+  /** A model id in words, from the app's own list when it has it. */
+  modelLabel(provider: ProviderId, id: string): string {
+    const row = catalogFor(this.catalogCache, provider)?.find((m) => m.value === id);
+    return row?.displayName ?? friendlyModelName(id);
+  }
+
+  /** The person picked a model in a Codex chat: new Codex sessions start on it. */
+  rememberModel(provider: ProviderId, model: string): void {
+    if (provider === 'codex' && model) this.app.saveLocalStorage(CODEX_MODEL_KEY, model);
   }
 
   /* ------------------------------------------------- the catalogue cache */
@@ -454,6 +865,11 @@ export default class IcorChatPlugin extends Plugin {
       // An unreadable cache is an absent cache: the menu waits for the session.
       this.catalogCache = {};
     }
+  }
+
+  /** What the settings tab's Model dropdown offers: live, else the last list on disk. */
+  get settingsModelCatalog(): ModelChoice[] {
+    return settingsCatalog(this.modelCatalog, this.catalogCache);
   }
 
   /** A session reported its runtime's catalogue: keep it for the next pane. */
@@ -554,6 +970,34 @@ export default class IcorChatPlugin extends Plugin {
     await offerInstall(this.app, runtime, this.vaultPath);
   }
 
+  /** Put `claude` in front of the member to sign in (the first-run setup). The plugin never sees the sign-in. */
+  async signInRuntime(): Promise<void> {
+    await offerSignIn(this.app, this.vaultPath);
+  }
+
+  /** Put `claude` in front of the member to sign a connector in or try it again, in Claude Code's own /mcp (1.7.0). */
+  async signInConnector(name: string): Promise<void> {
+    await offerConnectorSignIn(this.app, name, this.vaultPath);
+  }
+
+  /** What the open chats' sessions signed in with: an API key wins (it costs money), then the plan, else unknown (1.7.0). */
+  authSource(): 'subscription' | 'api-key' | 'unknown' {
+    let seen: 'subscription' | 'api-key' | 'unknown' = 'unknown';
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_CHAT)) {
+      const a = (leaf.view as { authSourceNow?: 'subscription' | 'api-key' | 'unknown' }).authSourceNow;
+      if (a === 'api-key') return a;
+      if (a === 'subscription') seen = a;
+    }
+    return seen;
+  }
+
+  /** Called after every detection run: open chats repaint their setup card (1.3.0). */
+  private readonly detectionListeners = new Set<() => void>();
+  onDetections(fn: () => void): () => void {
+    this.detectionListeners.add(fn);
+    return () => this.detectionListeners.delete(fn);
+  }
+
   /** One run without tools on the default engine (a drafted role): its answer, or an error to show. */
   async oneShot(system: string, prompt: string, model?: string): Promise<string> {
     const provider = this.settings.defaultProvider;
@@ -584,6 +1028,17 @@ export default class IcorChatPlugin extends Plugin {
 
   /** Run every runtime's detection and remember the answers. */
   async refreshDetections(): Promise<void> {
+    await this.detectAll();
+    for (const fn of [...this.detectionListeners]) {
+      try {
+        fn();
+      } catch {
+        // A view that cannot repaint is not a reason for detection to fail.
+      }
+    }
+  }
+
+  private async detectAll(): Promise<void> {
     /* Neither runtime can be found on mobile - both spawn a child process,
      * and mobile has no process to spawn - so every id reads honestly "not
      * found" without ever loading the Claude/Codex modules (see the note in
@@ -611,6 +1066,10 @@ export default class IcorChatPlugin extends Plugin {
         }
       }),
     );
+    // Chats opened before the apps were found offer every app found now (1.8.0-test.6: a reloaded chat listed only Claude).
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_CHAT)) {
+      if (leaf.view instanceof ChatView) leaf.view.refreshProviders();
+    }
   }
 
   /** The runtimes detection actually found, Claude first. Never a guess. */
@@ -618,6 +1077,13 @@ export default class IcorChatPlugin extends Plugin {
     return availableProviders()
       .filter((p) => this.detections[p.id]?.found === true)
       .map((p) => ({ id: p.id, displayName: p.displayName, alpha: providerMaturity(p.id) === 'alpha' }));
+  }
+
+  /** The apps the plugin supports that were not found here, each with the reason, for a greyed row. */
+  missingProviders(): Array<{ id: ProviderId; displayName: string; reason: string }> {
+    return availableProviders()
+      .filter((p) => this.detections[p.id] && this.detections[p.id]?.found !== true)
+      .map((p) => ({ id: p.id, displayName: p.displayName, reason: 'not found on this computer' }));
   }
 
   private detectedRuntimes(): Provider[] {
@@ -651,6 +1117,24 @@ export default class IcorChatPlugin extends Plugin {
     const sessionId = resumableSessionId(frontmatter.session_ids);
     if (!sessionId) return null;
     return { sessionId, provider: providerFromFrontmatter(frontmatter.provider) };
+  }
+
+  /** One runtime's recent sessions, asked once at a time (a hover and the menu share the answer under way). */
+  private loadRecent(runtime: Provider): Promise<RecentRow[]> {
+    const store = runtime.store;
+    if (!store) return Promise.resolve([]);
+    const under = this.recentLoads.get(runtime.id);
+    if (under) return under;
+    const load = store.list(this.vaultPath, RIBBON_SESSION_LIMIT).finally(() => this.recentLoads.delete(runtime.id));
+    this.recentLoads.set(runtime.id, load);
+    return load;
+  }
+
+  /** Ask every detected runtime for its recent sessions and keep the answers for the launcher menu (no menu shown). */
+  private warmRecentSessions(): void {
+    for (const runtime of this.detectedRuntimes()) {
+      void this.loadRecent(runtime).then((rows) => this.recentSessions.set(runtime.id, rows), () => undefined);
+    }
   }
 
   /* The launcher menu: start a conversation, or pick up one of the recent
@@ -703,17 +1187,19 @@ export default class IcorChatPlugin extends Plugin {
     }
 
     // Each detected runtime's own record; a protocol without a store offers nothing here.
+    /* 1.8.0-test.33: the menu no longer waits for a slow list (Codex takes about a second): each runtime gets
+       RECENT_WAIT_MS, all at once, and a later answer is kept for the next open (recentWithin). */
     const recent: Array<{ runtime: Provider; sessionId: string; title: string; lastModified: number }> = [];
-    for (const runtime of ordered) {
-      const sessions = (await runtime.store?.list(this.vaultPath, RIBBON_SESSION_LIMIT)) ?? [];
-      for (const s of sessions) recent.push({ runtime, sessionId: s.sessionId, title: s.title, lastModified: s.lastModified });
-    }
+    const lists = await Promise.all(ordered.map((runtime) => (runtime.store ? recentWithin(runtime.id, () => this.loadRecent(runtime), this.recentSessions) : Promise.resolve([]))));
+    ordered.forEach((runtime, i) => {
+      for (const s of lists[i] ?? []) recent.push({ runtime, sessionId: s.sessionId, title: s.title, lastModified: s.lastModified });
+    });
     recent.sort((a, b) => b.lastModified - a.lastModified);
     for (const session of recent.slice(0, RIBBON_SESSION_LIMIT)) {
       const suffix = ordered.length > 1 ? `  ·  ${session.runtime.displayName}` : '';
       menu.addItem((item) =>
         item
-          .setTitle(`${session.title}  ·  ${shortAge(Date.now() - session.lastModified)}${suffix}`)
+          .setTitle(`${session.title}  ·  ${plainAge(Date.now() - session.lastModified)}${suffix}`)
           .setIcon('messages-square')
           .setSection('recent')
           .onClick(() => void this.openChat(session.sessionId, session.runtime.id)),
@@ -804,6 +1290,23 @@ export default class IcorChatPlugin extends Plugin {
    * active one is ambiguous, and an ambiguous command does nothing rather
    * than guessing which conversation leaves the panel.
    */
+  /** The chat whose answer holds the selected words, for the quote command (1.8.0-test.11). */
+  quotableChat(): ChatView | null {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_CHAT)) {
+      if (leaf.view instanceof ChatView && leaf.view.hasQuotableSelection()) return leaf.view;
+    }
+    return null;
+  }
+
+  /** A command's key as it reads on this computer (the person's own binding first, else the default), or null. */
+  commandKey(id: string): string | null {
+    const full = `${this.manifest.id}:${id}`;
+    const hm = (this.app as unknown as { hotkeyManager?: { getHotkeys?: (id: string) => Array<{ modifiers: string[]; key: string }> | undefined; getDefaultHotkeys?: (id: string) => Array<{ modifiers: string[]; key: string }> | undefined } }).hotkeyManager;
+    const own = hm?.getHotkeys?.(full);
+    const keys = own ?? hm?.getDefaultHotkeys?.(full) ?? [];
+    return keyLabel(keys[0] ?? null, Platform.isMacOS);
+  }
+
   handoffCandidate(): ChatView | null {
     const active = this.app.workspace.getActiveViewOfType(ChatView);
     if (active) return active.handoffReason() === null ? active : null;
@@ -874,26 +1377,26 @@ export default class IcorChatPlugin extends Plugin {
   }
 
   /** The ICOR for Life vault's Databases room (`11 Databases`), or null in any other vault. */
-  get databasesRoom(): string | null {
+  get databasesGroup(): string | null {
     return detectDatabasesRoom(this.app);
   }
 
   /** Where conversations are saved right now. */
   archiveFolder(): string {
-    return archiveRoot(this.settings, this.legacyArchiveDetected, this.databasesRoom, detectAiFolder(this.app), this.databasesArchiveExists);
+    return archiveRoot(this.settings, this.legacyArchiveDetected, this.databasesGroup, detectAiFolder(this.app), this.databasesArchiveExists);
   }
 
   /** True when an ICOR for Life vault already saved conversations into `<Databases>/AI Sessions`. */
   private get databasesArchiveExists(): boolean {
-    const databases = this.databasesRoom;
+    const databases = this.databasesGroup;
     return databases !== null && this.app.vault.getAbstractFileByPath(`${databases}/${ARCHIVE_SUBFOLDER_DATABASES}`) !== null;
   }
 
   defaultArchiveFolder(): string {
-    return archiveRoot({ ...this.settings, archiveFolder: '' }, this.legacyArchiveDetected, this.databasesRoom, detectAiFolder(this.app), this.databasesArchiveExists);
+    return archiveRoot({ ...this.settings, archiveFolder: '' }, this.legacyArchiveDetected, this.databasesGroup, detectAiFolder(this.app), this.databasesArchiveExists);
   }
 
-  /* THE CHAT OPENS IN THE RIGHT SIDEBAR, beside the planner tray - Tom,
+  /* THE CHAT OPENS IN THE RIGHT SIDEBAR, beside the planner tray - feedback,
      before his video: "a new ICOR chat session should open as a new tab in the
      right sidepanel, not in the center main area." The route itself (reveal an
      existing pane / resume into an unoccupied one / create on the right) is a
@@ -914,6 +1417,34 @@ export default class IcorChatPlugin extends Plugin {
       return;
     }
     await this.openChat(sessionId, runtime.id);
+  }
+
+  /* ------------------------------------------------------ where panes open */
+
+  /**
+   * A new leaf for a chat or a bot's details. On a computer it is a tab in
+   * the right sidebar (the fallback a split, so a click never lands nowhere).
+   * ON A PHONE IT IS A TAB IN THE MAIN AREA, full screen: Obsidian's phone
+   * sidebar is a drawer that covers five sixths of the screen and leaves the
+   * note behind it showing in a strip at the edge, with its floating buttons
+   * and canvas controls. A chat in that drawer read as a broken screen on
+   * an iPhone (2026-12-01), and a swipe closed it mid-sentence.
+   */
+  private paneLeaf(): WorkspaceLeaf {
+    if (Platform.isPhone) return this.app.workspace.getLeaf('tab');
+    return this.app.workspace.getRightLeaf(false) ?? this.app.workspace.getLeaf('split');
+  }
+
+  /**
+   * A new leaf for a bot's conversation: the member's choice (Settings,
+   * Conversations), a tab in the main window or the right sidebar. A phone
+   * always takes the tab, for the reason paneLeaf gives.
+   */
+  private botLeaf(): WorkspaceLeaf {
+    if (this.settings.botsOpenIn === 'sidebar' && !Platform.isPhone) {
+      return this.app.workspace.getRightLeaf(false) ?? this.app.workspace.getLeaf('tab');
+    }
+    return this.app.workspace.getLeaf('tab');
   }
 
   async openChat(
@@ -941,13 +1472,25 @@ export default class IcorChatPlugin extends Plugin {
       new Notice('This session is open in a terminal pane');
       return;
     }
+    // A chat whose tab was closed while it worked is at work still: it comes back as it is (1.8.0-test.7).
+    const parked = resumeSessionId ? this.host.take(`chat:${resumeSessionId}`) : null;
+    if (parked) {
+      const leaf = this.paneLeaf();
+      parked.adoptLeaf(leaf);
+      await leaf.open(parked);
+      (leaf as unknown as { updateHeader?: () => void }).updateHeader?.();
+      await this.app.workspace.revealLeaf(leaf);
+      this.app.workspace.setActiveLeaf(leaf, { focus: true });
+      return;
+    }
     const leaves = this.app.workspace
       .getLeavesOfType(VIEW_TYPE_CHAT)
       .map((leaf) => {
         const view = leaf.view;
         const facts =
           view instanceof ChatView
-            ? { sessionId: view.heldSessionId, occupied: view.occupied }
+            // A bot's tab is its one conversation: never taken for a new plain chat (1.5.11), even before it resumes.
+            ? { sessionId: view.heldSessionId, occupied: view.occupied || view.heldBotId !== null }
             : { sessionId: null, occupied: true };
         return { leaf, facts };
       });
@@ -955,11 +1498,12 @@ export default class IcorChatPlugin extends Plugin {
 
     let leaf: WorkspaceLeaf | null;
     if (route.kind === 'create-right') {
-      /* A new TAB in the right sidedock (split: false). getRightLeaf is typed
+      /* A new TAB in the right sidedock (split: false); on a phone a tab in
+         the main area (paneLeaf). getRightLeaf is typed
          nullable; the fallback is the old centre tab rather than a swallowed
          click, because an open that silently does nothing is worse than one
          that lands in the wrong place. */
-      leaf = this.app.workspace.getRightLeaf(false) ?? this.app.workspace.getLeaf('split');
+      leaf = this.paneLeaf();
       /* The provider rides the state with the id: a stored session belongs to
          the runtime that minted it, and a fresh tab takes the settings default. */
       await leaf.setViewState({
@@ -981,12 +1525,12 @@ export default class IcorChatPlugin extends Plugin {
     /* A REUSED PANE TAKES THE RUNTIME IT WAS ASKED FOR. The runtime rode the
        view state only on a fresh leaf; a revealed empty pane kept its own, so
        "Start new session with Codex" landed on the empty Claude pane and
-       stayed on Claude (Tom, 2026-09-06, with a screenshot). Adoption is the
+       stayed on Claude (feedback, 2026-09-06, with a screenshot). Adoption is the
        pane's own guarded path, and a pane that turned occupied between the
        route and the reveal refuses it, in which case a fresh leaf is minted
        after all: the click never lands on the wrong runtime. */
     if (view instanceof ChatView && needsAdoption(route.kind, resumeSessionId ?? null) && !view.adoptProvider(wanted)) {
-      const fresh = this.app.workspace.getRightLeaf(false) ?? this.app.workspace.getLeaf('split');
+      const fresh = this.paneLeaf();
       await fresh.setViewState({
         type: VIEW_TYPE_CHAT,
         active: true,
@@ -1012,21 +1556,105 @@ export default class IcorChatPlugin extends Plugin {
   /* ----------------------------------------------------------------- bots */
 
   /** Read the bots, and give a vault that has some its Bots tab beside Files. */
+  /* ------------------------------------------------- work from Linear */
+
+  /** The plugin's own folder, for its files beside data.json. */
+  private get ownDir(): string {
+    return normalizePath(this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`);
+  }
+
+  /** Who repaints when the Linear inbox changes (the settings, a chat's "From Linear" card). */
+  readonly linearListeners = new Set<(notificationId: string | null) => void>();
+
+  private makeLinearInbox(): LinearInbox {
+    const file = `${this.ownDir}/linear-inbox.json`;
+    return new LinearInbox({
+      bots: () => this.bots.bots.filter((b) => !b.hidden).map((b) => ({ id: b.id, name: b.name })),
+      connectors: () => this.connectors.all,
+      keyFor: (name) => this.connectors.keyForInbox(name),
+      http: this.oauthHttp,
+      fetchFile: (url, headers, folder, name) => this.keepLinearFile(url, headers, folder, name),
+      nested: (botId) => this.bots.nestedOf(botId),
+      deliver: async (botId, nestedId, text) => {
+        const view = nestedId ? await this.openNested(botId, nestedId, { focus: false }) : await this.botChatView(botId);
+        if (!view) throw new Error('its chat could not be opened');
+        const bot = this.bots.byId(botId);
+        const issue = /issue="([^"]*)"/.exec(text)?.[1] ?? 'Linear';
+        new Notice(`${bot?.name ?? 'A bot'} has work from Linear: ${issue}`);
+        return view.relay(text);
+      },
+      read: async () => ((await this.app.vault.adapter.exists(file)) ? this.app.vault.adapter.read(file) : null),
+      write: (text) => this.app.vault.adapter.write(file, text),
+      now: () => Date.now(),
+      changed: (id) => {
+        for (const fn of this.linearListeners) fn(id);
+      },
+    });
+  }
+
+  /** A file of a Linear comment, kept on this computer (the system's temporary folder, never the vault) for the bot to read. */
+  private async keepLinearFile(url: string, headers: Record<string, string>, folder: string, name: string): Promise<string | null> {
+    if (!Platform.isDesktopApp) return null;
+    const r = await requestUrl({ url, method: 'GET', headers, throw: false });
+    if (r.status >= 400) return null;
+    const bytes = r.arrayBuffer;
+    if (!bytes || bytes.byteLength > 20 * 1024 * 1024) return null;
+    const os = require('node:os') as typeof import('node:os');
+    const path = require('node:path') as typeof import('node:path');
+    const fs = require('node:fs') as typeof import('node:fs');
+    const dir = path.join(os.tmpdir(), 'icor-holista-linear', folder.replace(/[^A-Za-z0-9_-]/g, '-'));
+    await fs.promises.mkdir(dir, { recursive: true });
+    const out = path.join(dir, name);
+    await fs.promises.writeFile(out, new Uint8Array(bytes));
+    return out;
+  }
+
+  /** The check, about once a minute while Obsidian runs, from when the bots are read (desktop only: a phone has no bot sessions). */
+  private startLinearInbox(): void {
+    if (!Platform.isDesktopApp) return;
+    void this.linearInbox.load().then(() => this.linearInbox.tick());
+    this.registerInterval(window.setInterval(() => void this.linearInbox.tick(), POLL_MS));
+  }
+
+  /** This plugin's settings tab, opened. */
+  openOwnSettings(): void {
+    const setting = (this.app as unknown as { setting?: { open(): void; openTabById(id: string): void } }).setting;
+    setting?.open();
+    setting?.openTabById(this.manifest.id);
+  }
+
   private async startBots(): Promise<void> {
     await this.bots.start((ref) => this.registerEvent(ref));
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_CHAT)) {
+      if (leaf.view instanceof ChatView) void leaf.view.adoptNestedRecordAndResume();
+    }
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_GROUP)) {
+      if (leaf.view instanceof GroupView) leaf.view.repaintIfMissing();
+    }
     // Every bot's face as an icon, now and whenever a bot changes, so tabs asleep can show it too.
     const icons = () => {
       for (const bot of this.bots.bots) registerBotTabIcon(this.app, bot);
-      paintSleepingTabs(this.app, VIEW_TYPE_CHAT, (id) => this.bots.byId(id));
+      paintSleepingTabs(this.app, VIEW_TYPE_CHAT, (id) => this.bots.byId(id), (bot, nested) => this.bots.nested(bot, nested)?.name ?? null);
+      // 1.8.0-test.20: the other views' tabs asleep after a reload or an update say their names, not their view types.
+      nameSleepingTabs(this.app, {
+        [VIEW_TYPE_BOTS]: { title: 'Bots', icon: 'bot' },
+        [VIEW_TYPE_GROUP]: { title: 'Group', icon: 'users' },
+        [VIEW_TYPE_SUBAGENT]: { title: 'Helper', icon: 'git-branch' },
+        [VIEW_TYPE_BOT_DETAILS]: (st) => {
+          const bot = typeof st.bot === 'string' ? this.bots.byId(st.bot) : null;
+          return { title: bot ? `${bot.name}: details` : 'Bot details', icon: 'bot' };
+        },
+      });
     };
     icons();
+    this.followComputerBots();
     this.closeExtraBotTabs();
     this.registerEvent(this.bots.on('changed', icons));
     /* A vault with bots, or with a Bots folder waiting for its first one (an
        ICOR for Life vault ships `09 AI/Bots/`), gets the tab once. */
     const hasFolder = this.app.vault.getAbstractFileByPath(this.bots.root) !== null;
     if ((this.bots.bots.length || hasFolder) && this.app.workspace.getLeavesOfType(VIEW_TYPE_BOTS).length === 0) {
-      await this.app.workspace.getLeftLeaf(false)?.setViewState({ type: VIEW_TYPE_BOTS, active: false });
+      await this.newBotsLeaf().setViewState({ type: VIEW_TYPE_BOTS, active: false });
     }
   }
 
@@ -1040,14 +1668,41 @@ export default class IcorChatPlugin extends Plugin {
     }
   }
 
-  /** The Bots tab, in the left sidebar. */
+  /**
+   * THE BOTS TAB (1.8.0-test.29): a Bots tab already open anywhere (where the member put it) is shown; otherwise
+   * a NEW tab in the right sidebar opens it. Never the left sidebar: there a new tab became the left group's
+   * active tab, which put ICOR Interface's app navigation (`icor-app-nav`) out of sight and brought Obsidian's
+   * old ribbon back. This path never touches the ribbon.
+   */
   async revealBots(): Promise<void> {
-    let leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_BOTS)[0] ?? null;
-    if (!leaf) {
-      leaf = this.app.workspace.getLeftLeaf(false);
-      await leaf?.setViewState({ type: VIEW_TYPE_BOTS, active: true });
+    const ws = this.app.workspace;
+    let leaf = ws.getLeavesOfType(VIEW_TYPE_BOTS)[0] ?? null;
+    /* A Bots tab an earlier version put in the left sidebar, in the same tab group as ICOR Interface's app navigation,
+       moves to the right sidebar once (a flag in this vault's local storage), when it is asked for: showing it there
+       would put the navigation out of sight again. A Bots tab the member put anywhere else, or moved back after, stays. */
+    const nav = ws.getLeavesOfType('icor-app-nav').find((l) => l.getRoot() === ws.leftSplit);
+    const moved = this.app.loadLocalStorage(BOTS_MOVED_KEY) === '1';
+    if (leaf && !moved && nav && leaf.getRoot() === ws.leftSplit && (leaf as unknown as { parent?: unknown }).parent === (nav as unknown as { parent?: unknown }).parent) {
+      this.app.saveLocalStorage(BOTS_MOVED_KEY, '1');
+      leaf.detach();
+      leaf = null;
     }
-    if (leaf) await this.app.workspace.revealLeaf(leaf);
+    if (!leaf) {
+      leaf = this.newBotsLeaf();
+      await leaf.setViewState({ type: VIEW_TYPE_BOTS, active: true });
+    }
+    await this.app.workspace.revealLeaf(leaf);
+  }
+
+  /**
+   * A new, empty leaf for the Bots list: a new tab in the right sidebar. `getRightLeaf(false)` makes a new tab
+   * there; should it ever hand back a leaf that already holds a view (another plugin's, a note), that leaf is
+   * left alone and the list opens in a new main-area tab instead, so no other view is ever replaced.
+   */
+  private newBotsLeaf(): WorkspaceLeaf {
+    const side = this.app.workspace.getRightLeaf(false);
+    if (side && side.view.getViewType() === 'empty') return side;
+    return this.app.workspace.getLeaf('tab');
   }
 
   /**
@@ -1055,12 +1710,26 @@ export default class IcorChatPlugin extends Plugin {
    * is shown; otherwise a new tab resumes the session the bot holds on this
    * computer, or starts fresh and carries on from its notes.
    */
-  async openBot(id: string, draft?: string): Promise<void> {
+  /**
+   * The bot a note link names, or null. The link is resolved like Obsidian
+   * does; when the note isn't on this device (a phone Sync hasn't caught up
+   * with), its name is matched against the bots listed, by id or name.
+   */
+  botForLink(target: string): Bot | null {
+    const path = target.split('|')[0]?.split('#')[0]?.trim() ?? '';
+    if (!path) return null;
+    const file = this.app.metadataCache.getFirstLinkpathDest(path, '');
+    if (file) return this.bots.bots.find((b) => b.file === file.path) ?? null;
+    const name = (path.split('/').pop() ?? path).replace(/\.md$/i, '').toLowerCase();
+    return this.bots.bots.find((b) => b.id.toLowerCase() === name || b.name.toLowerCase() === name) ?? null;
+  }
+
+  async openBot(id: string, draft?: string, opts: { newTab?: boolean } = {}): Promise<void> {
     /* Two clicks before the first tab exists would make two tabs: the second
        waits for the first and then finds its tab. */
     const pending = this.openingBots.get(id);
     if (pending) await pending.catch(() => undefined);
-    const opening = this.openBotOnce(id, draft);
+    const opening = this.openBotOnce(id, draft, opts.newTab === true);
     this.openingBots.set(id, opening);
     try {
       await opening;
@@ -1077,6 +1746,131 @@ export default class IcorChatPlugin extends Plugin {
       const bot = leaf.view instanceof ChatView ? leaf.view.heldBotId : botIdOfViewState(leaf.getViewState(), VIEW_TYPE_CHAT);
       return id === undefined ? bot !== null : bot === id;
     });
+  }
+
+  /** Every tab that shows one of a bot's sessions (its main chat or a nested one): one tab per bot (1.8.0-test.7). */
+  private tabsOfBot(botId: string): WorkspaceLeaf[] {
+    return this.botLeaves().filter((leaf) => {
+      const key = leaf.view instanceof ChatView ? leaf.view.heldBotId : botIdOfViewState(leaf.getViewState(), VIEW_TYPE_CHAT);
+      return key !== null && botOfKey(key) === botId;
+    });
+  }
+
+  /**
+   * ONE CHAT, ONE TAB (1.8.0-test.7, feedback): all the sessions of one bot share its
+   * one tab; picking a session shows it there. What the tab showed is parked
+   * when it is still at work (ChatView.unload) and keeps running; a session
+   * parked earlier comes back as it is, a turn still streaming included.
+   * `background`: the person goes on seeing what they see, the session runs
+   * without a tab (a nested session a bot started).
+   */
+  private async sessionInTab(botId: string, nestedId: string | null, opts: { focus?: boolean; draft?: string; background?: boolean; newTab?: boolean } = {}): Promise<ChatView | null> {
+    const key = nestedId ? nestedKey(botId, nestedId) : botId;
+    const shown = await this.botView(key);
+    if (shown) {
+      if (opts.focus !== false && !opts.background) {
+        await this.app.workspace.revealLeaf(shown.leaf);
+        this.app.workspace.setActiveLeaf(shown.leaf, { focus: true });
+      }
+      if (opts.draft) shown.view.draft(opts.draft);
+      else if (opts.focus !== false && !opts.background) shown.view.focusComposer();
+      this.bots.markRead(key);
+      return shown.view;
+    }
+    const tab = this.tabsOfBot(botId)[0] ?? null;
+    if (opts.background) {
+      const held = this.host.peek(key);
+      if (held) return held;
+      /* A MESSAGE WAKES AN IDLE NESTED SESSION (1.8.0-test.13, ICOR-37): it runs its turn in the session host, with no
+         tab of its own, also when its bot has no tab open; it shows as unread in the Bots list when it is done. */
+      if (tab || nestedId) return this.spawnInBackground(botId, nestedId);
+    }
+    // The model of the bot's main chat, for a new nested session on the same app.
+    const mainModel = nestedId ? ((await this.botView(botId))?.view ?? this.host.peek(botId))?.liveModel ?? null : null;
+    const mainApp = nestedId ? ((await this.botView(botId))?.view ?? this.host.peek(botId))?.app_ ?? null : null;
+    const before = this.app.workspace.getMostRecentLeaf();
+    /* ⌘-click in the App navigation (1.8.0-test.22): a session not on screen opens in a new tab in the main area; one
+       already shown is brought to front where it is, never twice */
+    const leaf = opts.newTab && !opts.background ? this.app.workspace.getLeaf('tab') : (tab ?? this.botLeaf());
+    await leaf.loadIfDeferred();
+    let view: ChatView;
+    const parked = this.host.take(key);
+    if (parked) {
+      parked.adoptLeaf(leaf);
+      await leaf.open(parked);
+      view = parked;
+    } else {
+      const { state, resumeSessionId } = await this.sessionState(botId, nestedId);
+      view = new ChatView(leaf, this);
+      await leaf.open(view);
+      await view.setState(state, { history: false });
+      if (resumeSessionId) await view.resume(resumeSessionId);
+      else if (nestedId && mainApp === state.provider) view.useModel(mainModel);
+    }
+    (leaf as unknown as { updateHeader?: () => void }).updateHeader?.();
+    this.app.workspace.requestSaveLayout();
+    if (opts.background) {
+      if (before && before !== leaf) this.app.workspace.setActiveLeaf(before, { focus: true });
+    } else if (opts.focus !== false) {
+      await this.app.workspace.revealLeaf(leaf);
+      this.app.workspace.setActiveLeaf(leaf, { focus: true });
+    }
+    if (opts.draft) view.draft(opts.draft);
+    else if (opts.focus !== false && !opts.background) view.focusComposer();
+    if (!opts.background) {
+      view.showLatest();
+      this.bots.markRead(key);
+    }
+    return view;
+  }
+
+  /** A bot's session at work with no tab (its tab shows another of its sessions): made, parked, and resumed. */
+  private async spawnInBackground(botId: string, nestedId: string | null): Promise<ChatView> {
+    const key = nestedId ? nestedKey(botId, nestedId) : botId;
+    const leaf = this.tabsOfBot(botId)[0] ?? this.app.workspace.getMostRecentLeaf() ?? this.app.workspace.getLeaf(false);
+    const { state, resumeSessionId } = await this.sessionState(botId, nestedId);
+    const view = new ChatView(leaf, this);
+    view.parked = true;
+    this.host.park(key, view);
+    // Not shown anywhere: its element stays out of the tab it was made with (seen live: it stood under the bot's chat).
+    view.containerEl.detach();
+    view.load();
+    await view.onOpen();
+    await view.setState(state, { history: false });
+    view.containerEl.detach();
+    if (resumeSessionId) await view.resume(resumeSessionId);
+    return view;
+  }
+
+  /** What a bot's session opens with: its app and the stored session to resume, when there is one on this computer. */
+  private async sessionState(botId: string, nestedId: string | null): Promise<{ state: Record<string, unknown> & { provider: ProviderId }; resumeSessionId: string | null }> {
+    let resumeSessionId: string | null = null;
+    let provider: ProviderId = this.settings.defaultProvider;
+    if (nestedId) {
+      const n = this.bots.nested(botId, nestedId);
+      const runtime = n?.provider ? providerFor(n.provider) : null;
+      if (n?.sessionId && runtime && this.detections[runtime.id]?.found === true && runtime.store
+        && (await runtime.store.exists(n.sessionId, this.vaultPath)) && !terminalHoldsSession(this.app, n.sessionId)) {
+        resumeSessionId = n.sessionId;
+        provider = runtime.id;
+      } else {
+        // A new nested session runs on the app its bot's main chat runs on (its own session, the same app), unless it already has one.
+        const app = n?.provider ?? this.bots.sessions[botId]?.provider ?? null;
+        if (app && isProviderId(app) && this.detections[app]?.found !== false) provider = app;
+      }
+      const state = { bot: botId, nested: nestedId, provider, ...(resumeSessionId ? { resumeSessionId } : {}), ...(n?.group ? { group: n.group } : {}) };
+      return { state, resumeSessionId };
+    }
+    const held = this.bots.sessions[botId];
+    const runtime = held ? providerFor(held.provider) : null;
+    if (held && runtime && this.detections[runtime.id]?.found === true) {
+      const exists = runtime.store ? await runtime.store.exists(held.sessionId, this.vaultPath) : false;
+      if (exists && !terminalHoldsSession(this.app, held.sessionId)) {
+        resumeSessionId = held.sessionId;
+        provider = runtime.id;
+      }
+    }
+    return { state: resumeSessionId ? { bot: botId, provider, resumeSessionId } : { bot: botId, provider }, resumeSessionId };
   }
 
   /** A bot's tab with its chat loaded (a sleeping tab is woken), or null when it has none. */
@@ -1099,7 +1893,8 @@ export default class IcorChatPlugin extends Plugin {
     const tabs = leaves.map((leaf) => {
       const view = leaf.view instanceof ChatView ? leaf.view : null;
       return {
-        bot: view?.heldBotId ?? botIdOfViewState(leaf.getViewState(), VIEW_TYPE_CHAT) ?? '',
+        // One tab per bot, nested sessions included (1.8.0-test.7): the others close, their sessions stay in the list.
+        bot: botOfKey(view?.heldBotId ?? botIdOfViewState(leaf.getViewState(), VIEW_TYPE_CHAT) ?? ''),
         loaded: view !== null,
         active: leaf === recent,
         busy: view?.isBusy ?? false,
@@ -1108,54 +1903,18 @@ export default class IcorChatPlugin extends Plugin {
     for (const i of extraBotTabs(tabs)) leaves[i]?.detach();
   }
 
-  private async openBotOnce(id: string, draft?: string): Promise<void> {
+  private async openBotOnce(id: string, draft?: string, newTab = false): Promise<void> {
     const bot = this.bots.byId(id);
     if (!bot) {
       new Notice('That bot is no longer in the bots folder.');
       return;
     }
-    const open = await this.botView(id);
-    if (open) {
-      await this.app.workspace.revealLeaf(open.leaf);
-      this.app.workspace.setActiveLeaf(open.leaf, { focus: true });
-      if (draft) open.view.draft(draft);
-      else open.view.focusComposer();
-      this.bots.markRead(id);
-      return;
-    }
-    const held = this.bots.sessions[id];
-    let resumeSessionId: string | null = null;
-    let provider: ProviderId = this.settings.defaultProvider;
-    const runtime = held ? providerFor(held.provider) : null;
-    if (held && runtime && this.detections[runtime.id]?.found === true) {
-      const exists = runtime.store ? await runtime.store.exists(held.sessionId, this.vaultPath) : false;
-      if (exists && !terminalHoldsSession(this.app, held.sessionId)) {
-        resumeSessionId = held.sessionId;
-        provider = runtime.id;
-      }
-    }
-    /* Where it opens is the member's choice (Settings, Conversations): a tab
-       in the main window, or the right sidebar like a plain chat. */
-    const leaf = this.settings.botsOpenIn === 'sidebar'
-      ? (this.app.workspace.getRightLeaf(false) ?? this.app.workspace.getLeaf('tab'))
-      : this.app.workspace.getLeaf('tab');
-    await leaf.setViewState({
-      type: VIEW_TYPE_CHAT,
-      active: true,
-      state: resumeSessionId ? { bot: id, provider, resumeSessionId } : { bot: id, provider },
-    });
-    await this.app.workspace.revealLeaf(leaf);
-    const view = leaf.view;
-    if (view instanceof ChatView) {
-      if (resumeSessionId) await view.resume(resumeSessionId);
-      if (draft) view.draft(draft);
-      else view.focusComposer();
-    }
+    await this.sessionInTab(id, null, { focus: true, newTab, ...(draft ? { draft } : {}) });
     this.bots.markRead(id);
   }
 
   /**
-   * A NEW BOT GOES THROUGH THE LEAD (Tom, 2026-11-29): its chat opens with the
+   * A NEW BOT GOES THROUGH THE LEAD (feedback, 2026-11-29): its chat opens with the
    * request typed in, and the lead asks its questions and makes the files.
    * A vault without a lead gets Holista first.
    */
@@ -1169,7 +1928,100 @@ export default class IcorChatPlugin extends Plugin {
     await this.openBot(lead.id, section ? `I'd like a new bot in my ${section} section: ` : "I'd like a new bot: ");
   }
 
+  /**
+   * A NEW BOT AT ONCE (1.8.0-test.27, ICOR-77; feedback, 5 Dec 2026: "it blocks quick capture start"). No dialog: the bot is
+   * made as "New bot" ("New bot 2" when taken), its folder and both notes as 09 AI/Bots/README.md says, its chat opens
+   * with its name in edit in the head, and with no role yet it interviews you there. The first bot of a vault is the
+   * lead the same way (registry.create makes the first one the lead).
+   */
+  async newBot(section: string | null = null): Promise<string | null> {
+    const id = await this.bots.create({ name: newBotName(this.bots.bots.map((b) => b.id)), description: '', section });
+    await this.openBot(id);
+    const shown = await this.botView(id);
+    if (shown) window.setTimeout(() => shown.view.editBotName(), 50);
+    return id;
+  }
+
+  /** Rename a bot in place: its chat opens with the name in edit in the head (the Bots tab's Rename). */
+  async renameBotInPlace(id: string): Promise<void> {
+    await this.openBot(id);
+    const shown = await this.botView(id);
+    if (shown) window.setTimeout(() => shown.view.editBotName(), 50);
+  }
+
   /** Holista, made in a vault that has no lead yet, and her chat opened. */
+  /**
+   * Open a chat with a prompt ready in the box and notes attached (api.openWith).
+   * `bot` is a bot's id, name or note; left out, the lead (else a plain chat).
+   * Never sends. Resolves true when the box holds the prompt.
+   */
+  async openWith(opts: { bot?: string; prompt?: string; notes?: string[] }): Promise<boolean> {
+    const prompt = typeof opts.prompt === 'string' ? opts.prompt : '';
+    const wanted = typeof opts.bot === 'string' && opts.bot.trim() ? opts.bot.trim() : null;
+    const bot = wanted ? (this.bots.byId(wanted) ?? this.botForLink(wanted)) : this.bots.lead;
+    if (wanted && !bot) new Notice(`There is no bot called ${wanted}. The prompt is in a plain chat instead.`);
+    let view: ChatView | null = null;
+    if (bot) {
+      await this.openBot(bot.id, prompt || undefined);
+      view = (await this.botView(bot.id))?.view ?? null;
+    } else {
+      await this.openChat();
+      view = this.activeChatView();
+      if (view && prompt) view.draft(prompt);
+    }
+    if (!view) return false;
+    for (const raw of Array.isArray(opts.notes) ? opts.notes : []) {
+      if (typeof raw !== 'string') continue;
+      const file = this.app.vault.getAbstractFileByPath(normalizePath(raw)) ?? this.app.metadataCache.getFirstLinkpathDest(raw, '');
+      if (file instanceof TFile) view.addPick({ kind: 'note', path: file.path });
+    }
+    view.focusComposer();
+    return true;
+  }
+
+  /** Whether a message sent now can be answered (api.isReady). */
+  isReady(): boolean {
+    return this.capabilities().ready;
+  }
+
+  /**
+   * What this device can do for another plugin (api.capabilities). `engine`:
+   * your own plan through Claude Code on a computer, your own API key (on a
+   * phone or tablet without a paired computer, or by choice), or a phone
+   * paired with a computer. `ready`: a message sent now can be answered, as
+   * far as can be known without sending one (a wrong own key shows only then).
+   * `seesPictures`: a bot can open a picture by its path in the vault.
+   */
+  capabilities(): SuiteCapabilities {
+    if (!Platform.isDesktopApp) {
+      if (this.phoneClient?.host()) return { ready: true, seesPictures: false, engine: 'phone' };
+      return { ready: true, seesPictures: this.canSeeImages(), engine: 'own-key' };
+    }
+    const subscription = this.detectedProviders().length > 0;
+    const engine = effectiveEngine(loadOwnKeySettings(this.app).engine, { desktop: true, subscriptionFound: subscription }) === 'own-key' ? 'own-key' : 'subscription';
+    if (engine === 'own-key') return { ready: true, seesPictures: this.canSeeImages(), engine };
+    return { ready: this.detections.claude?.found === true && !this.signInFailed, seesPictures: true, engine };
+  }
+
+  /**
+   * Send a request to a bot in the background and answer with its reply
+   * (api.relay). The bot's chat shows it as a request handed over, not as
+   * something the person typed. Rejects in plain words when it cannot run.
+   */
+  async relayFromSuite(opts: { prompt: string; notes?: string[]; bot?: string }): Promise<string> {
+    const prompt = typeof opts.prompt === 'string' ? opts.prompt.trim() : '';
+    if (!prompt) throw new Error('There is nothing to send.');
+    const caps = this.capabilities();
+    if (caps.engine === 'phone') throw new Error('On a phone paired with your computer, ask your bot in its chat. Sending in the background works on the computer.');
+    if (!caps.ready) throw new Error('Your AI is not ready yet. Open ICOR Agents: it shows how to set up Claude Code and sign in.');
+    const wanted = typeof opts.bot === 'string' && opts.bot.trim() ? opts.bot.trim() : null;
+    const bot = wanted ? (this.bots.byId(wanted) ?? this.botForLink(wanted)) : this.bots.lead;
+    if (!bot) throw new Error(wanted ? `There is no bot called ${wanted}.` : 'There is no lead bot yet. Open ICOR Agents and meet your lead first.');
+    const notes = (Array.isArray(opts.notes) ? opts.notes : []).filter((n): n is string => typeof n === 'string' && n.trim().length > 0);
+    const text = notes.length ? `${prompt}\n\nThe notes and files this is about, in the vault:\n${notes.map((n) => `- ${n.trim()}`).join('\n')}` : prompt;
+    return this.relayToBot(bot.id, text, 'another ICOR plugin');
+  }
+
   async meetTheLead(): Promise<void> {
     const id = this.bots.lead?.id ?? (await this.bots.createLead());
     await this.openBot(id);
@@ -1186,48 +2038,324 @@ export default class IcorChatPlugin extends Plugin {
     for (const leaf of this.botLeaves(id)) {
       if (leaf.view instanceof ChatView) leaf.view.stopTurn();
     }
+    this.host.peek(id)?.stopTurn();
   }
 
-  async relayToBot(id: string, message: string): Promise<string> {
-    const bot = this.bots.byId(id);
-    if (!bot) throw new Error('that bot is no longer in the bots folder');
-    let view: ChatView | null = (await this.botView(id))?.view ?? null;
-    if (!view) {
-      const before = this.app.workspace.getMostRecentLeaf();
-      const held = this.bots.sessions[id];
-      const runtime = held ? providerFor(held.provider) : null;
-      let resumeSessionId: string | null = null;
-      let provider: ProviderId = this.settings.defaultProvider;
-      if (held && runtime && this.detections[runtime.id]?.found === true && runtime.store
-        && (await runtime.store.exists(held.sessionId, this.vaultPath)) && !terminalHoldsSession(this.app, held.sessionId)) {
-        resumeSessionId = held.sessionId;
-        provider = runtime.id;
-      }
-      const leaf = this.settings.botsOpenIn === 'sidebar'
-        ? (this.app.workspace.getRightLeaf(false) ?? this.app.workspace.getLeaf('tab'))
-        : this.app.workspace.getLeaf('tab');
-      await leaf.setViewState({
-        type: VIEW_TYPE_CHAT,
-        active: false,
-        state: resumeSessionId ? { bot: id, provider, resumeSessionId } : { bot: id, provider },
-      });
-      if (before && before !== leaf) this.app.workspace.setActiveLeaf(before, { focus: true });
-      if (leaf.view instanceof ChatView) {
-        view = leaf.view;
-        if (resumeSessionId) await view.resume(resumeSessionId);
+  /**
+   * Whether a picture sent to a bot reaches the model. Other plugins ask
+   * before they hand a bot a picture (ICOR Ink's To text). Every engine
+   * carries pictures now: Claude Code and Codex always did, and the own-key
+   * engine (the only one on a phone or tablet) since 1.0.4. Whether the
+   * chosen model can read them is the model's own matter.
+   */
+  canSeeImages(): boolean {
+    return true;
+  }
+
+  /* ------------------------------------------------------ nested sessions */
+
+  /**
+   * Open a bot's nested session: its tab when it has one, else a new tab that
+   * resumes its own SDK session from the plugin's record. `focus` false opens
+   * it in the background (a session the bot started).
+   */
+  async openNested(botId: string, nestedId: string, opts: { focus?: boolean; draft?: string; newTab?: boolean } = {}): Promise<ChatView | null> {
+    const bot = this.bots.byId(botId);
+    const n = this.bots.nested(botId, nestedId);
+    if (!bot || !n) {
+      new Notice('That nested session is no longer in the list.');
+      return null;
+    }
+    // In the bot's one tab (1.8.0-test.7); a session the bot started runs in the background without taking the tab.
+    return this.sessionInTab(botId, nestedId, { focus: opts.focus !== false, background: opts.focus === false, newTab: opts.newTab === true, ...(opts.draft ? { draft: opts.draft } : {}) });
+  }
+
+  /** Open a group: its tab when one is open (made the active tab), else a new one. */
+  async openGroup(id: string, _newTab = false): Promise<void> {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_GROUP)) {
+      if ((leaf.getViewState().state as { group?: unknown } | undefined)?.group === id) {
+        await this.app.workspace.revealLeaf(leaf);
+        this.app.workspace.setActiveLeaf(leaf, { focus: true });
+        return;
       }
     }
-    if (!view) throw new Error(`${bot.name}'s chat could not be opened`);
-    return view.relay(message);
+    const leaf = this.app.workspace.getLeaf('tab');
+    await leaf.setViewState({ type: VIEW_TYPE_GROUP, active: true, state: { group: id } });
+    await this.app.workspace.revealLeaf(leaf);
   }
 
-  /** A bot's details, in the right sidebar. */
+  /**
+   * A ROOM AT ONCE (1.8.0-test.27, ICOR-77): no dialog. It opens as "New group" with the bot you are in as its lead
+   * (else the lead bot); the others are added from the room's head, and its first message gives it its name.
+   */
+  async newGroup(fromBot: string | null = null): Promise<void> {
+    const lead = (fromBot ? this.bots.byId(fromBot) : null) ?? this.bots.lead;
+    if (!lead) {
+      new Notice('A group needs a bot first: make one with the + above your bots.');
+      return;
+    }
+    const group = await this.bots.createUnnamedGroup(lead.id);
+    await this.openGroup(group.id);
+  }
+
+  /* ------------------------------------------- the session menu (1.8.0-test.24, ICOR-73) */
+
+  /** One action of the session menu or the switcher on a session key (a bot's id is its main chat). */
+  async sessionAction(key: string, action: SessionAction): Promise<void> {
+    const k = parseKey(key);
+    const bot = k.bot ? this.bots.byId(k.bot) : null;
+    if (!bot) return;
+    const n = k.nested ? this.bots.nested(bot.id, k.nested) : null;
+    if (k.nested && !n) return;
+    if (action === 'open') {
+      if (n) await this.openNested(bot.id, n.id);
+      else await this.openBot(bot.id);
+    } else if (action === 'pin') {
+      const on = await this.bots.togglePinned(key);
+      new Notice(on ? `Pinned "${n ? n.name : `${bot.name} · Main chat`}".` : 'Unpinned.', 2500);
+    } else if (action === 'rename' && n) {
+      // Renamed in place, in the session's head (1.8.0-test.27): no dialog.
+      const view = await this.openNested(bot.id, n.id);
+      if (view) window.setTimeout(() => view.editSessionName(), 50);
+    } else if (action === 'archive' && n) {
+      const on = !this.bots.isArchived(key);
+      await this.bots.setArchived(key, on);
+      if (on) this.undoNotice(`Archived "${n.name}". It is under Archived in the Bots tab.`, () => void this.bots.setArchived(key, false));
+      else new Notice(`Restored "${n.name}".`, 2500);
+    } else if (action === 'delete' && n) {
+      await this.deleteSession(bot.id, n.id);
+    }
+  }
+
+  /** A notice with an Undo button; `onUndo` runs when it is pressed before the notice goes. `onGone` after it went without. */
+  private undoNotice(text: string, onUndo: () => void, onGone?: () => void, ms = 8000): void {
+    if (this.unloading) {
+      onGone?.();
+      return;
+    }
+    const frag = activeDocument.createDocumentFragment();
+    const row = frag.createDiv({ cls: 'aic-undo-notice' });
+    row.createSpan({ text });
+    const undo = row.createEl('button', { cls: 'ik-btn ik-btn--sm', text: 'Undo' });
+    const notice = new Notice(frag, 0);
+    let done = false;
+    const finish = (undone: boolean): void => {
+      if (done) return;
+      done = true;
+      window.clearTimeout(timer);
+      notice.hide();
+      if (undone) onUndo();
+      else onGone?.();
+    };
+    const timer = window.setTimeout(() => finish(false), ms);
+    undo.addEventListener('click', (e) => {
+      e.stopPropagation();
+      finish(true);
+    });
+  }
+
+  /**
+   * Delete a nested session (a main chat never): asked first only while it runs; it stops, its tab turns to the main
+   * chat, it leaves the record, and its day notes go to Obsidian's trash when the Undo notice goes (Undo keeps all).
+   */
+  async deleteSession(botId: string, nestedId: string): Promise<void> {
+    const bot = this.bots.byId(botId);
+    const n = this.bots.nested(botId, nestedId);
+    if (!bot || !n) return;
+    const key = nestedKey(botId, nestedId);
+    if (deleteNeedsConfirm(sessionStateOf(this.bots.activity.get(key)))) {
+      const ok = await new ConfirmModal(this, `Delete "${n.name}"?`, `${bot.name} is still at work in this session. Deleting it stops it and moves its notes to the trash.`, 'Delete').ask();
+      if (!ok) return;
+    }
+    const shown = await this.botView(key);
+    if (shown) {
+      shown.view.stopTurn();
+      await this.sessionInTab(botId, null, { focus: false });
+    }
+    const parked = this.host.take(key);
+    if (parked) {
+      parked.stopTurn();
+      parked.releaseFromHost();
+    }
+    const removed = await this.bots.deleteNested(botId, nestedId);
+    if (!removed) return;
+    const trash = async (): Promise<void> => {
+      this.pendingTrash.delete(trash);
+      for (const f of this.bots.nestedNotes(bot, n)) {
+        try {
+          await this.app.fileManager.trashFile(f);
+        } catch (e) {
+          console.error('ICOR Agents: a session note could not go to the trash', e);
+        }
+      }
+    };
+    this.pendingTrash.add(trash);
+    this.undoNotice(`Deleted "${n.name}".`, () => {
+      this.pendingTrash.delete(trash);
+      void this.bots.restoreNested(removed).then((ok) => {
+        if (!ok) new Notice(`"${n.name}" could not come back: a session with its name was made meanwhile. Its notes stay where they are.`);
+      });
+    }, () => void trash());
+  }
+
+  /** Deletes whose notes go to the trash when their Undo notice goes; done at once if the plugin unloads first. */
+  private readonly pendingTrash = new Set<() => Promise<void>>();
+
+  /**
+   * The person starts a nested session under a bot (1.8.0-test.27, ICOR-77): at once, as "New session", no dialog. Its
+   * first message gives it its name (its first words, up to six); it can be renamed in place any time.
+   */
+  async newNestedSession(botId: string): Promise<void> {
+    const bot = this.bots.byId(botId);
+    if (!bot) return;
+    const n = await this.bots.createUnnamedNested(bot);
+    const view = await this.openNested(bot.id, n.id);
+    view?.focusComposer();
+  }
+
+  /**
+   * The bot starts a nested session (its start_nested_session tool): the
+   * record is made here, the session opens in the background with the brief
+   * as its first message, and the bot is told exactly what was made. This
+   * result is the only thing the bot may report.
+   */
+  async startNestedSessionFor(botId: string, rawName: string, brief: string, from: string | null): Promise<string> {
+    const bot = this.bots.byId(botId);
+    if (!bot) return 'No session was started: the bot is no longer in the bots folder.';
+    const name = sessionName(rawName);
+    if (!name) return 'No session was started: give it a short name (up to 80 characters) that says what it narrows down to.';
+    if (!brief.trim()) return 'No session was started: write a first brief for it.';
+    const n = await this.bots.createNested(bot, name, 'bot');
+    const view = await this.openNested(bot.id, n.id, { focus: false });
+    if (!view) return `The session "${name}" was recorded but could not be opened. The person can open it from the Bots list.`;
+    const opening = `${from ? `From your session "${from}"` : 'From your main chat'}: ${brief.trim()}`;
+    void view.relay(opening).catch(() => undefined);
+    return `Started the nested session "${name}". It is working on the brief in the background and shows under ${bot.name} in the Bots list.`;
+  }
+
+  async relayToBot(id: string, message: string, via?: string): Promise<string> {
+    return (await this.botChatView(id)).relay(message, via);
+  }
+
+  /** A bot's chat on this computer: the open one, or one opened in the background with its conversation resumed. */
+  async botChatView(id: string): Promise<ChatView> {
+    const bot = this.bots.byId(id);
+    if (!bot) throw new Error('that bot is no longer in the bots folder');
+    // Its main chat: in its tab, parked at work, or opened without taking the person's focus.
+    const view = (await this.botView(id))?.view ?? this.host.peek(id) ?? (await this.sessionInTab(id, null, { focus: false, background: true }));
+    if (!view) throw new Error(`${bot.name}'s chat could not be opened`);
+    return view;
+  }
+
+  /* ------------------------------------------------------ the phone window */
+
+  private setUpPhoneWindow(): void {
+    if (Platform.isDesktopApp) {
+      this.phoneHost = new PhoneHost({
+        load: (key) => this.app.loadLocalStorage(key) as unknown,
+        save: (key, value) => this.app.saveLocalStorage(key, value),
+        version: this.manifest.version,
+        bots: () => this.bots.bots.map((b) => ({ id: b.id, name: b.name, lead: this.bots.lead?.id === b.id, bot: b })),
+        source: (botId) => this.botChatView(botId),
+        vault: () => this.app.vault.getName(),
+      });
+      this.app.workspace.onLayoutReady(() => void this.phoneHost?.apply());
+    } else {
+      this.phoneClient = new PhoneClient({
+        load: (key) => this.app.loadLocalStorage(key) as unknown,
+        save: (key, value) => this.app.saveLocalStorage(key, value),
+        post: async (url, body) => {
+          const r = await requestUrl({ url, method: 'POST', contentType: 'application/json', body, throw: false });
+          return { status: r.status, text: r.text };
+        },
+        get: async (url) => {
+          const r = await requestUrl({ url, method: 'GET', throw: false });
+          return { status: r.status, text: r.text };
+        },
+        deviceName: () => (Platform.isTablet ? 'Tablet' : Platform.isIosApp ? 'iPhone' : 'Android phone'),
+      });
+    }
+    this.registerObsidianProtocolHandler(PAIR_ACTION, (params) => void this.acceptPairing(params));
+  }
+
+  /** The QR code from the computer's settings, opened on the phone. */
+  private async acceptPairing(params: Record<string, string | undefined>): Promise<void> {
+    const client = this.phoneClient;
+    if (!client) {
+      new Notice('This link pairs a phone. Scan the code with your phone\'s camera instead.');
+      return;
+    }
+    const offer = offerFromParams(params);
+    if (!offer) {
+      new Notice('That pairing link is incomplete. Make a new one in the ICOR Agents settings on your computer.');
+      return;
+    }
+    client.pair(offer);
+    this.phoneLinkChanged();
+    new Notice(`Paired with ${offer.name.replace(/\+/g, ' ')}.`, 4000);
+    // The result of the first try shows in the settings, where it can be read in full and tried again.
+    const setting = (this.app as unknown as { setting?: { open(): void; openTabById(id: string): void } }).setting;
+    setting?.open();
+    setting?.openTabById(this.manifest.id);
+  }
+
+  /** Every open chat follows the computer, or stops following it. */
+  phoneLinkChanged(): void {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_CHAT)) {
+      if (leaf.view instanceof ChatView) leaf.view.phoneLinkChanged();
+    }
+    // The Bots tab drops its "pair this phone" line, and lists the computer's bots.
+    this.bots.trigger('changed');
+    this.refreshComputerBots();
+  }
+
+  /**
+   * A PAIRED PHONE LISTS THE COMPUTER'S BOTS (1.2.7). Feedback, 2026-12-02: "bots
+   * are not syncing. on my phone is one additional bot with different image
+   * than is on my local machine which would be canon". The phone read its
+   * own copy of the Bots folder, which Sync fills in its own time. Now the
+   * list, names, faces and pictures come from the computer that runs them,
+   * kept for when it can't be reached, and asked again when the phone comes
+   * back to Obsidian or reaches the computer.
+   */
+  private followComputerBots(): void {
+    const client = this.phoneClient;
+    if (!client) return;
+    this.refreshComputerBots();
+    const off = client.onState((s) => {
+      if (s === 'live') this.refreshComputerBots();
+    });
+    this.register(off);
+    this.registerDomEvent(document, 'visibilitychange', () => {
+      if (document.visibilityState === 'visible') this.refreshComputerBots();
+    });
+  }
+
+  private refreshComputerBots(): void {
+    const client = this.phoneClient;
+    if (!client) return;
+    this.bots.setCanon(client.cachedBots());
+    if (!client.host()) return;
+    void client.refreshBots().then(
+      (list) => this.bots.setCanon(list),
+      () => undefined, // Not reachable now: the last list stays.
+    );
+  }
+
+  /** A bot's details, in the right sidebar (on a phone, a tab: paneLeaf). */
   async openBotDetails(id: string): Promise<void> {
+    // test.23: with Context there, a bot's details are its Session beside its chat
+    const host = (window as unknown as { icorContext?: { owner: string | null } }).icorContext;
+    if (this.sessionPart && host?.owner && !Platform.isMobile) {
+      await this.openBot(id);
+      this.sessionPart.show({ open: true, title: this.bots.byId(id)?.name ?? '' });
+      return;
+    }
     let leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_BOT_DETAILS)[0] ?? null;
     if (leaf?.view instanceof BotDetailsView) {
       leaf.view.showBot(id);
     } else {
-      leaf = this.app.workspace.getRightLeaf(false);
+      leaf = this.paneLeaf();
       await leaf?.setViewState({ type: VIEW_TYPE_BOT_DETAILS, active: true, state: { bot: id } });
     }
     if (leaf) await this.app.workspace.revealLeaf(leaf);
@@ -1280,6 +2408,8 @@ export default class IcorChatPlugin extends Plugin {
   async saveSettings(): Promise<void> {
     await this.saveData(this.settings);
     this.applyFaceLook();
+    // The Bots tab redraws in its compact or full form.
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_BOTS)) (leaf.view as { render?: () => void }).render?.();
     // A changed path or PATH entry changes what detection finds.
     void this.refreshDetections();
     /* The readout strip is repainted only on an event and on the one-second
@@ -1288,7 +2418,10 @@ export default class IcorChatPlugin extends Plugin {
        message, which reads exactly like the switch not working. */
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_CHAT)) {
       const view = leaf.view;
-      if (view instanceof ChatView) view.repaintFacts();
+      if (view instanceof ChatView) {
+        view.repaintFacts();
+        view.syncSimpleMode();
+      }
     }
   }
 

@@ -9,7 +9,7 @@
  * device" block - the engine choice, the provider choice, the model, the
  * budget, and now WHICH backend holds the keys and where the env file is.
  * Those are per-device facts on purpose (a phone has its own key and, on an
- * Obsidian without a keychain, its own backend; Tom's Mac keeps using the
+ * Obsidian without a keychain, its own backend; a test Mac keeps using the
  * desktop engine), so splitting "the key stays local" from "the choice
  * syncs" would still let a synced default silently switch a member's phone
  * onto an engine, or a backend, with no key behind it.
@@ -43,6 +43,9 @@ export interface OwnKeySettings {
   secretsBackend: SecretsBackend;
   /** The env-file backend's file, vault-relative. */
   envFilePath: string;
+  /** Spending limits in dollars, the plugin's own (usage/limits.ts); 0 turns one off. */
+  dailyLimitUsd: number;
+  monthlyLimitUsd: number;
 }
 
 export const DEFAULT_OWN_KEY_SETTINGS: OwnKeySettings = {
@@ -52,7 +55,24 @@ export const DEFAULT_OWN_KEY_SETTINGS: OwnKeySettings = {
   maxTokens: 4000,
   secretsBackend: 'secret-storage',
   envFilePath: DEFAULT_ENV_FILE_PATH,
+  dailyLimitUsd: 2,
+  monthlyLimitUsd: 20,
 };
+
+const limitOf = (v: unknown, fallback: number): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : fallback);
+
+/**
+ * THE SUBSCRIPTION FIRST (feedback, 2026-12-01: "if a subscription is connected,
+ * it needs to be always the preferred access instead of API access whenever
+ * possible"). On a computer where Claude Code or Codex is found, a chat runs
+ * there, on the subscription it is signed in with, whatever this device's
+ * radio says; the key is for where no runtime can run: phones, tablets, and a
+ * computer without one.
+ */
+export function effectiveEngine(choice: EngineChoice, where: { desktop: boolean; subscriptionFound: boolean }): EngineChoice {
+  if (!where.desktop) return 'own-key';
+  return where.subscriptionFound ? 'claude-code' : choice;
+}
 
 export interface LocalStorageHost {
   loadLocalStorage(key: string): unknown;
@@ -90,6 +110,8 @@ export function loadOwnKeySettings(app: LocalStorageHost): OwnKeySettings {
         : DEFAULT_OWN_KEY_SETTINGS.maxTokens,
     secretsBackend: isSecretsBackend(partial.secretsBackend) ? partial.secretsBackend : DEFAULT_OWN_KEY_SETTINGS.secretsBackend,
     envFilePath: envFilePath || DEFAULT_OWN_KEY_SETTINGS.envFilePath,
+    dailyLimitUsd: limitOf(partial.dailyLimitUsd, DEFAULT_OWN_KEY_SETTINGS.dailyLimitUsd),
+    monthlyLimitUsd: limitOf(partial.monthlyLimitUsd, DEFAULT_OWN_KEY_SETTINGS.monthlyLimitUsd),
   };
 }
 
@@ -103,6 +125,8 @@ export function saveOwnKeySettings(app: LocalStorageHost, settings: OwnKeySettin
     maxTokens: settings.maxTokens,
     secretsBackend: settings.secretsBackend,
     envFilePath: cleanVaultPath(settings.envFilePath) || DEFAULT_OWN_KEY_SETTINGS.envFilePath,
+    dailyLimitUsd: limitOf(settings.dailyLimitUsd, DEFAULT_OWN_KEY_SETTINGS.dailyLimitUsd),
+    monthlyLimitUsd: limitOf(settings.monthlyLimitUsd, DEFAULT_OWN_KEY_SETTINGS.monthlyLimitUsd),
   };
   app.saveLocalStorage(OWN_KEY_STORAGE_KEY, record);
 }

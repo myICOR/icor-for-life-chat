@@ -40,6 +40,17 @@ async function readThread(threadId: string, cwd: string, includeTurns: boolean):
   }
 }
 
+/** A thread's first and last moment: its turns' start and end when they say, else when it was made and last changed. */
+export function threadSpan(thread: Record<string, unknown>): { first: number; last: number } | null {
+  const turns = Array.isArray(thread.turns) ? thread.turns.filter(isRecord) : [];
+  const starts = turns.map((t) => ms(t.startedAt) ?? ms(t.createdAt)).filter((v): v is number => v !== null);
+  const ends = turns.map((t) => ms(t.completedAt) ?? ms(t.updatedAt)).filter((v): v is number => v !== null);
+  const first = starts.length ? Math.min(...starts) : ms(thread.createdAt);
+  const last = ends.length ? Math.max(...ends) : ms(thread.updatedAt);
+  if (first === null || last === null || last < first) return null;
+  return { first, last };
+}
+
 export const codexStore: SessionStore = {
   async list(cwd: string, limit: number): Promise<SessionSummary[]> {
     if (!cwd) return [];
@@ -76,6 +87,25 @@ export const codexStore: SessionStore = {
     const thread = await readThread(sessionId, cwd, true);
     if (!thread) return { entries: [], omitted: 0 };
     const entries = replayFromThread(thread, cwd);
+    /* CODEX'S HELPERS COME BACK WITH THEIR WORK (1.8.0-test.4): each helper's own thread is read too, and its items
+       follow the helper's opening as its transcript (stream = its thread), as a live run sends them. */
+    for (const entry of entries) {
+      const at = entry.events.map((e, i) => (e.kind === 'subagent-start' ? i : -1)).filter((i) => i >= 0);
+      for (const i of at.reverse()) {
+        const start = entry.events[i] as { agentId: string };
+        const child = await readThread(start.agentId, cwd, true);
+        if (!child) continue;
+        /* ITS REAL DURATION (1.8.0-test.5): from its thread's first and last moment, not the replay's. */
+        const span = threadSpan(child);
+        if (span) {
+          (start as { at?: number }).at = span.first;
+          const end = entry.events.find((e) => e.kind === 'subagent-end' && e.agentId === start.agentId) as { at?: number } | undefined;
+          if (end) end.at = span.last;
+        }
+        const kid = replayFromThread(child, cwd).flatMap((e) => e.events).filter((e) => e.kind !== 'turn-end' && e.kind !== 'aborted').map((e) => ({ ...e, stream: start.agentId }));
+        entry.events.splice(i + 1, 0, ...kid);
+      }
+    }
     if (entries.length <= cap) return { entries, omitted: 0 };
     return { entries: entries.slice(entries.length - cap), omitted: entries.length - cap };
   },

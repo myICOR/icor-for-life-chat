@@ -11,6 +11,7 @@ export type { RpcFrame, RpcHooks, RpcLaunch } from '../jsonrpc';
 
 export class CodexRpc extends JsonRpcProcess {
   override start(launch: RpcLaunch): void {
-    super.start({ ...launch, args: ['app-server'], label: 'codex app-server' });
+    // Extra arguments after `app-server` hold for this process only: what the chat may reach (reach.ts).
+    super.start({ ...launch, args: ['app-server', ...(launch.args ?? [])], label: 'codex app-server' });
   }
 }

@@ -40,6 +40,7 @@ function toAnthropicContent(content: EngineMessage['content']): unknown {
   return content.map((part: EngineContentPart) => {
     if (part.type === 'text') return { type: 'text', text: part.text };
     if (part.type === 'tool_use') return { type: 'tool_use', id: part.id, name: part.name, input: part.input };
+    if (part.type === 'image') return { type: 'image', source: { type: 'base64', media_type: part.mediaType, data: part.data } };
     return { type: 'tool_result', tool_use_id: part.toolUseId, content: part.content, is_error: part.isError };
   });
 }

@@ -86,6 +86,10 @@ function renderSubagent(transcript: SubagentTranscript): string {
       // What was done, in words, when the call carries it; the raw form
       // otherwise, so a transcript from before 0.6 still renders.
       lines.push(event.purpose ? `- ${event.purpose}` : `- \`${event.name}\` ${event.target}`.trimEnd());
+    } else if (event.kind === 'subagent-resume' || event.kind === 'subagent-message') {
+      // A continued helper (1.8.0-test.8): what it was asked next, where its new work begins.
+      const said = event.kind === 'subagent-resume' ? event.task : event.text;
+      lines.push(event.kind === 'subagent-resume' ? '## Asked next' : '## Written to it while it worked', '', said.trim() ? `> ${said.trim().replace(/\n/g, '\n> ')}` : '', '');
     }
   }
   return lines.join('\n');

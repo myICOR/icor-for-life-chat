@@ -1,11 +1,15 @@
-# ICOR AI Chat
+# ICOR Agents
 
-**A chat, right beside your notes.**
+**Beta.** ICOR for Life 3.0 is in beta: it shows how the ICOR methodology works in Obsidian, and it will change as we learn. An update can bring breaking changes; before a breaking update touches your notes, ICOR for Life tells you what changes, makes a backup and waits for your OK.
+
+**Works best with the ICOR for Life folder.** ICOR Agents is part of the ICOR for Life suite, and it is built for the free ICOR for Life folder: the scaffold with the folders, the schema, the templates and the AI instructions the plugins share. Get it at [myicor.com/obsidian](https://myicor.com/obsidian). In a vault without that folder, some features won't find what they expect, and things may not work as this README describes.
+
+**Holista and your other bots, right beside your notes.**
 
 Ask a question next to the note you are working on, and get an answer from a
 model that already knows which note is open and which lines you selected.
 
-Part of the [ICOR for Life](https://myicor.com) suite.
+Part of the [ICOR for Life](https://myicor.com/obsidian) suite.
 
 ## What it is for
 
@@ -161,11 +165,35 @@ Optionally, the Codex command line tool as a second engine.
    the left (or **New conversation** in the command palette).
 3. Ask something about the note you have open.
 
-## Continue on your phone
+## Use from your phone
 
-Hand a conversation to your phone and pick it up there. From that point
-permissions follow your own command line tool's settings rather than this
-plugin's.
+Your phone becomes a window onto your bots. Your computer does the work, on
+your own plan and with your own sign-in; Obsidian on your phone shows the same
+conversation, live, and can send, approve, answer and stop.
+
+1. On your computer: Settings, ICOR Agents, **Use from your phone**, turn on
+   "Let my phone reach this computer".
+2. Click **Show the code** and point your phone's camera at it. Open the link
+   in Obsidian. When the phone asks to find devices on your local network,
+   allow it.
+3. Open a bot on the phone.
+
+At home the phone reaches your computer over your Wi-Fi. Away from home it
+needs Tailscale, a free app that links your own devices privately: the
+settings show where to get it, and a switch turns it on and off for ICOR Agents.
+Your computer has to be on, with Obsidian open.
+
+**What crosses the network:** only your own messages and your bots' answers,
+between your phone and your computer, encrypted end to end with a key that
+only travelled in the code on your screen. Your Claude or ChatGPT login never
+leaves your computer, and nothing goes through a server of ours. Each phone
+can be revoked in the settings.
+
+## Continue on your phone with Remote Control
+
+Hand a conversation to Claude's own app on your phone and pick it up there.
+From that point permissions follow your own command line tool's settings
+rather than this plugin's.
 
 ## Safety
 
@@ -244,9 +272,47 @@ There is no prompt box, because your vault already has one: its `AGENTS.md`.
   vault's `00 Daily Scratchpad/` keeps working while it exists.
 - **Reads your vault's `AGENTS.md`, skills and schema**, never writes them
   (see "What it reads").
+- **Keeps your API keys** (Settings → Keys) only in Obsidian's keychain on
+  this device. What each key is (its name, its variable, which bots may use
+  it) is in `keys.json` in the plugin's folder, never the key. A bot that may
+  use a key gets it as an environment variable of its own chat only; the
+  plugin's own local connectors start with those variables empty. In Claude
+  Code chats a key is hidden from every tool's output before the AI reads it.
+  Codex chats get a key only when you turn that on for it, because there the
+  AI sees what a command prints. Connectors and hooks from your own Claude
+  Code or Codex settings are started by those apps and see the chat's
+  environment.
+- **Shows files from a Workbench folder's hidden `.work/`** in a chat and in
+  a conversation note, read straight from the file: nothing is copied or
+  moved. No other hidden folder is shown: never Obsidian's own folder,
+  `.icor-for-life/` or an AI app's settings. Open shows pictures, films and
+  sounds inside Obsidian, opens PDF, Markdown, text, CSV and JSON with their
+  app, and only shows anything else in its folder; it never runs a file.
+- **Before a breaking update** changes your notes, it tells you what changes,
+  makes a backup in `.icor-for-life/backups/` and waits for your OK.
 
 **The plugin itself makes no network calls on the default engine.** Your
-command line tool talks to Anthropic under your own account.
+command line tool (Claude Code or Codex) talks to its own service under your
+own account. The plugin never downloads or installs code: updates come only
+through Obsidian.
+
+**Network access the plugin makes itself, only for what you turn on or ask for:**
+
+- **Your own API key** (the engine on phones and tablets): your messages go
+  to the service you chose (Anthropic or OpenRouter).
+- **Voice calls**: to ElevenLabs, with your ElevenLabs key.
+- **Connectors you add**: signing in to the service (OAuth) and its own icon,
+  from that service's address.
+- **Linear inbox** for a bot you connect to Linear: its notifications and the
+  files of a comment, from Linear, with that bot's key.
+- **A phone paired to your computer**: the phone talks only to your computer.
+
+**Network access, only when you turn it on:** "Use from your phone" opens a
+port on your computer (27183 unless you change it) that answers only on your
+home network, and on Tailscale when you switch that on. It never answers on a
+public address. Every request is encrypted and must come from a phone you
+paired. The plugin never runs or changes Tailscale; it only looks for its
+address.
 
 ## Good to know
 
@@ -269,12 +335,12 @@ the problem on a clean install of the current release before reporting it.
 
 ## Part of the ICOR for Life suite
 
-ICOR AI Chat is one of the plugins of ICOR for Life: your life and work in Obsidian as plain markdown, organised by ICOR (Input, Control, Output, Refine). Each plugin works on its own. Together they work best, because they share one structure for your notes, one look and one place for your AI.
+ICOR Agents is one of the plugins of [ICOR for Life](https://myicor.com/obsidian): your life and work in Obsidian as plain markdown, organised by ICOR (Input, Control, Output, Refine). Each plugin works on its own. Together they work best, because they share one structure for your notes, one look and one place for your AI.
 
 - [ICOR Objects](https://github.com/myICOR/icor-for-life-objects): your notes as connected objects, each of the right type in its folder.
 - [ICOR Journal](https://github.com/myICOR/icor-for-life-journal): your journal entries as a calm journal you can browse.
 - [ICOR Planner](https://community.obsidian.md/plugins/icor-for-life-planner): your week on one board, with tasks, starred email and calendars.
-- **ICOR AI Chat** (this plugin): a chat panel and bots that work from your vault.
+- **ICOR Agents** (this plugin): a chat panel and bots that work from your vault.
 - [ICOR Connect](https://community.obsidian.md/plugins/icor-for-life-connect): your myICOR membership inside your vault.
 - [ICOR Canvases](https://community.obsidian.md/plugins/icor-for-life-canvases): ink, nested canvases, and where every note sits on them.
 - [ICOR Focus](https://community.obsidian.md/plugins/icor-for-life-focus): a map of where your attention goes.
@@ -285,7 +351,7 @@ ICOR AI Chat is one of the plugins of ICOR for Life: your life and work in Obsid
 - [ICOR Terminal](https://community.obsidian.md/plugins/icor-for-life-terminal): a real terminal inside your vault.
 - [ICOR Interface](https://community.obsidian.md/plugins/icor-for-life-interface): the vault's look in one place, drawn by the INKLINE theme.
 
-They are made for the ICOR for Life vault, which sets up the folders, the note types and the AI they share. Get it, and learn the ICOR way, at [myicor.com](https://myicor.com).
+They are made for the ICOR for Life vault, which sets up the folders, the note types and the AI they share. Get it, and learn the ICOR way, at [myicor.com/obsidian](https://myicor.com/obsidian).
 
 ## Licence
 

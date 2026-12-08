@@ -3,11 +3,11 @@
  *
  * ALIVE IN ONE PLACE (0.25.0): a face moves only in the Bots sidebar. Every
  * other face (the details page, the chat, the call bar, a mention, the voice
- * cards) is `still`: its line and eyes as an icon, nothing moving (Tom,
- * 2026-11-29). No pupils, no glint (Tom, 2026-11-29, "dont add pupils
+ * cards) is `still`: its line and eyes as an icon, nothing moving (feedback,
+ * 2026-11-29). No pupils, no glint (feedback, 2026-11-29, "dont add pupils
  * (black dots) into the eyes").
  *
- * THE EYES (0.26.0; ellipses since 0.32.0, Tom 2026-11-30): two upright
+ * THE EYES (0.26.0; ellipses since 0.32.0, feedback 2026-11-30): two upright
  * ellipses. In the sidebar they glance: the gaze jumps to a new spot, lands
  * on a spring with a little overshoot, and holds a moment before the next.
  * Both eyes slide across the face together, lean into the look, and the eye
@@ -116,18 +116,21 @@ interface Live {
   /** The line as it is drawn now, and the shape it eases to (null when it is home). */
   cur: Pt[];
   goal: Pt[] | null;
+  /** A mood (happy, sad, angry, confused) moves until this time (seconds), then holds still (1.7.5). */
+  moodUntil: number;
+  /** Whether the loop draws it now: a face that has nothing to do sleeps until something wakes it (1.7.5). */
+  awake: boolean;
 }
 
 const live = new Set<Live>();
 let raf = 0;
-let sleeper: number | null = null;
 let last = 0;
 
-/* THE POINTER (0.37.0, Tom: "look at the mouse position if the user gets
+/* THE POINTER (0.37.0, feedback: "look at the mouse position if the user gets
  * close to the bot face(s)"). One listener for every face: where the pointer
  * is and when it last moved. A face at ease turns to look at it while it is
  * near, and goes back to its own glances when it leaves or rests. */
-const pointer = { x: 0, y: 0, at: 0 };
+const pointer = { x: 0, y: 0, at: -Infinity };
 let pointerHooked = false;
 function hookPointer(): void {
   if (pointerHooked || typeof window === 'undefined') return;
@@ -136,8 +139,15 @@ function hookPointer(): void {
     pointer.x = e.clientX;
     pointer.y = e.clientY;
     pointer.at = performance.now();
+    // A sleeping idle face near the pointer wakes to look at it; one check per frame of movement, none while still.
+    if (!pointerCheck && live.size) pointerCheck = window.requestAnimationFrame(() => {
+      pointerCheck = 0;
+      const now = performance.now();
+      for (const f of live) if (!f.awake && f.state === 'idle' && f.root.isConnected && gazeAtPointer(f, now)) wake(f);
+    });
   }, { passive: true, capture: true });
 }
+let pointerCheck = 0;
 
 /** Where the pointer is from a face, as a gaze (-1..1 each way), or null when it is not near or has rested a while. */
 function gazeAtPointer(f: Live, now: number): [number, number] | null {
@@ -183,7 +193,8 @@ function at(pts: Pt[], i: number): Pt {
   return pts[((i % pts.length) + pts.length) % pts.length] ?? [50, 50];
 }
 
-function frame(f: Live, dt: number): void {
+/** One frame of a face. Returns whether it still needs frames: false once it has nothing to do (1.7.5). */
+function frame(f: Live, dt: number): boolean {
   const { g, state: x } = f;
   f.t += dt;
   /* THE MORPH: every point eases toward its place in the goal shape (the
@@ -205,7 +216,7 @@ function frame(f: Live, dt: number): void {
   const line = f.cur;
   let drawn: Pt[] = line;
   // The line: needs you pulses into the marker and trembles with it; angry trembles; a restless figure shivers a little.
-  let strength = x === 'angry' ? 1 : g.restless && x !== 'rest' ? 0.25 : 0;
+  let strength = x === 'angry' ? 1 : g.restless && x !== 'rest' && x !== 'idle' ? 0.25 : 0;
   if (x === 'need') {
     f.needT += dt;
     const k = (1 - Math.cos((f.needT / 1.9) * TAU)) / 2;
@@ -258,16 +269,18 @@ function frame(f: Live, dt: number): void {
   const tilt = f.home.roll * (x === 'work' ? 0.4 : 1) + (x === 'confused' ? Math.sin(f.t * 1.7) * 6 : deep ? -5 : 0);
   f.tilt += (tilt - f.tilt) * a;
   let bob = 0;
-  if (x === 'happy') {
+  if (x === 'happy' && f.t < f.moodUntil) {
     const c = f.t % 3.4;
     if (c < 0.75) bob = -Math.abs(Math.sin(c * Math.PI * 4)) * 3.2 * (1 - c / 0.75);
   }
-  /* AFLOAT (0.35.0, Tom: "with the combination of shadows we can make it
+  /* AFLOAT (0.35.0, feedback: "with the combination of shadows we can make it
      even more bobbly"): a face at ease floats up and down on its own beat,
      squashes a little at the bottom of each bob like something soft, and its
      shadow draws in and pales as it rises. */
   const s = Math.sin(f.t * 1.9 + g.phase * TAU);
-  const easy = x === 'idle' || x === 'think' || x === 'work' || x === 'happy';
+  /* An idle face holds still (1.7.5, run 3's R3-47: a Bots tab of floating faces kept a core busy for hours); it floats
+     while it thinks, works or is happy. */
+  const easy = x === 'think' || x === 'work' || (x === 'happy' && f.t < f.moodUntil);
   bob += easy ? -s * 1.7 : 0;
   const squash = easy ? Math.max(0, -s) ** 3 * 0.045 : 0;
   const yb = f.floor;
@@ -313,23 +326,17 @@ function frame(f: Live, dt: number): void {
     omega = 13;
     f.glanceAt = Math.max(f.glanceAt, f.t + 1.2);
   } else if (x === 'idle') {
-    // A glance: jump to a new spot now and then, hold it, often come back to the middle.
-    if (f.t >= f.glanceAt) {
-      const home = f.rand() < 0.4;
-      f.gx.t = home ? f.home.gx + (f.rand() - 0.5) * 0.2 : (f.rand() * 2 - 1);
-      f.gy.t = home ? f.home.gy + (f.rand() - 0.5) * 0.15 : (f.rand() * 1.3 - 0.7);
-      f.glanceAt = f.t + 1.5 + f.rand() * 2.9;
-    }
-    gx = f.gx.t;
-    gy = f.gy.t;
+    // Idle and nothing near: it looks home and rests there (no glances of its own any more, 1.7.5).
+    gx = f.home.gx;
+    gy = f.home.gy;
   }
   f.gx.t = gx;
   f.gy.t = gy;
   stepSpring(f.gx, omega * 0.88, 0.64, dt);
   stepSpring(f.gy, omega * 0.88, 0.64, dt);
-  // A blink now and then while idle, working or thinking; sometimes two.
+  // A blink now and then while working or thinking, and while idle with the pointer near (1.7.5); sometimes two.
   let open = 1;
-  if (x === 'idle' || x === 'work' || x === 'think') {
+  if ((x === 'idle' && seen) || x === 'work' || x === 'think') {
     if (f.t >= f.blinkAt) {
       f.blinks = [f.t];
       if (f.rand() < 0.1) f.blinks.push(f.t + 0.46);
@@ -349,12 +356,23 @@ function frame(f: Live, dt: number): void {
     f.mk.setAttribute('cy', m[1].toFixed(2));
     f.tail.setAttribute('d', dPath(tail.map((p) => { const q = turned(p, lx, ly); return [q[0], q[1]] as Pt; }), false));
   }
+  let eyesMoving = false;
   f.eyes.forEach((_, i) => {
     const e = g.eyes[i as 0 | 1];
     const scale = (x === 'need' ? 1.2 : x === 'confused' ? (i ? 0.78 : 1.18) : 1) * e.scale;
     f.k[i] = (f.k[i] ?? 1) + (scale - (f.k[i] ?? 1)) * a;
+    if (Math.abs(scale - (f.k[i] ?? 1)) > 0.002) eyesMoving = true;
   });
   placeEyes(g, f.eyes, f.pus, lx, ly, open, f.k);
+  /* STILL NEEDED? Work, thinking and needs-you move for as long as they last (a turn is running, or it waits for you);
+     a mood moves for a few seconds; idle only while something settles: a morph, a tremble, a blink, the gaze, the tilt,
+     the eyes, or the pointer near it. */
+  if (x === 'work' || x === 'think' || x === 'need') return true;
+  if ((x === 'happy' || x === 'sad' || x === 'angry' || x === 'confused') && f.t < f.moodUntil) return true;
+  if (f.goal || f.jit || seen) return true;
+  if (f.blinks.some((b) => f.t - b < 0.45)) return true;
+  const unsettled = (sp: Spring) => Math.abs(sp.x - sp.t) > 0.002 || Math.abs(sp.v) > 0.01;
+  return unsettled(f.gx) || unsettled(f.gy) || Math.abs(f.tilt - tilt) > 0.02 || eyesMoving;
 }
 
 /**
@@ -413,42 +431,119 @@ function tick(now: number): void {
   raf = 0;
   const dt = Math.min(0.05, (now - last) / 1000 || 0.016);
   last = now;
-  let shown = 0;
   for (const f of [...live]) {
     if (!f.root.isConnected) {
-      live.delete(f);
+      forget(f);
       continue;
     }
-    // A face in a hidden sidebar or a background tab is not drawn.
-    if (f.root.getClientRects().length === 0) continue;
-    shown += 1;
-    frame(f, dt);
+    if (!f.awake) continue;
+    // A face in a hidden sidebar or a background tab is not drawn; it sleeps, and showing it again wakes it.
+    if (f.root.getClientRects().length === 0) {
+      f.awake = false;
+      continue;
+    }
+    f.awake = frame(f, dt);
   }
-  schedule(shown > 0);
+  schedule();
 }
 
-/* The loop runs at the screen's rate while a moving face is visible, and
-   looks again twice a second while every moving face is hidden. */
-function schedule(visible: boolean): void {
-  if (live.size === 0 || raf || sleeper !== null) return;
-  if (visible) {
-    raf = window.requestAnimationFrame(tick);
+/* THE LOOP RUNS ONLY WHILE A FACE HAS SOMETHING TO DO (1.7.5, run 3's R3-47). A face that has settled sleeps: no frame,
+   no timer, no polling. It wakes when its state or subject changes, when it comes into view (an IntersectionObserver,
+   not a poll), when the pointer comes near it, or when its window comes back. A hidden window or a window without focus
+   draws nothing. */
+function schedule(): void {
+  if (raf || !windowActive()) return;
+  for (const f of live) {
+    if (f.awake) {
+      raf = windowFocused() ? window.requestAnimationFrame(tick) : window.setTimeout(() => tick(performance.now()), UNFOCUSED_MS);
+      return;
+    }
+  }
+}
+
+/* A face the person watches keeps moving while another app has the focus (1.8.0-test.7, feedback: it froze). Only a hidden
+   window draws nothing; a window without focus draws at a lower rate, to spare the battery. */
+function windowActive(): boolean {
+  return typeof document === 'undefined' || !document.hidden;
+}
+
+function windowFocused(): boolean {
+  return typeof document === 'undefined' || typeof document.hasFocus !== 'function' || document.hasFocus();
+}
+
+/** Unfocused, a frame about every 66 ms (about 15 a second) instead of every display frame. */
+const UNFOCUSED_MS = 66;
+
+/** Wake a face (and the loop): it draws until it has settled again. */
+function wake(f: Live): void {
+  /* A face whose element was taken out and put back left the loop when it was out (tick forgets a face that is not in
+     the page); waking it brings it back, so it never stays frozen (1.8.0-test.7). */
+  if (!live.has(f)) {
+    if (f.root.isConnected) join(f);
     return;
   }
-  sleeper = window.setTimeout(() => {
-    sleeper = null;
+  if (!f.awake) {
+    f.awake = true;
+    if (!raf) last = performance.now();
+  }
+  schedule();
+}
+
+/* Faces come back into view (a tab brought forward, a sidebar opened): the observer wakes them, nothing polls. */
+let seer: IntersectionObserver | null = null;
+const byRoot = new WeakMap<Element, Live>();
+function observe(f: Live): void {
+  if (typeof IntersectionObserver === 'undefined') return;
+  seer ??= new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      const face = byRoot.get(e.target);
+      // A face put back in the page (the row it sits in came back) joins the loop again; one that moves carries on.
+      if (face && e.isIntersecting && (face.state !== 'idle' || !live.has(face))) wake(face);
+    }
+  });
+  byRoot.set(f.root, f);
+  seer.observe(f.root);
+}
+
+/* Out of the loop. The observer keeps watching, so the face comes back when its element is put back in the page; a face
+   that is stopped or destroyed lets go of the observer too (drop). */
+function forget(f: Live): void {
+  live.delete(f);
+}
+
+function drop(f: Live): void {
+  live.delete(f);
+  seer?.unobserve(f.root);
+}
+
+/** For the tests: whether a face is in the loop now. */
+export function faceInLoop(face: BotFace): boolean {
+  const f = (face as unknown as { live: Live | null }).live;
+  return f !== null && live.has(f);
+}
+
+/* The window comes back (shown, or focused): faces that are doing something carry on; idle faces stay still. */
+let windowHooked = false;
+function hookWindow(): void {
+  if (windowHooked || typeof window === 'undefined') return;
+  windowHooked = true;
+  const back = () => {
+    for (const f of live) if (f.state !== 'idle') f.awake = true;
     last = performance.now();
-    raf = window.requestAnimationFrame(tick);
-  }, 500);
+    schedule();
+  };
+  window.addEventListener('focus', back);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) back(); });
 }
 
 function join(f: Live): void {
   hookPointer();
+  hookWindow();
   live.add(f);
-  if (!raf && sleeper === null) {
-    last = performance.now();
-    raf = window.requestAnimationFrame(tick);
-  }
+  observe(f);
+  f.awake = true;
+  last = performance.now();
+  schedule();
 }
 
 /**
@@ -514,11 +609,11 @@ export class BotFace {
     } else {
       this.root.setAttribute('aria-hidden', 'true');
     }
-    /* DEPTH (0.34.0, Tom 2026-11-30: lit from above and a shadow, each its
+    /* DEPTH (0.34.0, feedback 2026-11-30: lit from above and a shadow, each its
        own setting; cheeks were tried and dropped as too childish). Every face
        carries them and the body classes the settings set show them. The
        light is a gradient and a shine clipped to the face's own line (a
-       <use> of it); both sit on the domed face and turn with it (Tom: "it
+       <use> of it); both sit on the domed face and turn with it (feedback: "it
        should properly move based on the 3D shape of the face moving"). The
        shadow sits under the face and does not turn. */
     const id = `aic-face-${++faceIds}`;
@@ -545,7 +640,7 @@ export class BotFace {
     g.eyes.forEach((e, i) => {
       const eye = el('g', { class: 'aic-face__eye', transform: `translate(${e.x} ${e.y}) scale(${e.scale})` }, this.fig);
       if (e.square) el('rect', { class: 'aic-face__pu', x: -e.r * 0.9, y: -e.r * 0.9, width: e.r * 1.8, height: e.r * 1.8 }, eye);
-      // Upright ellipses (Tom: "vertical elipses"), no pupils.
+      // Upright ellipses (feedback: "vertical elipses"), no pupils.
       else el('ellipse', { class: 'aic-face__pu', rx: e.rx, ry: e.ry }, eye);
       el('path', { class: 'aic-face__arc', d: `M${-e.r * 1.2} ${e.r * 0.5} Q0 ${-e.r * 1.5} ${e.r * 1.2} ${e.r * 0.5}` }, eye);
       el('path', { class: 'aic-face__lid', d: `M${-e.r * 1.15} ${-e.r * 0.1} Q0 ${e.r * 1.1} ${e.r * 1.15} ${-e.r * 0.1}` }, eye);
@@ -603,7 +698,24 @@ export class BotFace {
     const shown: FaceState = roomy || state === 'need' || state === 'rest' ? state : 'idle';
     // A small face in the sidebar still wanders and blinks; it just shows no moods.
     const moves = !this.still && !reducedMotion() && (roomy ? MOVING.includes(shown) || this.g.restless : shown === 'idle' || shown === 'need');
-    if (shown === this.state && moves === (this.live !== null)) return;
+    if (shown === this.state && moves === (this.live !== null)) {
+      // The same state again: a face that left the loop while out of the page is brought back (1.8.0-test.7).
+      if (this.live) wake(this.live);
+      return;
+    }
+    /* FROM ONE MOOD TO THE NEXT, NEVER A RESTART (1.8.0-test.2; feedback: "it's just
+       glitching between the different states"). A face that moves and keeps
+       moving takes the new state into the loop it already runs: its springs,
+       its glance and its line carry on from where they are and ease into the
+       new state's motion. Stopping and starting again put it back to rest for
+       a frame and began a new loop, which, many times a second, was the glitch. */
+    if (moves && this.live) {
+      this.state = shown;
+      this.fig.setAttribute('class', `aic-face__fig is-${shown}`);
+      this.live.state = shown;
+      wake(this.live);
+      return;
+    }
     this.state = shown;
     this.fig.setAttribute('class', `aic-face__fig is-${shown}`);
     this.stop();
@@ -643,6 +755,8 @@ export class BotFace {
       jt: null,
       cur: this.g.pts.map((p) => [p[0], p[1]] as Pt),
       goal: this.subjectPts,
+      moodUntil: this.g.phase * 10 + 8,
+      awake: true,
     };
     this.live = f;
     join(f);
@@ -660,6 +774,7 @@ export class BotFace {
     this.fig.classList.toggle('is-morphed', shape !== null);
     if (this.live) {
       this.live.goal = this.subjectPts ?? this.g.pts;
+      wake(this.live);
     } else {
       this.rest();
     }
@@ -667,7 +782,7 @@ export class BotFace {
 
   private stop(): void {
     if (!this.live) return;
-    live.delete(this.live);
+    drop(this.live);
     this.live = null;
     this.rest();
     const ln = this.fig.querySelector<SVGPathElement>('.aic-face__ln');

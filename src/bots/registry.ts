@@ -13,16 +13,24 @@
  * through Obsidian's own rename, so every link to those files follows. */
 
 import { Events, normalizePath, parseYaml, TFile, TFolder } from 'obsidian';
-import type { App } from 'obsidian';
+import type { App, TAbstractFile } from 'obsidian';
 import {
   BOTS_README, LEAD_DESCRIPTION, LEAD_NAME, LEAD_ROLE, LEGACY_BOT_FILE, LEGACY_CONVERSATION_FOLDER, LEGACY_MEMORY_FILE,
-  botFileName, botFolderName, botFrom, botsRootFor, legacyBotFields, legacyMemoryLine, memoryFileName, newBotFile, newMemoryFile, replaceBody,
-  splitFrontmatter, suggestFace,
+  botFileName, botFolderName, botFrom, isTemporaryBotName, botsRootFor, legacyBotFields, legacyMemoryLine, memoryFileName, newBotFile, newMemoryFile, replaceBody,
+  splitFrontmatter, suggestFace, botsFromComputer,
 } from './format';
 import type { Bot } from './format';
+import type { PhoneBot } from '../phone/protocol';
 import { RECENT_JOURNAL_CHARS, journalFolder, journalHeadings, journalNoteHead, journalPath, renderJournalEntries } from './journal';
 import type { JournalEntry } from './journal';
-import { byDay, conversationNoteHead, conversationNotePath, dayOf, lastLine, linkMentions, renderTurns } from './conversation';
+import { byDay, conversationNoteHead, conversationNotePath, dayOf, linkMentions, renderTurns } from './conversation';
+import { EXCHANGE_CAP, exchangesBetween, readExchanges } from './botMessages';
+import type { Exchange, ExchangeStore, Party } from './botMessages';
+import { lastPersonLine, parseGroupNote, nestedKey, nestedNotePath, nestedUnder, readStore, groupNotePath, groupKey, sessionId, sessionKeyOfNote, sessionNoteHead, sessionNameFromMessage, uniqueName, NEW_SESSION_NAME, NEW_GROUP_NAME } from './sessions';
+import type { NestedSession, Group, SessionStoreData } from './sessions';
+import { archivedSessions, isSessionArchived, isSessionPinned, listedNested, namesToTrash, removeSession, restoreSession, sessionNotePaths, setSessionArchived, switcherRows, toggleSessionPin } from './sessionList';
+import type { RemovedSession, SwitchRow } from './sessionList';
+import { sessionStateOf } from '../state/sessionState';
 import type { LoggedTurn } from './conversation';
 import { maskSecrets } from '../safety/secrets';
 import type { FaceState } from './faceView';
@@ -35,6 +43,10 @@ export interface BotActivity {
   reason?: string;
   /** The face shape of what it works on right now (src/bots/work.ts), or none. */
   subject?: string | null;
+  /** How its last turn ended when not well (1.8.0-test.18): the person stopped it, or an error. Cleared by the next turn. */
+  outcome?: 'stopped' | 'failed' | null;
+  /** When its current turn began (ms), while it works (1.8.0-test.18): "Working · 2 min". */
+  since?: number | null;
 }
 
 /** The session a bot holds on this computer, per runtime. */
@@ -70,6 +82,12 @@ export class BotRegistry extends Events {
   private reloadTimer: number | null = null;
   /** True while a rename moves the bot's files: the half-moved state is never read. */
   private renaming = false;
+  /**
+   * On a paired phone, the computer's bots (src/phone/client.ts cachedBots):
+   * the Bots tab lists these instead of this device's copy of the folder,
+   * which Sync may not have caught up with. Null: this device's own folder.
+   */
+  private canon: PhoneBot[] | null = null;
 
   constructor(private readonly app: App, private readonly sessionsPath: string, private readonly conversationsRoot: () => string) {
     super();
@@ -101,17 +119,26 @@ export class BotRegistry extends Events {
     return id ? this.bots.find((b) => b.id === id) ?? null : null;
   }
 
+  /** On a paired phone: the computer's bots, listed from now on; null goes back to this device's folder. */
+  setCanon(list: PhoneBot[] | null): void {
+    if (JSON.stringify(list) === JSON.stringify(this.canon)) return;
+    this.canon = list;
+    if (this.loaded) void this.reload();
+  }
+
   /** Read every bot and start following changes under the Bots folder. */
   async start(register: (ref: ReturnType<App['vault']['on']>) => void): Promise<void> {
     await this.loadSessions();
+    await this.loadNested();
+    await this.loadExchanges();
     await this.loadCalls();
     await this.loadState();
     const touched = (path: string, old?: string) => {
       const root = this.root;
       if (path.startsWith(`${root}/`) || path === root || (old && old.startsWith(`${root}/`))) this.scheduleReload();
     };
-    register(this.app.vault.on('create', (f) => touched(f.path)));
-    register(this.app.vault.on('modify', (f) => touched(f.path)));
+    register(this.app.vault.on('create', (f) => { touched(f.path); this.noteTouched(f); }));
+    register(this.app.vault.on('modify', (f) => { touched(f.path); this.noteTouched(f); }));
     register(this.app.vault.on('delete', (f) => touched(f.path)));
     register(this.app.vault.on('rename', (f, old) => touched(f.path, old)));
     await this.reload();
@@ -133,7 +160,8 @@ export class BotRegistry extends Events {
     if (root instanceof TFolder) {
       for (const child of [...root.children]) {
         if (!(child instanceof TFolder)) continue;
-        if (!(this.app.vault.getAbstractFileByPath(`${child.path}/${botFileName(child.name)}`) instanceof TFile)) await this.migrate(child);
+        // A phone that follows a computer only reads: a half-synced folder is not migrated here.
+        if (!this.canon && !(this.app.vault.getAbstractFileByPath(`${child.path}/${botFileName(child.name)}`) instanceof TFile)) await this.migrate(child);
         const file = this.app.vault.getAbstractFileByPath(`${child.path}/${botFileName(child.name)}`);
         if (!(file instanceof TFile)) continue;
         const text = await this.app.vault.cachedRead(file);
@@ -153,7 +181,7 @@ export class BotRegistry extends Events {
         if (Array.isArray(raw)) sections = raw.filter((s): s is string => typeof s === 'string' && !!s.trim());
       }
     }
-    this.bots = bots;
+    this.bots = this.canon ? botsFromComputer(this.canon, bots, root instanceof TFolder ? root.path : this.root) : bots;
     this.sections = sections;
     for (const bot of bots) this.lastLines.set(bot.id, await this.readLastLine(bot));
     this.loaded = true;
@@ -339,7 +367,16 @@ export class BotRegistry extends Events {
       if (newFolder !== oldFolder) await move(oldFolder, newFolder);
       const file = this.app.vault.getAbstractFileByPath(`${newFolder}/${botFileName(name)}`);
       if (file instanceof TFile) {
-        await fm.processFrontMatter(file, (front: Record<string, unknown>) => { front.name = name; });
+        /* The old name stays in `aliases` (09 AI/Bots/README.md), so `[[Larry]]` written anywhere still finds the bot;
+           a temporary "New bot" is not kept (1.8.0-test.27): it is the next new bot's name. */
+        const old = bot.name;
+        await fm.processFrontMatter(file, (front: Record<string, unknown>) => {
+          front.name = name;
+          if (old && old !== name && !isTemporaryBotName(old)) {
+            const have = Array.isArray(front.aliases) ? (front.aliases as unknown[]).filter((a): a is string => typeof a === 'string') : typeof front.aliases === 'string' ? [front.aliases] : [];
+            front.aliases = [...new Set([...have, old])].filter((a) => a !== name);
+          }
+        });
         // Every conversation of the bot points at the renamed note, whatever its old link resolved to.
         for (const note of notes) {
           const now = this.app.vault.getAbstractFileByPath(note.path) instanceof TFile ? note : null;
@@ -465,8 +502,11 @@ export class BotRegistry extends Events {
     const out: TFile[] = [];
     for (const f of this.app.vault.getMarkdownFiles()) {
       if (!f.path.startsWith(`${root}/`)) continue;
-      const raw: unknown = this.app.metadataCache.getFileCache(f)?.frontmatter?.bot;
+      const fm = this.app.metadataCache.getFileCache(f)?.frontmatter;
+      const raw: unknown = fm?.bot;
       if (typeof raw !== 'string') continue;
+      // A nested session's or a group's note is not the bot's main conversation (1.8.0-test.3).
+      if (typeof fm?.session === 'string' && fm.session) continue;
       const link = /^\[\[([^\]|#]+)/.exec(raw.trim())?.[1] ?? raw.trim();
       const dest = this.app.metadataCache.getFirstLinkpathDest(link, f.path);
       if (dest ? dest.path === bot.file : link === bot.id) out.push(f);
@@ -500,7 +540,9 @@ export class BotRegistry extends Events {
   private async readLastLine(bot: Bot): Promise<{ text: string; at: number }> {
     const newest = this.conversationNotes(bot)[0];
     if (!newest) return { text: bot.description, at: 0 };
-    return { text: lastLine(await this.app.vault.cachedRead(newest)) || bot.description, at: newest.stat.mtime };
+    // The person's own last words, never the bot's (a bot's claim is not a fact the sidebar may print).
+    const yours = lastPersonLine(await this.app.vault.cachedRead(newest));
+    return { text: yours ? `You: ${yours}` : bot.description, at: newest.stat.mtime };
   }
 
   /** Append turns to the bot's conversation, one note per day, its name and the notes it names as links. */
@@ -587,12 +629,56 @@ export class BotRegistry extends Events {
     });
   }
 
+  /* ------------------------------------------- when each session last changed (1.8.0-test.22, ICOR-72) */
+
+  /** By session key (the bot, `<bot>#<id>`, `group:<id>`): a message in its notes, its start, a new state. In memory;
+   *  read once from the conversation notes' times, then kept up to date. The App navigation lists the newest first. */
+  private readonly touched = new Map<string, number>();
+  private touchedPrimed = false;
+
+  /** When a session last changed (ms), or null when nothing says so. */
+  touchedAt(key: string): number | null {
+    this.primeTouched();
+    return this.touched.get(key) ?? null;
+  }
+
+  private touch(key: string, at = Date.now()): boolean {
+    if ((this.touched.get(key) ?? -Infinity) >= at) return false;
+    this.touched.set(key, at);
+    return true;
+  }
+
+  private primeTouched(): void {
+    if (this.touchedPrimed || !this.loaded) return;
+    this.touchedPrimed = true;
+    const root = `${normalizePath(this.conversationsRoot())}/`;
+    for (const f of this.app.vault.getMarkdownFiles()) {
+      if (!f.path.startsWith(root)) continue;
+      const key = sessionKeyOfNote(f.basename, this.sessionData, this.bots);
+      if (key) this.touch(key, f.stat.mtime);
+    }
+  }
+
+  /** A conversation note was written: its session changed now (a new message), and the navigation hears it. */
+  private noteTouched(f: TAbstractFile): void {
+    if (!(f instanceof TFile) || f.extension !== 'md') return;
+    if (!f.path.startsWith(`${normalizePath(this.conversationsRoot())}/`)) return;
+    const key = sessionKeyOfNote(f.basename, this.sessionData, this.bots);
+    if (key && this.touch(key, Math.max(Date.now(), f.stat.mtime))) this.trigger('touched', key);
+  }
+
   /* ------------------------------------------------------------- activity */
 
   /** What a bot is doing; `unread` adds one reply the person has not seen. */
   setActivity(id: string, activity: BotActivity, unread = false): void {
     const before = this.activity.get(id);
-    if (before?.state === activity.state && before.reason === activity.reason && (before.subject ?? null) === (activity.subject ?? null) && !unread) return;
+    // A turn's start is kept while it works, so "Working · 2 min" counts from the turn, not from its last tool (1.8.0-test.18).
+    const working = activity.state === 'work' || activity.state === 'think' || activity.state === 'need';
+    const wasWorking = before?.state === 'work' || before?.state === 'think' || before?.state === 'need';
+    if (working && activity.since === undefined) activity = { ...activity, since: wasWorking ? (before?.since ?? Date.now()) : Date.now() };
+    if (before?.state === activity.state && before.reason === activity.reason && (before.subject ?? null) === (activity.subject ?? null) && (before.outcome ?? null) === (activity.outcome ?? null) && !unread) return;
+    // A new state is shown by its shape only: the navigation's order follows messages and starts, so a row never jumps
+    // while it works or waits (the review of 1.8.0-test.22).
     this.activity.set(id, activity);
     if (unread) {
       this.unreadCounts[id] = (this.unreadCounts[id] ?? 0) + 1;
@@ -753,6 +839,372 @@ export class BotRegistry extends Events {
     } catch {
       this.sessions = {};
     }
+  }
+
+  /* ------------------------------------------- nested sessions and groups */
+
+  /** The plugin's own record of nested sessions and groups: the only thing that makes one exist. */
+  sessionData: SessionStoreData = { nested: [], groups: [] };
+
+  private get nestedPath(): string {
+    return this.sessionsPath.replace(/[^/]+$/, 'nested-sessions.json');
+  }
+
+  private async loadNested(): Promise<void> {
+    try {
+      const adapter = this.app.vault.adapter;
+      this.sessionData = (await adapter.exists(this.nestedPath)) ? readStore(JSON.parse(await adapter.read(this.nestedPath))) : { nested: [], groups: [] };
+    } catch {
+      this.sessionData = { nested: [], groups: [] };
+    }
+  }
+
+  private async saveNested(): Promise<void> {
+    try {
+      await this.app.vault.adapter.write(this.nestedPath, JSON.stringify(this.sessionData, null, 2));
+    } catch {
+      // Kept for this run.
+    }
+    this.trigger('changed');
+  }
+
+  /** A bot's nested sessions, the newest first. */
+  nestedOf(bot: string): NestedSession[] {
+    return nestedUnder(this.sessionData, bot);
+  }
+
+  nested(bot: string, id: string): NestedSession | null {
+    return this.sessionData.nested.find((n) => n.bot === bot && n.id === id) ?? null;
+  }
+
+  /** Make a nested session of a bot. The name is required and says what it narrows down to. */
+  async createNested(bot: Bot, name: string, startedBy: 'person' | 'bot', group?: string, autoName = false): Promise<NestedSession> {
+    const taken = this.sessionData.nested.filter((n) => n.bot === bot.id).map((n) => n.id);
+    const n: NestedSession = { id: sessionId(name, taken), bot: bot.id, name, provider: null, sessionId: null, createdAt: Date.now(), startedBy, ...(group ? { group } : {}), ...(autoName ? { autoName: true } : {}) };
+    this.sessionData.nested.push(n);
+    this.touch(nestedKey(bot.id, n.id), n.createdAt);
+    await this.saveNested();
+    return n;
+  }
+
+  /** A nested session's SDK session, so it resumes. */
+  async rememberNested(bot: string, id: string, session: BotSession): Promise<void> {
+    const n = this.nested(bot, id);
+    if (!n || (n.sessionId === session.sessionId && n.provider === session.provider)) return;
+    n.sessionId = session.sessionId;
+    n.provider = session.provider;
+    await this.saveNested();
+  }
+
+  async renameNested(bot: string, id: string, name: string): Promise<void> {
+    const n = this.nested(bot, id);
+    if (!n) return;
+    if (n.name !== name) n.formerNames = [...new Set([...(n.formerNames ?? []), n.name])].filter((x) => x !== name);
+    n.name = name;
+    delete n.autoName;
+    await this.saveNested();
+  }
+
+  /** A session started at once as "New session" (1.8.0-test.27): made under the bot, named by its first message. */
+  async createUnnamedNested(bot: Bot): Promise<NestedSession> {
+    const names = this.sessionData.nested.filter((n) => n.bot === bot.id).map((n) => n.name);
+    return this.createNested(bot, uniqueName(NEW_SESSION_NAME, names), 'person', undefined, true);
+  }
+
+  /**
+   * The person's first message names a session still called "New session" (1.8.0-test.27): its first words, made
+   * unique under the bot. Done before the message is written, so its day notes carry the name from the start. Returns
+   * the new name, or null when nothing changed.
+   */
+  async nameNestedFromMessage(bot: string, id: string, text: string): Promise<string | null> {
+    const n = this.nested(bot, id);
+    if (!n?.autoName) return null;
+    const words = sessionNameFromMessage(text);
+    if (!words) return null;
+    const name = uniqueName(words, this.sessionData.nested.filter((x) => x.bot === bot && x.id !== id).map((x) => x.name));
+    n.name = name;
+    delete n.autoName;
+    await this.saveNested();
+    return name;
+  }
+
+  /** Take a nested session off the list. Its conversation notes and its SDK session stay where they are. */
+  async removeNested(bot: string, id: string): Promise<void> {
+    this.sessionData.nested = this.sessionData.nested.filter((n) => !(n.bot === bot && n.id === id));
+    await this.saveNested();
+  }
+
+  /* ------------------------------------------- pin, archive, delete (1.8.0-test.24, ICOR-73) */
+
+  /** The nested sessions the Bots tab lists under a bot: not archived, pinned first, then the most recent. */
+  listedNestedOf(bot: string): NestedSession[] {
+    return listedNested(this.sessionData, bot, (k) => this.touchedAt(k));
+  }
+
+  /** The header's switcher rows for a bot: main chat and nested sessions, pinned first, then the most recent. */
+  switcherOf(bot: Bot, current: string | null): SwitchRow[] {
+    return switcherRows({ bot: { id: bot.id, name: bot.name }, data: this.sessionData, touchedAt: (k) => this.touchedAt(k), state: (k) => sessionStateOf(this.activity.get(k)), current });
+  }
+
+  isPinned(key: string): boolean {
+    return isSessionPinned(this.sessionData, key);
+  }
+
+  isArchived(key: string): boolean {
+    return isSessionArchived(this.sessionData, key);
+  }
+
+  /** Pin or unpin a session (a main chat too); returns whether it is pinned now. */
+  async togglePinned(key: string): Promise<boolean> {
+    const on = toggleSessionPin(this.sessionData, key);
+    await this.saveNested();
+    return on;
+  }
+
+  /** Archive or restore a nested session: off the lists, its notes and its SDK session untouched. */
+  async setArchived(key: string, on: boolean): Promise<void> {
+    if (setSessionArchived(this.sessionData, key, on)) await this.saveNested();
+  }
+
+  /** The archived sessions, the most recently archived first. */
+  archived(): Array<{ session: NestedSession; key: string; archivedAt: number }> {
+    return archivedSessions(this.sessionData);
+  }
+
+  /** Take a nested session out of the record (with its pin, archive mark and goal), for Undo to put back. */
+  async deleteNested(bot: string, id: string): Promise<RemovedSession | null> {
+    const removed = removeSession(this.sessionData, bot, id);
+    if (!removed) return null;
+    const key = nestedKey(bot, id);
+    this.activity.delete(key);
+    this.touched.delete(key);
+    await this.saveNested();
+    return removed;
+  }
+
+  async restoreNested(removed: RemovedSession): Promise<boolean> {
+    const ok = restoreSession(this.sessionData, removed);
+    if (ok) await this.saveNested();
+    return ok;
+  }
+
+  /** A deleted nested session's day notes, as files: under its name and former names, none another session of the bot still uses. */
+  nestedNotes(bot: Bot, n: NestedSession): TFile[] {
+    const root = normalizePath(this.conversationsRoot());
+    const files = this.app.vault.getMarkdownFiles().filter((f) => f.path.startsWith(`${root}/`));
+    const paths = files.map((f) => f.path);
+    const keep = new Set(namesToTrash(n, this.sessionData).flatMap((name) => sessionNotePaths(paths, root, bot.name, name)));
+    return files.filter((f) => keep.has(f.path));
+  }
+
+  /** A group's member sessions (each member's own session for that room). */
+  membersOf(group: string): NestedSession[] {
+    return this.sessionData.nested.filter((n) => n.group === group);
+  }
+
+  get groups(): Group[] {
+    return [...this.sessionData.groups].sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  group(id: string): Group | null {
+    return this.sessionData.groups.find((r) => r.id === id) ?? null;
+  }
+
+  async createGroup(name: string, bots: string[], lead: string, autoName = false): Promise<Group> {
+    const group: Group = { id: sessionId(name, this.sessionData.groups.map((r) => r.id)), name, bots: [lead, ...bots.filter((b) => b !== lead)], lead, createdAt: Date.now(), ...(autoName ? { autoName: true } : {}) };
+    this.sessionData.groups.push(group);
+    this.touch(groupKey(group.id), group.createdAt);
+    await this.saveNested();
+    return group;
+  }
+
+  /** A room opened at once (1.8.0-test.27): "New group" with one bot, its lead; the others are added from its head. */
+  async createUnnamedGroup(lead: string): Promise<Group> {
+    return this.createGroup(uniqueName(NEW_GROUP_NAME, this.sessionData.groups.map((g) => g.name)), [lead], lead, true);
+  }
+
+  /** A bot joins a room (from the room's head). False when it is there already or no longer exists. */
+  async addToGroup(id: string, bot: string): Promise<boolean> {
+    const group = this.group(id);
+    if (!group || !this.byId(bot) || group.bots.includes(bot)) return false;
+    group.bots.push(bot);
+    await this.saveNested();
+    return true;
+  }
+
+  /** The person's first message names a room still called "New group", as it names a session. */
+  async nameGroupFromMessage(id: string, text: string): Promise<string | null> {
+    const group = this.group(id);
+    if (!group?.autoName) return null;
+    const words = sessionNameFromMessage(text);
+    if (!words) return null;
+    group.name = uniqueName(words, this.sessionData.groups.filter((g) => g.id !== id).map((g) => g.name));
+    delete group.autoName;
+    await this.saveNested();
+    return group.name;
+  }
+
+  async removeGroup(id: string): Promise<void> {
+    this.sessionData.groups = this.sessionData.groups.filter((r) => r.id !== id);
+    this.sessionData.nested = this.sessionData.nested.filter((n) => n.group !== id);
+    await this.saveNested();
+  }
+
+  /** A group member's own session for that group (made the first time it is asked there). */
+  async groupSessionOf(group: Group, bot: Bot): Promise<NestedSession> {
+    const have = this.sessionData.nested.find((n) => n.bot === bot.id && n.group === group.id);
+    return have ?? this.createNested(bot, `Group · ${group.name}`, 'person', group.id);
+  }
+
+  /** Where a nested session's note for a day is. */
+  private nestedPathFor(bot: Bot, n: NestedSession, day: string): string {
+    return normalizePath(nestedNotePath(this.conversationsRoot(), bot.name, n.name, day));
+  }
+
+  /** Append turns to a nested session's conversation (one note a day, named after the bot and the session). */
+  async appendNestedConversation(bot: Bot, n: NestedSession, turns: readonly LoggedTurn[], provider: string): Promise<void> {
+    for (const { day, turns: dayTurns } of byDay(turns)) {
+      const path = this.nestedPathFor(bot, n, day);
+      const link = this.linkText(bot, path);
+      const text = maskSecrets(renderTurns(dayTurns, { botLink: link, linkify: (t) => this.linkify(t, path) }));
+      if (!text.trim()) continue;
+      const existing = this.app.vault.getAbstractFileByPath(path);
+      if (existing instanceof TFile) {
+        await this.app.vault.append(existing, `\n${text}`);
+      } else {
+        await this.ensureFolder(path.slice(0, path.lastIndexOf('/')));
+        const started = dayOf(n.createdAt);
+        const parent = this.conversationNotes(bot).find((f) => f.basename.startsWith(`${started} `));
+        await this.app.vault.create(path, `${sessionNoteHead({ day, provider, botLink: `[[${link}]]`, session: n.name, parentLink: parent ? `[[${this.app.metadataCache.fileToLinktext(parent, path, true)}]]` : null })}${text}`);
+      }
+    }
+    this.trigger('changed');
+  }
+
+  /** The end of a nested session's own notes, for a fresh start that cannot resume. */
+  async readNestedRecent(bot: Bot, n: NestedSession, chars: number): Promise<string> {
+    const prefix = `${bot.name} · ${n.name} conversation`.replace(/[\\/:*?"<>|#^[\]]/g, '-');
+    const root = `${normalizePath(this.conversationsRoot())}/`;
+    const files = this.app.vault.getMarkdownFiles().filter((f) => f.path.startsWith(root) && f.basename.endsWith(prefix)).sort((a, b) => b.basename.localeCompare(a.basename));
+    let out = '';
+    for (const f of files) {
+      out = `${(await this.app.vault.cachedRead(f)).replace(/^---[\s\S]*?\n---\s*\n/, '').trim()}\n\n${out}`;
+      if (out.length >= chars) break;
+    }
+    return out.length > chars ? out.slice(out.length - chars) : out;
+  }
+
+  /** What was said in a group, from its notes (the newest days, up to `max` turns). */
+  async readGroupTalk(group: Group, max = 40): Promise<Array<{ who: string; text: string }>> {
+    const root = normalizePath(this.conversationsRoot());
+    const tail = ` Group · ${groupNotePath('', group.name, '2000-01-01').split(' Group · ')[1]}`;
+    const files = this.app.vault.getMarkdownFiles().filter((f) => f.path.startsWith(`${root}/`) && f.name.endsWith(tail) && /^\d{4}-\d{2}-\d{2} Group · /.test(f.name))
+      .sort((a, b) => a.name.localeCompare(b.name)).slice(-3);
+    const out: Array<{ who: string; text: string }> = [];
+    for (const f of files) out.push(...parseGroupNote(await this.app.vault.cachedRead(f)));
+    return out.slice(-max);
+  }
+
+  /** Append a block to a group's note for today (made with its members as links). */
+  async appendGroup(group: Group, text: string, at: number): Promise<void> {
+    const day = dayOf(at);
+    const path = normalizePath(groupNotePath(this.conversationsRoot(), group.name, day));
+    const existing = this.app.vault.getAbstractFileByPath(path);
+    const body = maskSecrets(this.linkify(text, path));
+    if (existing instanceof TFile) {
+      await this.app.vault.append(existing, `\n${body}`);
+      return;
+    }
+    await this.ensureFolder(path.slice(0, path.lastIndexOf('/')));
+    const links = group.bots.map((id) => this.byId(id)).filter((b): b is Bot => !!b).map((b) => `[[${this.linkText(b, path)}]]`);
+    const lead = this.byId(group.lead);
+    await this.app.vault.create(path, `${sessionNoteHead({ day, provider: 'mixed', botLink: lead ? `[[${this.linkText(lead, path)}]]` : links[0] ?? '', session: group.name, botLinks: links })}${body}`);
+  }
+
+  /** A session's goal (`/goal`), by its key; null when it has none. */
+  goal(key: string): string | null {
+    return this.sessionData.goals?.[key] ?? null;
+  }
+
+  async setGoal(key: string, goal: string | null): Promise<void> {
+    const goals = (this.sessionData.goals ??= {});
+    if (goal) goals[key] = goal;
+    else delete goals[key];
+    await this.saveNested();
+  }
+
+  /** One line into a nested session's note for today (a switch of AI app). */
+  async appendNestedLine(bot: Bot, n: NestedSession, line: string, provider: string): Promise<void> {
+    await this.appendNestedConversation(bot, n, [], provider);
+    const path = this.nestedPathFor(bot, n, dayOf(Date.now()));
+    const existing = this.app.vault.getAbstractFileByPath(path);
+    if (existing instanceof TFile) await this.app.vault.append(existing, `\n${line}`);
+  }
+
+  /* ------------------------------------------- bots messaging each other (1.8.0-test.10) */
+
+  /** Every message one bot or session sent another, with its answer: the plugin's record (bot-messages.json). */
+  exchangeData: ExchangeStore = { exchanges: [] };
+
+  private get exchangesPath(): string {
+    return this.sessionsPath.replace(/[^/]+$/, 'bot-messages.json');
+  }
+
+  private async loadExchanges(): Promise<void> {
+    try {
+      const adapter = this.app.vault.adapter;
+      this.exchangeData = (await adapter.exists(this.exchangesPath)) ? readExchanges(JSON.parse(await adapter.read(this.exchangesPath))) : { exchanges: [] };
+    } catch {
+      this.exchangeData = { exchanges: [] };
+    }
+  }
+
+  private async saveExchanges(): Promise<void> {
+    this.exchangeData.exchanges = this.exchangeData.exchanges.slice(-EXCHANGE_CAP);
+    try {
+      await this.app.vault.adapter.write(this.exchangesPath, JSON.stringify(this.exchangeData, null, 2));
+    } catch {
+      // Kept for this run.
+    }
+    this.trigger('exchange');
+  }
+
+  exchange(id: string): Exchange | null {
+    return this.exchangeData.exchanges.find((e) => e.id === id) ?? null;
+  }
+
+  exchangesBetween(a: Party, b: Party): Exchange[] {
+    return exchangesBetween(this.exchangeData, a, b);
+  }
+
+  async addExchange(e: Exchange): Promise<void> {
+    this.exchangeData.exchanges.push(e);
+    await this.saveExchanges();
+  }
+
+  /** The answer came (or the message failed): kept, and every chat that shows the exchange hears it. */
+  async settleExchange(id: string, state: 'answered' | 'failed', answer: string): Promise<void> {
+    const e = this.exchange(id);
+    if (!e) return;
+    e.state = state;
+    e.answer = answer;
+    e.answeredAt = Date.now();
+    await this.saveExchanges();
+  }
+
+  /** A failed message tried again (1.8.0-test.25): waiting once more, its old reason gone. */
+  async reopenExchange(id: string): Promise<void> {
+    const e = this.exchange(id);
+    if (!e) return;
+    e.state = 'waiting';
+    e.answer = null;
+    e.answeredAt = null;
+    await this.saveExchanges();
+  }
+
+  /** A nested session's key for activity and tabs. */
+  keyOf(bot: string, nested: string | null): string {
+    return nested ? nestedKey(bot, nested) : bot;
   }
 
   async rememberSession(id: string, session: BotSession | null): Promise<void> {

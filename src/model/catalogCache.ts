@@ -4,7 +4,7 @@
  * a list typed here. Until 0.11.0 that meant the menu was empty before the
  * first session answered ("Model list arrives when the session starts"), so
  * the model could not be chosen before launch even though the launch already
- * carries a model flag. Tom, 2026-09-06: choose up front, launch with the
+ * carries a model flag. Feedback, 2026-09-06: choose up front, launch with the
  * flag, no waiting.
  *
  * This is the net under that: every entry here was MEASURED, reported by the
@@ -61,6 +61,16 @@ export function parseCatalogCache(raw: unknown): CatalogCache {
 export function catalogFor(cache: CatalogCache, provider: string): ModelChoice[] | null {
   const entry = cache[provider];
   return entry && entry.models.length ? entry.models : null;
+}
+
+/**
+ * The list the settings tab offers: this run's live catalogue, else the one
+ * Claude Code reported in an earlier run. The tab has no session to ask, and
+ * reading only the live copy left the Model dropdown at "CLI default" alone
+ * after every restart, though the list sat on disk (feedback, 2026-12-01).
+ */
+export function settingsCatalog(live: ModelChoice[], cache: CatalogCache): ModelChoice[] {
+  return live.length ? live : catalogFor(cache, 'claude') ?? [];
 }
 
 /** The cache with one runtime's list replaced. An empty list changes nothing: nothing measured, nothing stored. */

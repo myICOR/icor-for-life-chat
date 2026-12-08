@@ -38,6 +38,7 @@
  * row can name a runtime without ever touching the module that can crash a
  * phone. */
 
+import { hideKnownDeep } from '../safety/knownSecrets';
 import { CLAUDE_DISPLAY_NAME, CLAUDE_ID, CLAUDE_INSTALLATION } from './claude/meta';
 import { CODEX_DISPLAY_NAME, CODEX_ID, CODEX_INSTALLATION } from './codex/meta';
 import type {
@@ -83,10 +84,11 @@ function lazyStore(load: () => typeof import('./claude') | typeof import('./code
   };
   void load;
   return {
-    list: (cwd: string, limit: number): Promise<SessionSummary[]> => store().list(cwd, limit),
+    // Read back from disk, every title, line and event has the person's keys hidden (security review, 1.8.0-test.34).
+    list: (cwd: string, limit: number): Promise<SessionSummary[]> => store().list(cwd, limit).then((r) => hideKnownDeep(r)),
     createdAt: (sessionId: string, cwd: string): Promise<number | null> => store().createdAt(sessionId, cwd),
     exists: (sessionId: string, cwd: string): Promise<boolean> => store().exists(sessionId, cwd),
-    read: (sessionId: string, cwd: string, cap: number): Promise<SessionReplay> => store().read(sessionId, cwd, cap),
+    read: (sessionId: string, cwd: string, cap: number): Promise<SessionReplay> => store().read(sessionId, cwd, cap).then((r) => hideKnownDeep(r)),
     fork: (sessionId: string, cwd: string, upToMessageId?: string): Promise<string | null> => {
       const s = store();
       if (!s.fork) throw new Error('This runtime cannot fork a session.');
@@ -105,6 +107,19 @@ function lazyStore(load: () => typeof import('./claude') | typeof import('./code
   };
 }
 
+/* A runtime's module loads Node's process tools, which a phone or tablet does
+   not have: there, loading it throws. A promise-returning call must answer
+   with a rejection (or no default model) rather than throw where it is made,
+   or a caller that only reads the promise breaks mid-way (the phone's chat
+   stopped before it listened for the computer's events, 1.1.4). */
+function later<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return run();
+  } catch (error) {
+    return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+  }
+}
+
 const claudeProviderLazy: Provider = {
   id: CLAUDE_ID,
   displayName: CLAUDE_DISPLAY_NAME,
@@ -114,13 +129,13 @@ const claudeProviderLazy: Provider = {
     claudeModule().claudeProvider.install?.();
   },
   detect(env: DetectEnvironment): Promise<Detection> {
-    return claudeModule().claudeProvider.detect(env);
+    return later(() => claudeModule().claudeProvider.detect(env));
   },
   models(cwd: string): Promise<ModelChoice[]> {
-    return claudeModule().claudeProvider.models(cwd);
+    return later(() => claudeModule().claudeProvider.models(cwd));
   },
   defaultModel(cwd: string): Promise<string | null> {
-    return claudeModule().claudeProvider.defaultModel(cwd);
+    return later(() => claudeModule().claudeProvider.defaultModel(cwd)).catch(() => null);
   },
   open(config: SessionConfig, hooks: SessionHooks) {
     return claudeModule().claudeProvider.open(config, hooks);
@@ -147,13 +162,13 @@ const codexProviderLazy: Provider = {
     codexModule().codexProvider.install?.();
   },
   detect(env: DetectEnvironment): Promise<Detection> {
-    return codexModule().codexProvider.detect(env);
+    return later(() => codexModule().codexProvider.detect(env));
   },
   models(cwd: string): Promise<ModelChoice[]> {
-    return codexModule().codexProvider.models(cwd);
+    return later(() => codexModule().codexProvider.models(cwd));
   },
   defaultModel(cwd: string): Promise<string | null> {
-    return codexModule().codexProvider.defaultModel(cwd);
+    return later(() => codexModule().codexProvider.defaultModel(cwd)).catch(() => null);
   },
   modeLabel(mode: PermissionModeName): string | null {
     return codexReal ? (codexReal.codexProvider.modeLabel?.(mode) ?? null) : null;
@@ -219,7 +234,7 @@ export function missingProviderMessage(id: string): string {
     : `${name} is not part of this build of the plugin, so this conversation cannot open on it.`;
 }
 
-/* HOW FAR A RUNTIME HAS BEEN TAKEN (Tom, 2026-09-06). Claude Code is the
+/* HOW FAR A RUNTIME HAS BEEN TAKEN (feedback, 2026-09-06). Claude Code is the
  * runtime this plugin was built on and measured against turn by turn. Every
  * other runtime joined through the seam in one day and has not been
  * through that; it works, and the user is told it is Alpha and not fully

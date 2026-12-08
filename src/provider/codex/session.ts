@@ -17,6 +17,8 @@
  * reached. The first signed-in turn is the first live measurement of that
  * path, and `hooks.onRawMessage` records it. */
 
+import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { serveObsidianTools } from './toolServer';
 import { codexKey, codexServerConfig } from './mcpConfig';
 import { CodexRpc, RpcError } from './rpc';
@@ -25,6 +27,10 @@ import { CodexNormalizer, codexToolInput } from './normalize';
 import { codexMode } from './modes';
 import type { CodexMode } from './modes';
 import { configureLaunch } from './service';
+import { serversWithoutKeys, withoutKeyEnv } from '../keyEnv';
+import { codexComputerUseClient, codexReachArgs } from './reach';
+import { codexConnectorNames } from '../../connectors/logos';
+import { BROWSER_SERVER, serveGuardedBrowser } from '../../browser/guardedBrowser';
 import { toolPurpose } from '../tooling';
 import type {
   ApprovalChoice, PendingApproval, ProviderSession, SessionConfig, SessionHooks, SessionImage,
@@ -94,7 +100,7 @@ export class CodexSession implements ProviderSession {
   private started = false;
   private disposed = false;
   private starting: Promise<void> | null = null;
-  private readonly queued: Array<{ text: string; images: SessionImage[] }> = [];
+  private readonly queued: Array<{ text: string; images: SessionImage[]; key?: string }> = [];
   private abortedFlag = false;
 
   constructor(
@@ -131,12 +137,13 @@ export class CodexSession implements ProviderSession {
     if (this.started || this.disposed) return;
     this.started = true;
     try {
-      this.rpc.start(this.launch);
+      this.rpc.start({ ...this.launch, args: codexReachArgs(readCodexReach(this.config.computerUse === true, this.launch.env)) });
     } catch (error) {
       this.fail(error);
       return;
     }
-    configureLaunch(this.launch);
+    // The shared service (session lists, the catalogue) never gets this chat's keys (1.8.0-test.34, ICOR-81).
+    configureLaunch({ ...this.launch, env: withoutKeyEnv(this.launch.env, this.config.keyEnv) });
     this.starting = this.handshake().catch((error) => this.fail(error));
   }
 
@@ -146,7 +153,7 @@ export class CodexSession implements ProviderSession {
   private async handshake(): Promise<void> {
     await this.rpc.request('initialize', {
       // Lex, 2026-09-04: an honest client name, never a first-party one.
-      clientInfo: { name: 'icor-for-life-chat', title: 'ICOR AI Chat', version: this.config.pluginVersion ?? '0.0.0' },
+      clientInfo: { name: 'icor-for-life-chat', title: 'ICOR Agents', version: this.config.pluginVersion ?? '0.0.0' },
       capabilities: { experimentalApi: false },
     });
     this.rpc.notify('initialized', {});
@@ -167,10 +174,32 @@ export class CodexSession implements ProviderSession {
       this.closeTools = tools.close;
       servers.obsidian = { url: tools.url };
     }
-    for (const [name, c] of Object.entries(this.config.connectors ?? {})) servers[name] = codexServerConfig(c);
-    if (Object.keys(servers).length) {
-      params.config = Object.fromEntries(Object.entries(servers).map(([name, cfg]) => [`mcp_servers.${codexKey(name)}`, cfg]));
+    // The chat's keys stay out of the plugin's local connectors (security review, 1.8.0-test.34).
+    for (const [name, c] of Object.entries(serversWithoutKeys(this.config.connectors ?? {}, this.config.keyEnv))) servers[name] = codexServerConfig(c);
+    /* A BROWSER (1.8.0-test.15, ICOR-35): Codex has none it can use here, so the plugin attaches one behind its own
+       endpoint, which asks before every step and hides secrets (src/browser/guardedBrowser.ts). Off by default. */
+    if (this.config.browser) {
+      const npx = findOnPath('npx', this.launch.env);
+      if (!npx) {
+        this.hooks.onStderr?.('[browser] Node.js (npx) was not found on this computer, so this chat has no browser.');
+      } else {
+        try {
+          const b = await serveGuardedBrowser({
+            npx,
+            cwd: this.config.cwd,
+            env: withoutKeyEnv(this.launch.env, this.config.keyEnv),
+            ask: (toolName, args) => this.askStep(toolName, args),
+            ...(this.hooks.onStderr ? { onStderr: this.hooks.onStderr } : {}),
+          });
+          this.closeBrowser = b.close;
+          servers[BROWSER_SERVER] = { url: b.url };
+        } catch (error) {
+          this.hooks.onStderr?.(`[browser] could not start: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
     }
+    const overrides: Record<string, unknown> = Object.fromEntries(Object.entries(servers).map(([name, cfg]) => [`mcp_servers.${codexKey(name)}`, cfg]));
+    if (Object.keys(overrides).length) params.config = overrides;
     if (this.model) params.model = this.model;
     const result = this.config.resumeSessionId
       ? await this.rpc.request('thread/resume', { ...params, threadId: this.config.resumeSessionId })
@@ -181,21 +210,26 @@ export class CodexSession implements ProviderSession {
     if (!this.threadId) throw new Error('Codex started no thread.');
     if (isRecord(result) && str(result.model)) this.model = str(result.model) ?? this.model;
     for (const event of this.normalizer.sessionEvent(result, this.mode)) this.hooks.onEvent(event);
-    for (const item of this.queued.splice(0)) void this.turn(item.text, item.images);
+    for (const item of this.queued.splice(0)) void this.turn(item.text, item.images, item.key);
   }
 
-  send(text: string, images: SessionImage[] = []): void {
+  send(text: string, images: SessionImage[] = [], opts: { key?: string } = {}): void {
     if (this.disposed) return;
     this.start();
     if (!this.threadId) {
       // The thread is still being started; the message waits for it.
-      this.queued.push({ text, images });
+      this.queued.push({ text, images, ...(opts.key !== undefined ? { key: opts.key } : {}) });
       return;
     }
-    void this.turn(text, images);
+    void this.turn(text, images, opts.key);
   }
 
-  private async turn(text: string, images: SessionImage[]): Promise<void> {
+  /** The AI has the message now (1.8.0-test.7): its well loses the QUEUED mark. */
+  private delivered(key: string | undefined): void {
+    if (key !== undefined && !this.disposed) this.hooks.onEvent({ kind: 'user-delivered', key, stream: null });
+  }
+
+  private async turn(text: string, images: SessionImage[], key?: string): Promise<void> {
     if (!this.threadId) return;
     const input: unknown[] = images.map((img) => ({ type: 'image', url: `data:${img.mediaType};base64,${img.data}` }));
     if (text) input.push({ type: 'text', text });
@@ -208,10 +242,12 @@ export class CodexSession implements ProviderSession {
            one ends. */
         try {
           await this.rpc.request('turn/steer', { threadId: this.threadId, expectedTurnId: this.turnId, input });
+          // Taken into the running turn: the AI reads it at its next step.
+          this.delivered(key);
           return;
         } catch (error) {
           if (!(error instanceof RpcError)) throw error;
-          this.queued.push({ text, images });
+          this.queued.push({ text, images, ...(key !== undefined ? { key } : {}) });
           return;
         }
       }
@@ -226,6 +262,7 @@ export class CodexSession implements ProviderSession {
       this.hooks.onRawMessage?.(result);
       const turn = isRecord(result) && isRecord(result.turn) ? result.turn : null;
       this.turnId = turn ? str(turn.id) : null;
+      this.delivered(key);
     } catch (error) {
       this.fail(error);
     }
@@ -234,13 +271,19 @@ export class CodexSession implements ProviderSession {
   private onNotification(method: string, params: unknown): void {
     if (this.disposed) return;
     this.hooks.onRawMessage?.({ method, params });
+    if (method === 'item/started' && isRecord(params) && isRecord(params.item) && params.item.type === 'mcpToolCall' && params.item.server === BROWSER_SERVER) {
+      const tool = str(params.item.tool);
+      const id = str(params.item.id);
+      if (tool && id) this.browserItems.set(tool, [...(this.browserItems.get(tool) ?? []), id]);
+    }
     if (method === 'turn/completed') {
+      this.browserItems.clear();
       this.turnId = null;
     }
     for (const event of this.normalizer.notification(method, params)) this.hooks.onEvent(event);
     if (method === 'turn/completed' && this.queued.length > 0) {
       const next = this.queued.shift();
-      if (next) void this.turn(next.text, next.images);
+      if (next) void this.turn(next.text, next.images, next.key);
     }
   }
 
@@ -288,7 +331,9 @@ export class CodexSession implements ProviderSession {
         this.rpc.respond(id, { action: 'decline', content: null, _meta: null });
         return;
       }
-      if (server === 'obsidian') {
+      /* The Obsidian tools run without asking; the browser's steps were already asked on the plugin's own card
+         (guardedBrowser.ts), so Codex's own ask for them is answered here and the person is asked once. */
+      if (server === 'obsidian' || server === BROWSER_SERVER) {
         this.rpc.respond(id, { action: 'accept', content: {}, _meta: null });
         return;
       }
@@ -308,6 +353,31 @@ export class CodexSession implements ProviderSession {
     // declined in words rather than left hanging.
     this.rpc.respondError(id, -32601, `${method} is not supported by this client`);
   }
+
+  /** One browser step, asked on the chat's card: allowed for this chat once "Allow for this chat" was picked. */
+  private askStep(toolName: string, args: Record<string, unknown>): Promise<boolean> {
+    if (this.browserAllowed) return Promise.resolve(true);
+    const target = [args.url, args.element, args.function, args.code, args.text].find((v): v is string => typeof v === 'string') ?? '';
+    /* The card lands on the row Codex already drew for this call (its item started just before the call reached the
+       browser), so a step is one row, not a running row and a second one asking (1.8.0-test.15, seen live). */
+    const tool = toolName.replace(`mcp__${BROWSER_SERVER}__`, '');
+    const toolUseId = this.browserItems.get(tool)?.shift() ?? `browser:${++this.browserSteps}`;
+    return new Promise((resolve) => {
+      this.request(
+        { toolUseId, toolName, target, purpose: toolPurpose(toolName, args, this.config.cwd), title: `Codex wants to use the browser: ${toolName.replace(/^mcp__browser__(browser_)?/, '').replace(/_/g, ' ')}` },
+        (choice) => {
+          if (choice === 'allow-always') this.browserAllowed = true;
+          resolve(choice !== 'deny');
+        },
+      );
+    });
+  }
+
+  private browserAllowed = false;
+  /** Codex's started browser calls by tool, oldest first: the row each step's card belongs on. */
+  private readonly browserItems = new Map<string, string[]>();
+  private browserSteps = 0;
+  private closeBrowser: (() => Promise<void>) | null = null;
 
   private ask(id: number | string, itemId: string, toolName: string, target: string, purpose: string, title: string): void {
     this.request({ toolUseId: itemId, toolName, target, purpose, title }, (choice) => {
@@ -389,6 +459,8 @@ export class CodexSession implements ProviderSession {
     this.rpc.kill();
     void this.closeTools?.();
     this.closeTools = null;
+    void this.closeBrowser?.();
+    this.closeBrowser = null;
   }
 
   /** Takes the Obsidian tools' endpoint down when the chat ends. */
@@ -397,4 +469,34 @@ export class CodexSession implements ProviderSession {
   async drain(): Promise<void> {
     await this.starting?.catch(() => undefined);
   }
+}
+
+/** What this chat may reach: the person's computer-use choice, Codex's Computer Use client if installed, and the
+ *  servers their own Codex config names (names only). Never throws: on any doubt, nothing extra is reached. */
+function readCodexReach(computerUse: boolean, env: NodeJS.ProcessEnv): { computerUse: boolean; computerUseClient: string | null; configServers: string[] } {
+  try {
+    const home = env.CODEX_HOME || process.env.CODEX_HOME || `${homedir()}/.codex`;
+    const client = codexComputerUseClient(home);
+    let configServers: string[] = [];
+    try {
+      configServers = codexConnectorNames(readFileSync(`${home}/config.toml`, 'utf8'));
+    } catch {
+      configServers = [];
+    }
+    return { computerUse, computerUseClient: computerUse && existsSync(client) ? client : null, configServers };
+  } catch {
+    return { computerUse: false, computerUseClient: null, configServers: [] };
+  }
+}
+
+/** A program on the chat's PATH, or null. */
+function findOnPath(name: string, env: NodeJS.ProcessEnv): string | null {
+  try {
+    for (const dir of (env.PATH ?? process.env.PATH ?? '').split(':')) {
+      if (dir && existsSync(`${dir}/${name}`)) return `${dir}/${name}`;
+    }
+  } catch {
+    // Not on a desktop.
+  }
+  return null;
 }

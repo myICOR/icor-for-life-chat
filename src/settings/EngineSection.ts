@@ -1,421 +1,266 @@
-/* THE "AI ENGINE ON THIS DEVICE" SETTINGS SECTION.
- * `chat-mobile-engine-spec-v1.md` section 3, exactly (Felix, 2026-09-06,
- * Tom decision m3a), plus the suite-wide secrets contract (task
- * tsk-2026-09-08-005, 0.13.0): the keys themselves live in Obsidian's
- * keychain or in an env file in the vault, never in this record and never
- * in `data.json`, and this section is where a member picks which, sees
- * where each key is, and moves one between the two.
+/* THE AI ENGINE BLOCK (1.7.0, the INKLINER settings pass; before it, "00 · AI engine on this device").
  *
- * Deliberately NOT part of `definitions.ts`'s data-driven table. That table
- * exists so `ChatSettings` (persisted to `data.json`, replicated through
- * Obsidian Sync) and its rows can never drift - one key, one row, a hygiene
- * test that fails on either side being incomplete. Everything this section
- * reads and writes is the OPPOSITE of that on purpose: `OwnKeySettings`
- * (`src/engine/credentials.ts`) lives in `app.saveLocalStorage`, per device,
- * never in `data.json` - "Your key stays on this device" has to be true of
- * the STORAGE, not just the label next to it, or a synced default could
- * carry a key along the day Obsidian Sync is turned on. A data-driven row
- * bound to a `ChatSettings` key literally cannot write anywhere else, which
- * is exactly why this section is hand-built instead: live interactive state
- * (the key field's draft, "Testing...", the status lines filled in after an
- * async read of the env file, the model list swapping when the provider
- * changes) that no declarative row shape covers either.
+ * One connection block at the top of "Start here" that says whether Holista is ready: "Ready · your Claude plan
+ * through Claude Code 2.1.333", "Not set up" with the steps, or what went wrong with its fix as the one button. The
+ * choice between the member's plan and their own key is a segmented control in the block; the own key is a pasted
+ * secret with "Get a key from Anthropic ↗". Where keys are kept, the key file, each key's place and the longest
+ * answer sit in Advanced (`renderAdvanced`).
  *
- * THE KEY IS NEVER SHOWN BACK. The input is write-only: a password field
- * that is emptied after Save, no reveal toggle, no masked preview in a
- * description, nothing in a Notice. What the tab says about a key is WHERE
- * one exists (`keyStatusLine`), and only that.
- *
- * `SettingsTab.ts` mounts one instance of this class into a container on
- * both its render paths (the 1.13 declarative group's `render(setting)`
- * escape hatch, and `display()`'s plain container) - see its own comments
- * for how a single item can host a container this size. */
+ * Everything this section reads and writes is `OwnKeySettings` (`src/engine/credentials.ts`): per device, in
+ * `app.saveLocalStorage`, never in `data.json`, so "Your key stays on this device" is true of the storage. The keys
+ * themselves live in Obsidian's keychain or the key file, never here. THE KEY IS NEVER SHOWN BACK: the field is a
+ * password field emptied on save; afterwards only "•••• saved on this device" and Replace show. */
 
-import { Notice, Platform, Setting } from 'obsidian';
-import type { App } from 'obsidian';
+import { Notice, Platform } from 'obsidian';
+import type { App, Setting } from 'obsidian';
 import {
-  DEFAULT_ENV_FILE_PATH, LEGACY_ENV_FILE_PATH,
   ANTHROPIC_PRICES, BACKEND_LABEL, BACKEND_OPTIONS, DEFAULT_MODEL_FOR, GET_KEY_URL_FOR, MODEL_PROVIDER_IDS,
   MODEL_PROVIDER_NAMES, SECRETS_BACKENDS, effectiveBackend, isModelProviderId, isSecretsBackend, keyPresence,
   keyStatusLine, loadOwnKeySettings, missingKeyMessage, moveProviderKey, otherBackend, presentIn, readProviderKey,
   resolveTransports, saveOwnKeySettings, secretStorageOf, testProviderKey, writeProviderKey, vaultPathRefusal,
 } from '../engine';
-import type { EngineChoice, KeyHosts, KeyPresence, ModelProviderId, OwnKeySettings, SecretsBackend } from '../engine';
+import type { KeyHosts, ModelProviderId, OwnKeySettings, SecretsBackend } from '../engine';
+import { spendFrom, spendLine } from '../usage/limits';
+import type { UsageRow } from '../usage/usage';
+import type { Detection, ProviderId } from '../provider/types';
+import { connectBlock, group, link, numberField, secretField, segmented, select, setRow, type ConnectBlock } from '../icor-kit';
+import { COPY, ENGINE_ACTION_LABEL, engineView } from './copy';
 
-/** The always-visible billing notice, verbatim from the spec - four lines,
- * never collapsed, never dismissed. A member who has not opened Settings in
- * months still reads this the first time they look, because it is not a
- * one-time toast; it is what "AI engine on this device" always says under
- * "My own API key". */
-const OWN_KEY_NOTICE: readonly string[] = [
+/** The billing notice, from the spec: always shown with the own key, never collapsed, never dismissed. */
+export const OWN_KEY_NOTICE: readonly string[] = [
   'This is a different kind of use.',
   'With your own key, every message is billed by the provider you choose, per use.',
   'It is not included in, and separate from, a Claude Pro or Max subscription.',
   'Your key stays on this device. myICOR never sees it.',
 ];
 
+/** What the block needs from the plugin, as functions so the section stays testable and never holds stale state. */
+export interface EngineHost {
+  detections(): Partial<Record<ProviderId, Detection>>;
+  authSource(): 'subscription' | 'api-key' | 'unknown';
+  signInFailed(): boolean;
+  /** Whether Claude Code or Codex is found here: then chats on a computer use the plan. */
+  subscriptionFound(): boolean;
+  /** On a phone: the computer it is paired with. */
+  pairedWith(): string | null;
+  installPage(): string;
+  install(): Promise<void>;
+  signIn(): Promise<void>;
+  recheck(): Promise<void>;
+  usageRows(): Promise<UsageRow[]>;
+  /** Draw the whole settings page again. */
+  redraw(): void;
+}
+
 export class EngineSettingsSection {
-  /** Per-open-tab UI state that is not itself a saved setting: the key the
-   * member has typed but not yet saved, whether a test or a move is running,
-   * and the last "Test key" result. */
-  private draft = '';
-  private testResult: { ok: boolean; message: string } | null = null;
   private testing = false;
+  private testResult: { ok: boolean; message: string } | null = null;
   private moving = false;
-  /* Each render gets a number; an async read that finishes after a newer
-   * render compares its number and paints nothing. */
-  private renderSeq = 0;
+  /* Each draw gets a number; an async read that finishes after a newer draw compares it and paints nothing. */
+  private seq = 0;
 
-  constructor(private readonly app: App) {}
+  constructor(private readonly app: App, private readonly host: EngineHost) {}
 
-  /** Called from the tab's `hide()` (Vex A-2, 0.13.0): a key pasted and never
-   * saved must not outlive the settings window. The section is built once per
-   * plugin load, so without this the draft would be painted back into the
-   * password field the next time Settings opens, until unload. */
+  /** Called from the tab's `hide()`: a test result is about this visit only. */
   discardDraft(): void {
-    this.draft = '';
     this.testResult = null;
   }
 
-  /** Renders (and, on every change, re-renders) the whole section into
-   * `container`. `container` is emptied first, so a caller can pass either a
-   * plain div (`display()`'s fallback path) or a `Setting`'s own `settingEl`
-   * (the 1.13 declarative path) without caring which. */
-  render(container: HTMLElement): void {
-    this.renderSeq += 1;
-    container.empty();
-    container.addClass('aic-engine-section');
-    const settings = loadOwnKeySettings(this.app);
-
-    this.renderRadio(container, settings);
-    if (settings.engine === 'own-key') this.renderOwnKeyBlock(container, settings);
-  }
-
-  private save(container: HTMLElement, next: OwnKeySettings): void {
-    saveOwnKeySettings(this.app, next);
-    this.render(container);
-  }
-
-  /** The store, the adapter and the env path, for `secrets.ts`'s door. The
-   * adapter satisfies `EnvFileHost` structurally; nothing here calls it. */
   private hosts(settings: OwnKeySettings): KeyHosts {
     return { store: secretStorageOf(this.app), env: this.app.vault.adapter, envFilePath: settings.envFilePath };
   }
 
-  /* -------------------------------------------------------------- radio */
-
-  private renderRadio(container: HTMLElement, settings: OwnKeySettings): void {
-    const fieldset = container.createEl('fieldset', { cls: 'aic-engine-radio' });
-    fieldset.createEl('legend', { text: 'AI engine on this device', cls: 'aic-engine-radio-legend' });
-
-    const claudeRow = this.radioRow(
-      fieldset,
-      'aic-engine-choice',
-      'claude-code',
-      'Claude Code on this computer',
-      settings.engine === 'claude-code',
-      !Platform.isDesktopApp,
-      Platform.isDesktopApp ? undefined : 'Not available on phones and tablets.',
-      (choice) => this.save(container, { ...settings, engine: choice }),
-    );
-    if (!Platform.isDesktopApp) claudeRow.addClass('is-disabled');
-
-    this.radioRow(
-      fieldset,
-      'aic-engine-choice',
-      'own-key',
-      'My own API key',
-      settings.engine === 'own-key',
-      false,
-      undefined,
-      (choice) => this.save(container, { ...settings, engine: choice }),
-    );
+  private save(next: OwnKeySettings, redraw = true): void {
+    saveOwnKeySettings(this.app, next);
+    if (redraw) this.host.redraw();
   }
 
-  private radioRow(
-    fieldset: HTMLElement,
-    name: string,
-    value: EngineChoice,
-    label: string,
-    checked: boolean,
-    disabled: boolean,
-    note: string | undefined,
-    onSelect: (value: EngineChoice) => void,
-  ): HTMLElement {
-    const row = fieldset.createEl('label', { cls: 'aic-engine-radio-row' });
-    const input = row.createEl('input', { type: 'radio', attr: { name } });
-    input.checked = checked;
-    input.disabled = disabled;
-    input.value = value;
-    input.addEventListener('change', () => {
-      if (input.checked) onSelect(value);
-    });
-    row.createSpan({ text: label, cls: 'aic-engine-radio-label' });
-    if (note) row.createSpan({ text: note, cls: 'aic-engine-radio-note' });
-    return row;
-  }
+  /* ─── the block ──────────────────────────────────────────────────────────────────────────────────────────────── */
 
-  /* --------------------------------------------------------- own-key block */
-
-  private renderOwnKeyBlock(container: HTMLElement, settings: OwnKeySettings): void {
-    const block = container.createDiv({ cls: 'aic-own-key-block' });
-
-    /* THE NOTICE. Framed, not collapsible - a `<div>` with its own border
-     * from `styles.css`'s own-key region, never a `<details>`. */
-    const notice = block.createDiv({ cls: 'aic-own-key-notice' });
-    for (const line of OWN_KEY_NOTICE) notice.createEl('p', { text: line });
-
-    new Setting(block)
-      .setName('Provider')
-      .setDesc('Which model API this device sends your messages to.')
-      .addDropdown((d) => {
-        for (const id of MODEL_PROVIDER_IDS) d.addOption(id, MODEL_PROVIDER_NAMES[id]);
-        d.setValue(settings.provider).onChange((value) => {
-          if (!isModelProviderId(value)) return;
-          // A provider switch invalidates the last test result, the unsaved
-          // draft, and any free-text OpenRouter model typed for the OTHER
-          // provider - not a saved key, which is kept per provider in
-          // whichever backend holds it.
-          this.testResult = null;
-          this.draft = '';
-          this.save(container, { ...settings, provider: value });
-        });
-      });
-
+  /** Draws the engine block into `into` (the "Start here" group, above its rows). */
+  renderBlock(into: HTMLElement): ConnectBlock {
+    this.seq += 1;
+    const seq = this.seq;
+    const settings = loadOwnKeySettings(this.app);
+    const desktop = Platform.isDesktopApp;
+    const paired = desktop ? null : this.host.pairedWith();
+    const choice = desktop ? settings.engine : 'own-key';
+    const ownKey = choice === 'own-key' && !paired;
+    const provider = settings.provider;
+    const who = MODEL_PROVIDER_NAMES[provider];
     const hosts = this.hosts(settings);
     const backend = effectiveBackend(settings.secretsBackend, hosts.store);
-    this.renderBackendRow(container, block, settings, hosts, backend);
-    this.renderEnvPathRow(container, block, settings);
-    for (const provider of MODEL_PROVIDER_IDS) this.renderStatusRow(container, block, hosts, backend, provider);
-    this.renderKeyRow(container, block, settings, hosts, backend);
-    this.renderModelRow(container, block, settings);
+    const d = this.host.detections();
 
-    new Setting(block)
-      .setName('Max output tokens per reply')
-      .setDesc('The budget guard for a single reply. 4,000 is the default.')
-      .addText((t) => {
-        t.inputEl.type = 'number';
-        t.inputEl.min = '1';
-        t.setValue(String(settings.maxTokens));
-        t.onChange((raw) => {
-          const n = Number.parseInt(raw, 10);
-          if (Number.isFinite(n) && n > 0) this.save(container, { ...settings, maxTokens: Math.trunc(n) });
-        });
-      });
-  }
-
-  /* --------------------------------------------------- where the keys live */
-
-  private renderBackendRow(
-    container: HTMLElement,
-    block: HTMLElement,
-    settings: OwnKeySettings,
-    hosts: KeyHosts,
-    backend: SecretsBackend,
-  ): void {
-    const hasStore = hosts.store !== null;
-    const row = new Setting(block).setName('Where your keys live');
-    row.setDesc(
-      hasStore
-        ? `Keys are read from ${BACKEND_LABEL[backend]} only. Choosing the other place moves nothing by itself; use the Move buttons below.`
-        : "This Obsidian is older than 1.11.4 and has no keychain, so the env file is the only place. Update Obsidian to keep keys in Obsidian's keychain (Settings, General, Keychain).",
-    );
-    row.addDropdown((d) => {
-      for (const id of SECRETS_BACKENDS) d.addOption(id, BACKEND_OPTIONS[id]);
-      d.setValue(backend);
-      d.setDisabled(!hasStore);
-      d.onChange((value) => {
-        if (!isSecretsBackend(value)) return;
-        this.testResult = null;
-        this.save(container, { ...settings, secretsBackend: value });
-      });
+    const input = {
+      desktop, choice, claude: d.claude ?? undefined, codex: desktop ? (d.codex ?? undefined) : undefined,
+      authSource: this.host.authSource(), signInFailed: this.host.signInFailed(),
+      keySaved: ownKey ? null : undefined, keyProvider: who, pairedWith: paired,
+    } as const;
+    const first = engineView(input);
+    const block = connectBlock(into, {
+      service: 'engine', name: COPY.engine.name, logo: 'sparkles',
+      state: first.state, status: first.status, action: null,
+      ...(ownKey ? {
+        token: {
+          steps: [{ text: `Get a key from ${who}`, href: GET_KEY_URL_FOR[provider] }, 'Copy the key', 'Paste it here'],
+          label: `${who} key`, placeholder: `Paste your ${who} key`,
+          connect: (v: string) => this.saveKey(settings, hosts, backend, v),
+        },
+      } : {}),
     });
+    const card = block.el.querySelector('.ik-set-group__body') as HTMLElement;
+    const head = block.el.querySelector('.ik-set-connect__head') as HTMLElement;
+    const extra = createDivIn(card, 'aic-set-engine__extra');
+    card.insertBefore(extra, head.nextSibling);
+
+    // What else was found: Codex, alpha (H7)
+    if (first.chips.length) {
+      const chips = createDivIn(extra, 'aic-set-chips');
+      for (const c of first.chips) createDivIn(chips, 'ik-chip aic-set-chip').textContent = c;
+    }
+
+    // The plan, or the member's own key (H2): a segmented control, on a computer
+    if (desktop) {
+      const row = setRow<Setting>(extra, COPY.engineChoice);
+      segmented(row, {
+        label: COPY.engineChoice.name,
+        options: [['claude-code', 'My plan'], ['own-key', 'My own key']],
+        value: choice,
+        onChange: (v) => {
+          if (v !== 'claude-code' && v !== 'own-key') return;
+          this.testResult = null;
+          this.save({ ...settings, engine: v });
+        },
+      });
+    }
+
+    if (ownKey) {
+      // The billing notice: cost stays visible, never behind an "i"
+      const notice = createDivIn(extra, 'aic-set-notice');
+      for (const line of OWN_KEY_NOTICE) createDivIn(notice, 'aic-set-notice__line').textContent = line;
+      if (desktop && this.host.subscriptionFound()) createDivIn(notice, 'aic-set-notice__line').textContent = 'Your plan is found on this computer, so chats here use it. The key is for your phone and tablet.';
+      const prow = setRow<Setting>(extra, COPY.ownKeyProvider);
+      select(prow, {
+        label: COPY.ownKeyProvider.name,
+        options: MODEL_PROVIDER_IDS.map((id) => [id, MODEL_PROVIDER_NAMES[id]] as [string, string]),
+        value: provider,
+        onChange: (v) => {
+          if (!isModelProviderId(v)) return;
+          this.testResult = null;
+          this.save({ ...settings, provider: v });
+        },
+      });
+    } else if (desktop && d.claude && !d.claude.found) {
+      // Not set up: the steps, each going where it says (H1)
+      const steps = createIn(extra, 'ol', 'ik-set-steps aic-set-engine__steps');
+      const one = createIn(steps, 'li', 'ik-set-steps__step');
+      link(one, { text: 'Install Claude Code', href: this.host.installPage() });
+      ghost(one, 'Type it for me', () => void this.host.install());
+      const two = createIn(steps, 'li', 'ik-set-steps__step');
+      two.appendText('Sign in once with your Claude account');
+      ghost(two, 'Sign in', () => void this.host.signIn());
+      createIn(steps, 'li', 'ik-set-steps__step').textContent = 'Come back and press Check again';
+    }
+
+    const run = this.actionFor(first.action, settings, hosts, backend);
+    if (!ownKey) block.setState({ state: first.state, status: first.status, action: run });
+
+    if (ownKey) {
+      void keyPresence(hosts, provider).then((presence) => {
+        if (seq !== this.seq) return;
+        const saved = presentIn(presence, backend);
+        const v = engineView({ ...input, keySaved: saved });
+        const result = this.testResult;
+        if (saved && result && !result.ok) block.setState({ state: 'error', status: result.message, action: { label: 'Try again', run: () => void this.runTest(settings, hosts, backend) } });
+        else block.setState({ state: v.state, status: result?.ok ? `Ready · ${result.message}` : v.status, action: this.actionFor(v.action, settings, hosts, backend) });
+        if (saved) this.renderOwnKeyBody(block.body, settings, hosts, backend);
+      }).catch(() => {
+        if (seq !== this.seq) return;
+        block.setState({ state: 'error', status: 'Couldn\'t read the key file. Check its place in Advanced.', action: null });
+      });
+    }
+    return block;
   }
 
-  private renderEnvPathRow(container: HTMLElement, block: HTMLElement, settings: OwnKeySettings): void {
-    new Setting(block)
-      .setName('Env file location')
-      .setDesc(`Vault-relative. One variable per line as name=value; the plugin rewrites only its own lines and leaves the rest of the file exactly as it was. At ${DEFAULT_ENV_FILE_PATH}, a vault set up before November 2026 is also read at ${LEGACY_ENV_FILE_PATH}.`)
-      .addText((t) => {
-        t.setPlaceholder(settings.envFilePath);
-        t.setValue(settings.envFilePath);
-        t.inputEl.setAttr('spellcheck', 'false');
-        t.onChange((value) => saveOwnKeySettings(this.app, { ...settings, envFilePath: value }));
-        // The status lines read the file, so they catch up once the member
-        // leaves the field - never on every keystroke, which would steal
-        // focus and read a half-typed path. A path outside the vault is
-        // refused here in the Planner's words (Vex A-1); `saveOwnKeySettings`
-        // has already stored the default in its place, and the repaint shows
-        // that default, so what the tab shows is what the plugin reads.
-        t.inputEl.addEventListener('change', () => {
-          const refusal = vaultPathRefusal(t.inputEl.value);
-          if (refusal) new Notice(refusal, 8000);
-          this.render(container);
-        });
-      });
+  private actionFor(a: ReturnType<typeof engineView>['action'], settings: OwnKeySettings, hosts: KeyHosts, backend: SecretsBackend): { label: string; run: () => void } | null {
+    if (!a) return null;
+    const label = this.testing ? 'Testing…' : ENGINE_ACTION_LABEL[a];
+    switch (a) {
+      case 'test':
+        return settings.engine === 'own-key' || !Platform.isDesktopApp
+          ? { label, run: () => void this.runTest(settings, hosts, backend) }
+          : { label, run: () => void this.recheck(true) };
+      case 'install': return { label, run: () => void this.host.install() };
+      case 'signin': return { label, run: () => void this.host.signIn() };
+      case 'recheck': return { label, run: () => void this.recheck(false) };
+    }
   }
 
-  /* ---------------------------------------------------- per-key status */
+  private async recheck(say: boolean): Promise<void> {
+    await this.host.recheck();
+    const c = this.host.detections().claude;
+    if (say) new Notice(c?.found ? `Claude Code answers${c.version ? `, version ${c.version}` : ''}.` : 'Claude Code isn\'t found on this computer.');
+    this.host.redraw();
+  }
 
-  private renderStatusRow(
-    container: HTMLElement,
-    block: HTMLElement,
-    hosts: KeyHosts,
-    backend: SecretsBackend,
-    provider: ModelProviderId,
-  ): void {
-    const row = new Setting(block).setName(`${MODEL_PROVIDER_NAMES[provider]} key`).setDesc('Checking where a key is stored…');
-    row.settingEl.addClass('aic-own-key-status');
-    const seq = this.renderSeq;
-    void keyPresence(hosts, provider).then((presence) => {
-      if (seq !== this.renderSeq) return;
-      row.setDesc(keyStatusLine(presence, backend));
-      const from = otherBackend(backend);
-      if (!presentIn(presence, from)) return;
-      row.addButton((b) => {
-        b.setButtonText(`Move to ${BACKEND_LABEL[backend]}`);
-        b.setTooltip(`Copy the ${MODEL_PROVIDER_NAMES[provider]} key into ${BACKEND_LABEL[backend]} and blank it in ${BACKEND_LABEL[from]}.`);
-        b.setDisabled(this.moving || (backend === 'secret-storage' && hosts.store === null));
-        b.onClick(() => void this.runMove(container, hosts, from, backend, provider));
-      });
-    }).catch(() => {
-      if (seq !== this.renderSeq) return;
-      row.setDesc('Could not read the env file. Check the location above.');
+  /** While the own key is saved: what it has spent, the limits, the model, and Replace. */
+  private renderOwnKeyBody(body: HTMLElement, settings: OwnKeySettings, hosts: KeyHosts, backend: SecretsBackend): void {
+    body.empty();
+    const who = MODEL_PROVIDER_NAMES[settings.provider];
+    const keyRow = setRow<Setting>(body, { name: `${who} key`, sub: `Kept in ${BACKEND_LABEL[backend]}, never shown again.` });
+    secretField(keyRow, { saved: true, label: `${who} key`, placeholder: `Paste your ${who} key`, onSave: (v) => this.saveKey(settings, hosts, backend, v) });
+
+    const spent = setRow<Setting>(body, COPY.spent);
+    const seq = this.seq;
+    void this.host.usageRows().then((rows) => {
+      if (seq !== this.seq) return;
+      spent.setDesc(spendLine(spendFrom(rows), { dailyUsd: settings.dailyLimitUsd, monthlyUsd: settings.monthlyLimitUsd }));
     });
+    let current = settings;
+    const limit = (words: { name: string; sub: string }, value: number, apply: (n: number) => OwnKeySettings): void => {
+      numberField(setRow<Setting>(body, words), {
+        value, unit: '$', min: 0, max: 100000, label: `${words.name} in US dollars`,
+        onChange: (n) => { current = apply(Math.round(n * 100) / 100); this.save(current, false); },
+      });
+    };
+    limit(COPY.dailyLimit, settings.dailyLimitUsd, (n) => ({ ...current, dailyLimitUsd: n }));
+    limit(COPY.monthlyLimit, settings.monthlyLimitUsd, (n) => ({ ...current, monthlyLimitUsd: n }));
+
+    const model = setRow<Setting>(body, COPY.ownKeyModel);
+    if (settings.provider === 'anthropic') {
+      const stored = settings.model.trim();
+      const options: Array<[string, string]> = [['', `Default (${DEFAULT_MODEL_FOR.anthropic})`], ...ANTHROPIC_PRICES.map((r) => [r.prefix, r.displayName] as [string, string])];
+      if (stored && !options.some(([v]) => v === stored)) options.push([stored, stored]);
+      select(model, { label: COPY.ownKeyModel.name, options, value: stored, onChange: (v) => this.save({ ...current, model: v }) });
+    } else {
+      model.setDesc(`Any model OpenRouter serves. Empty: ${DEFAULT_MODEL_FOR.openrouter}.`);
+      model.addText((t) => {
+        t.setPlaceholder(DEFAULT_MODEL_FOR.openrouter);
+        t.setValue(settings.model);
+        t.onChange((v) => { current = { ...current, model: v }; this.save(current, false); });
+      });
+    }
   }
 
-  private async runMove(
-    container: HTMLElement,
-    hosts: KeyHosts,
-    from: SecretsBackend,
-    to: SecretsBackend,
-    provider: ModelProviderId,
-  ): Promise<void> {
-    this.moving = true;
+  private async saveKey(settings: OwnKeySettings, hosts: KeyHosts, backend: SecretsBackend, value: string): Promise<void> {
+    const v = value.trim();
+    if (!v) return;
     try {
-      const moved = await moveProviderKey(hosts, from, to, provider);
-      new Notice(
-        moved
-          ? `${MODEL_PROVIDER_NAMES[provider]} key moved to ${BACKEND_LABEL[to]}.`
-          : `There is no ${MODEL_PROVIDER_NAMES[provider]} key in ${BACKEND_LABEL[from]} to move.`,
-      );
+      await writeProviderKey(hosts, backend, settings.provider, v);
     } catch (error) {
-      new Notice(`Could not move the key: ${error instanceof Error ? error.message : 'unknown error'}`, 8000);
-    } finally {
-      this.moving = false;
-      this.render(container);
-    }
-  }
-
-  /* ----------------------------------------------------------- the key row */
-
-  private renderKeyRow(
-    container: HTMLElement,
-    block: HTMLElement,
-    settings: OwnKeySettings,
-    hosts: KeyHosts,
-    backend: SecretsBackend,
-  ): void {
-    const name = MODEL_PROVIDER_NAMES[settings.provider];
-    const setting = new Setting(block)
-      .setName(`New ${name} key`)
-      .setDesc(`Saved into ${BACKEND_LABEL[backend]} on this device. The field is emptied after Save and the key is never shown again.`);
-
-    let saveNow: () => void = () => undefined;
-    setting.addText((t) => {
-      t.inputEl.type = 'password';
-      t.inputEl.setAttr('autocomplete', 'off');
-      t.inputEl.setAttr('spellcheck', 'false');
-      t.inputEl.setAttr('aria-label', `${name} API key`);
-      t.setPlaceholder(`Paste your ${name} key`);
-      t.setValue(this.draft);
-      t.onChange((value) => {
-        this.draft = value;
-      });
-      t.inputEl.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter') {
-          event.preventDefault();
-          saveNow();
-        }
-      });
-      saveNow = () => {
-        void this.runSave(container, settings, hosts, backend, t.inputEl);
-      };
-    });
-
-    setting.addButton((b) => {
-      b.setButtonText('Save');
-      b.setCta();
-      b.onClick(() => saveNow());
-    });
-
-    setting.addButton((b) => {
-      b.setButtonText(this.testing ? 'Testing…' : 'Test key');
-      b.setDisabled(this.testing);
-      b.onClick(() => void this.runTest(container, settings, hosts, backend));
-    });
-
-    if (this.testResult) {
-      const resultEl = block.createDiv({ cls: 'aic-own-key-test-result' });
-      resultEl.toggleClass('is-ok', this.testResult.ok);
-      resultEl.toggleClass('is-error', !this.testResult.ok);
-      resultEl.setText(this.testResult.message);
-    }
-
-    /* The one sentence for "the backend I chose has no key for this
-     * provider". Filled after the async read; absent while a key is there. */
-    const missing = block.createDiv({ cls: 'aic-own-key-missing' });
-    missing.setAttr('role', 'status');
-    const seq = this.renderSeq;
-    void keyPresence(hosts, settings.provider).then((presence: KeyPresence) => {
-      if (seq !== this.renderSeq) return;
-      if (!presentIn(presence, backend)) missing.setText(missingKeyMessage(settings.provider, backend));
-    }).catch(() => undefined);
-
-    const getKey = block.createDiv({ cls: 'aic-own-key-getkey' });
-    const link = getKey.createEl('a', {
-      text: `Get a ${name} key`,
-      href: GET_KEY_URL_FOR[settings.provider],
-    });
-    link.setAttr('target', '_blank');
-    link.setAttr('rel', 'noopener');
-  }
-
-  private async runSave(
-    container: HTMLElement,
-    settings: OwnKeySettings,
-    hosts: KeyHosts,
-    backend: SecretsBackend,
-    inputEl: HTMLInputElement,
-  ): Promise<void> {
-    const value = this.draft.trim();
-    if (!value) {
-      new Notice('Paste a key first.');
+      new Notice(`Couldn't save the key: ${error instanceof Error ? error.message : 'unknown error'}`, 8000);
       return;
     }
-    try {
-      await writeProviderKey(hosts, backend, settings.provider, value);
-    } catch (error) {
-      new Notice(`Could not save the key: ${error instanceof Error ? error.message : 'unknown error'}`, 8000);
-      return;
-    }
-    // Cleared BEFORE anything else can read it back: the draft, the field.
-    this.draft = '';
-    inputEl.value = '';
     this.testResult = null;
-    new Notice(`${MODEL_PROVIDER_NAMES[settings.provider]} key saved to ${BACKEND_LABEL[backend]}.`);
-    this.render(container);
+    new Notice(`${MODEL_PROVIDER_NAMES[settings.provider]} key saved on this device.`);
+    this.host.redraw();
   }
 
-  private async runTest(
-    container: HTMLElement,
-    settings: OwnKeySettings,
-    hosts: KeyHosts,
-    backend: SecretsBackend,
-  ): Promise<void> {
+  private async runTest(settings: OwnKeySettings, hosts: KeyHosts, backend: SecretsBackend): Promise<void> {
+    if (this.testing) return;
     this.testing = true;
-    this.testResult = null;
-    this.render(container);
+    this.host.redraw();
     let result: { ok: boolean; message: string };
     try {
       const key = await readProviderKey(hosts, backend, settings.provider);
@@ -423,35 +268,98 @@ export class EngineSettingsSection {
         ? await testProviderKey(settings.provider, key, resolveTransports(), new AbortController().signal)
         : { ok: false, message: missingKeyMessage(settings.provider, backend) };
     } catch (error) {
-      result = { ok: false, message: error instanceof Error ? error.message : 'Could not read the key.' };
+      result = { ok: false, message: error instanceof Error ? error.message : 'Couldn\'t read the key.' };
     }
     this.testing = false;
-    this.testResult = result;
-    this.render(container);
-    if (!result.ok) new Notice(result.message, 8000);
+    this.testResult = result.ok ? { ok: true, message: `your ${MODEL_PROVIDER_NAMES[settings.provider]} key answered` } : result;
+    this.host.redraw();
   }
 
-  /* --------------------------------------------------------------- model */
+  /* ─── Advanced ───────────────────────────────────────────────────────────────────────────────────────────────── */
 
-  private renderModelRow(container: HTMLElement, block: HTMLElement, settings: OwnKeySettings): void {
-    const setting = new Setting(block).setName('Model');
-    if (settings.provider === 'anthropic') {
-      setting.setDesc('The models this build has a price for; an unlisted id still works, priced or not.');
-      setting.addDropdown((d) => {
-        d.addOption('', `Default (${DEFAULT_MODEL_FOR.anthropic})`);
-        for (const row of ANTHROPIC_PRICES) d.addOption(row.prefix, row.displayName);
-        const stored = settings.model.trim();
-        if (stored && !ANTHROPIC_PRICES.some((r) => r.prefix === stored)) d.addOption(stored, stored);
-        d.setValue(stored);
-        d.onChange((value) => this.save(container, { ...settings, model: value }));
+  /** Where keys are kept, the key file, each key's place (with Move), and the longest answer. */
+  renderAdvanced(into: HTMLElement): void {
+    const settings = loadOwnKeySettings(this.app);
+    const hosts = this.hosts(settings);
+    const backend = effectiveBackend(settings.secretsBackend, hosts.store);
+    const g = group(into, { name: 'Your own key', lede: 'Used on phones and tablets, or when you pick My own key.' });
+    const where = setRow<Setting>(g.body, {
+      ...COPY.keysWhere,
+      ...(hosts.store === null ? { sub: 'A file in the vault: this Obsidian has no keychain.', info: 'Obsidian 1.11.4 and newer keep keys in a keychain on this device.' } : {}),
+    });
+    const sel = select(where, {
+      label: COPY.keysWhere.name,
+      options: SECRETS_BACKENDS.map((id) => [id, BACKEND_OPTIONS[id]] as [string, string]),
+      value: backend,
+      onChange: (v) => { if (isSecretsBackend(v)) this.save({ ...settings, secretsBackend: v }); },
+    });
+    sel.disabled = hosts.store === null;
+
+    const file = setRow<Setting>(g.body, COPY.envFile);
+    file.addText((t) => {
+      t.setPlaceholder(settings.envFilePath);
+      t.setValue(settings.envFilePath);
+      t.inputEl.setAttr('spellcheck', 'false');
+      t.onChange((v) => saveOwnKeySettings(this.app, { ...settings, envFilePath: v }));
+      // A path outside the vault is refused in the Planner's words; the page then shows the default it fell back to.
+      t.inputEl.addEventListener('change', () => {
+        const refusal = vaultPathRefusal(t.inputEl.value);
+        if (refusal) new Notice(refusal, 8000);
+        this.host.redraw();
       });
-      return;
+    });
+
+    const seq = this.seq;
+    for (const provider of MODEL_PROVIDER_IDS) {
+      const row = setRow<Setting>(g.body, { name: `${MODEL_PROVIDER_NAMES[provider]} key`, sub: 'Checking where it is kept…' });
+      void keyPresence(hosts, provider).then((presence) => {
+        if (seq !== this.seq) return;
+        row.setDesc(keyStatusLine(presence, backend));
+        const from = otherBackend(backend);
+        if (!presentIn(presence, from)) return;
+        row.addButton((b) => {
+          b.setButtonText(`Move to ${BACKEND_LABEL[backend]}`);
+          b.buttonEl.addClass('ik-btn', 'ik-btn--ghost', 'ik-btn--sm');
+          b.setDisabled(this.moving || (backend === 'secret-storage' && hosts.store === null));
+          b.onClick(() => void this.runMove(hosts, from, backend, provider));
+        });
+      }).catch(() => {
+        if (seq !== this.seq) return;
+        row.setDesc('Couldn\'t read the key file. Check its place above.');
+      });
     }
-    setting.setDesc(`Free text - any model id OpenRouter serves. Empty uses ${DEFAULT_MODEL_FOR.openrouter}.`);
-    setting.addText((t) => {
-      t.setPlaceholder(DEFAULT_MODEL_FOR.openrouter);
-      t.setValue(settings.model);
-      t.onChange((value) => saveOwnKeySettings(this.app, { ...settings, model: value }));
+
+    numberField(setRow<Setting>(g.body, COPY.maxTokens), {
+      value: settings.maxTokens, unit: 'tokens', min: 1, max: 1000000, label: COPY.maxTokens.name,
+      onChange: (n) => saveOwnKeySettings(this.app, { ...loadOwnKeySettings(this.app), maxTokens: Math.trunc(n) }),
     });
   }
+
+  private async runMove(hosts: KeyHosts, from: SecretsBackend, to: SecretsBackend, provider: ModelProviderId): Promise<void> {
+    this.moving = true;
+    try {
+      const moved = await moveProviderKey(hosts, from, to, provider);
+      new Notice(moved ? `${MODEL_PROVIDER_NAMES[provider]} key moved to ${BACKEND_LABEL[to]}.` : `There is no ${MODEL_PROVIDER_NAMES[provider]} key in ${BACKEND_LABEL[from]} to move.`);
+    } catch (error) {
+      new Notice(`Couldn't move the key: ${error instanceof Error ? error.message : 'unknown error'}`, 8000);
+    } finally {
+      this.moving = false;
+      this.host.redraw();
+    }
+  }
+}
+
+/* Small DOM helpers that draw through the element's own document (phone settings have their own). */
+function createIn<K extends keyof HTMLElementTagNameMap>(parent: HTMLElement, tag: K, cls: string): HTMLElementTagNameMap[K] {
+  return parent.createEl(tag, { cls });
+}
+function createDivIn(parent: HTMLElement, cls: string): HTMLDivElement {
+  return createIn(parent, 'div', cls);
+}
+function ghost(parent: HTMLElement, text: string, run: () => void): HTMLButtonElement {
+  const b = createIn(parent, 'button', 'ik-btn ik-btn--ghost ik-btn--sm aic-set-inline-btn');
+  b.type = 'button';
+  b.textContent = text;
+  b.addEventListener('click', run);
+  return b;
 }

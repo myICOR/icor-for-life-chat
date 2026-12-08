@@ -1,4 +1,4 @@
-/* USAGE OVER TIME (0.38.0). Tom asked for the findings' item 3: "what did
+/* USAGE OVER TIME (0.38.0). The request was for the findings' item 3: "what did
  * Holista use this week?" One row per finished turn goes into the plugin's
  * own data folder (usage.jsonl), never into the vault's schema: the day, the
  * bot, the engine, the model, the tokens in and out, the cache reads, and a
