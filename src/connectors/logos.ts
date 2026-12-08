@@ -1,4 +1,4 @@
-/* A CONNECTOR'S LOGO (0.43.0, Tom: "pull the tool logos to make it visually
+/* A CONNECTOR'S LOGO (0.43.0, feedback: "pull the tool logos to make it visually
  * more representative"). The service's own icon, fetched once from the
  * service's own address (never through a third-party icon service) and kept
  * as a data URL in connector-logos.json in the plugin's folder. The address

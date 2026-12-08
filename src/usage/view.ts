@@ -6,6 +6,8 @@
 import { Modal, setIcon } from 'obsidian';
 import type { App } from 'obsidian';
 import { costWords, summarise, tokens } from './usage';
+import { checkLimits, dollars, limitsOn, spendFrom, spendLine } from './limits';
+import type { SpendLimits } from './limits';
 import type { UsageRow, UsageTotals } from './usage';
 
 const WEEKDAY = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
@@ -40,7 +42,12 @@ export function renderWeek(el: HTMLElement, rows: readonly UsageRow[], bot?: str
 
 /** All bots over the week: the chart, then one line per bot (and plain chats). */
 export class UsageModal extends Modal {
-  constructor(app: App, private readonly rows: () => Promise<UsageRow[]>, private readonly nameOf: (id: string) => string) {
+  constructor(
+    app: App,
+    private readonly rows: () => Promise<UsageRow[]>,
+    private readonly nameOf: (id: string) => string,
+    private readonly limits?: () => SpendLimits,
+  ) {
     super(app);
   }
 
@@ -54,6 +61,7 @@ export class UsageModal extends Modal {
   private draw(rows: UsageRow[]): void {
     const el = this.contentEl;
     el.empty();
+    this.drawSpending(el, rows);
     renderWeek(el, rows);
     const s = summarise(rows, { days: 7 });
     if (!s.byBot.length) {
@@ -70,5 +78,33 @@ export class UsageModal extends Modal {
       row.createDiv({ cls: 'aic-usage__bot-cost', text: costWords(totals) });
     }
     el.createDiv({ cls: 'aic-usage__note', text: 'Tokens in and out make the bars. Cache reads are shown apart: counted in, they would swell the totals many times over. A dollar figure appears only where the engine reported one for a turn that was billed.' });
+  }
+
+  /* SPENDING ON YOUR OWN API KEY, first: what today and the month cost
+     against the plugin's own limits. A subscription costs nothing extra and
+     is not counted here. */
+  private drawSpending(el: HTMLElement, rows: UsageRow[]): void {
+    const limits = this.limits?.();
+    if (!limits) return;
+    const spend = spendFrom(rows);
+    const box = el.createDiv({ cls: 'aic-usage__spend' });
+    box.createDiv({ cls: 'aic-usage__spend-title', text: 'Spending with your API key' });
+    box.createDiv({ cls: 'aic-usage__spend-line', text: spendLine(spend, limits) });
+    const verdict = checkLimits(spend, limits);
+    const state = !verdict.ok ? verdict.message : verdict.warning ?? (limitsOn(limits) ? 'Within your limits.' : 'No spending limit is set. Set one under Settings, AI engine on this device.');
+    box.createDiv({ cls: 'aic-usage__spend-state', text: state });
+    if (limitsOn(limits)) {
+      const bar = (label: string, used: number, limit: number): void => {
+        if (limit <= 0) return;
+        const row = box.createDiv({ cls: 'aic-usage__meter', attr: { role: 'meter', 'aria-label': `${label}: ${dollars(used)} of ${dollars(limit)}`, 'aria-valuemin': '0', 'aria-valuemax': String(limit), 'aria-valuenow': String(Math.min(used, limit)) } });
+        row.createSpan({ cls: 'aic-usage__meter-label', text: label });
+        const track = row.createDiv({ cls: 'aic-usage__meter-track' });
+        track.createDiv({ cls: 'aic-usage__meter-fill' }).setCssProps({ '--w': `${Math.min(100, Math.round((used / limit) * 100))}%` });
+      };
+      bar('Today', spend.today, limits.dailyUsd);
+      bar('This month', spend.month, limits.monthlyUsd);
+    }
+    if (spend.unpricedTurns) box.createDiv({ cls: 'aic-usage__spend-state', text: `${spend.unpricedTurns} ${spend.unpricedTurns === 1 ? 'reply' : 'replies'} this month reported no cost and are not counted.` });
+    box.createDiv({ cls: 'aic-usage__note', text: "The limits are the plugin's own, counted on this device from what each reply cost, and they hold whatever your provider allows. On a subscription nothing extra is spent." });
   }
 }

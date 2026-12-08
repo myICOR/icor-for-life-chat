@@ -283,7 +283,7 @@ export function buildFacts(state: ChatState, now: number): Fact[] {
      has measured, in a fixed order: the 5-hour window, then the 7-day, then
      the per-model weekly windows, then overage. It used to carry only the
      latest event's window, so the 7-day figure vanished whenever a 5-hour
-     event arrived (Tom, 2026-09-06). The latest event still wins for its own
+     event arrived (feedback, 2026-09-06). The latest event still wins for its own
      window: `rateLimitWindows` is keyed by window and upserted per event. */
   const windows = { ...state.rateLimitWindows };
   if (state.rateLimits && state.rateLimits.window !== 'unknown') windows[state.rateLimits.window] = state.rateLimits;

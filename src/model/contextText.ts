@@ -74,3 +74,41 @@ export function withContext(
   const preamble = contextPreamble(ctx, refs);
   return preamble ? `${preamble}\n\n${message}` : message;
 }
+
+/**
+ * A stored message, split back into the words the person typed and the note it
+ * was about. A conversation read back from its session file has the context
+ * preamble (`contextPreamble`) in front of every message; drawn as it is, each
+ * message became a box that opened with "Open note: …, Cursor: line 12". The
+ * note goes back to being the small chip it was when the message was sent.
+ * Text without a preamble comes back unchanged.
+ */
+export function splitPreamble(text: string): { path: string | null; body: string } {
+  const lines = text.split('\n');
+  const REFS = /^Context: .+ \(\d+ notes?\)$/;
+  const head = /^Open (?:note|canvas): (.+?)(?: \(\d+ cards?\))?$/.exec(lines[0] ?? '');
+  if (!head && !REFS.test(lines[0] ?? '')) return { path: null, body: text };
+  let i = 1;
+  while (i < lines.length) {
+    const line = lines[i]!;
+    if (line === '---') {
+      // A selection, fenced: its own blank lines are not the end of the preamble.
+      i += 1;
+      while (i < lines.length && lines[i] !== '---') i += 1;
+      i += 1;
+      continue;
+    }
+    if (line.trim() === '') {
+      if (REFS.test(lines[i + 1] ?? '')) {
+        i += 1;
+        while (i < lines.length && lines[i]!.trim() !== '') i += 1;
+        continue;
+      }
+      break;
+    }
+    i += 1;
+  }
+  const body = lines.slice(i).join('\n').trim();
+  if (!body) return { path: null, body: text };
+  return { path: head ? head[1]! : null, body };
+}

@@ -14,6 +14,8 @@
 /** Bump when the agent's config or tool below changes: the plugin then updates the agent in place. */
 /** Raised when the agent's config changes, so the next call patches the person's agent (3: interim text for the live transcript, 0.36.0). */
 export const VOICE_AGENT_VERSION = 3;
+/* Kept under the plugin's first name (1.6.0): it is how the member's existing
+   ElevenLabs agent is found again, and renaming it would make a second one. */
 export const VOICE_AGENT_NAME = 'ICOR AI Chat voice';
 export const ASK_BOT_TOOL = 'ask_bot';
 /**
@@ -387,7 +389,7 @@ export function callLength(startedAt: number, endedAt: number): string {
   return s < 60 ? `${s} s` : `${Math.round(s / 60)} min`;
 }
 
-/* THE RECAP OF A CALL (0.36.0, a fix: Tom, "a summary currently doesn't get
+/* THE RECAP OF A CALL (0.36.0, a fix: feedback, "a summary currently doesn't get
  * created and added to the conversation feed"). When a call ends, the bot
  * writes a short recap of it in its own voice, from the call's words and what
  * its chat actually did during the call, with a one-shot run and no tools. The

@@ -79,8 +79,13 @@ export default defineConfig([
        an ESM codebase, and this is the one place the codebase needs the
        opposite of what a static `import` gives it: a `require()` that does
        NOT run until asked. `test/mobile-load.test.mjs` measures the outcome
-       against the built bundle, proven to fail before this fix landed. */
-    files: ['src/main.ts', 'src/provider/cli.ts', 'src/provider/registry.ts', 'src/remoteControl/adapters.ts', 'src/web/openers.ts', 'src/provider/codex/toolServer.ts'],
+       against the built bundle, proven to fail before this fix landed.
+       `phone/server.ts` and `phone/tailscale.ts` joined at 1.1.0: the phone
+       window's server and its look at Tailscale, both desktop only, both
+       reached only after `Platform.isDesktopApp` built the host. `connectors/macKeychain.ts` joined at
+       1.8.0-test.13: macOS's `security` tool for a connector's key in the Mac Keychain, reached only on a
+       Mac desktop, inside the function. */
+    files: ['src/connectors/macKeychain.ts', 'src/main.ts', 'src/provider/cli.ts', 'src/provider/registry.ts', 'src/remoteControl/adapters.ts', 'src/web/openers.ts', 'src/provider/codex/toolServer.ts', 'src/phone/server.ts', 'src/phone/tailscale.ts', 'src/media/video.ts'],
     rules: {
       '@typescript-eslint/no-require-imports': 'off',
     },

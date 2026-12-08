@@ -9,6 +9,7 @@
  * script (GL-075). */
 
 import { shortDuration } from './format';
+import { mcpToolParts } from '../connectors/toolApps';
 
 export interface ActivityRow {
   name: string;
@@ -32,6 +33,8 @@ export interface ActivityCounts {
   agents: number;
   /** Calls whose family the table does not know. Counted, never dropped. */
   other: number;
+  /** A connected app's calls, by app, in the order first used (1.8.0-test.7): "used Asana 5 times". */
+  apps: Array<[string, number]>;
   /** First start to last measured end, or null when no row has finished. */
   elapsedMs: number | null;
 }
@@ -44,6 +47,7 @@ export function activityCounts(rows: readonly ActivityRow[]): ActivityCounts {
   let fetches = 0;
   let agents = 0;
   let other = 0;
+  const apps = new Map<string, number>();
   let first = Number.POSITIVE_INFINITY;
   let last = Number.NEGATIVE_INFINITY;
   for (const row of rows) {
@@ -72,8 +76,11 @@ export function activityCounts(rows: readonly ActivityRow[]): ActivityCounts {
       case 'Agent':
         agents += 1;
         break;
-      default:
-        other += 1;
+      default: {
+        const app = mcpToolParts(row.name);
+        if (app && !app.builtIn) apps.set(app.app, (apps.get(app.app) ?? 0) + 1);
+        else other += 1;
+      }
     }
     if (row.startedAt < first) first = row.startedAt;
     if (row.endedAt !== null && row.endedAt > last) last = row.endedAt;
@@ -88,6 +95,7 @@ export function activityCounts(rows: readonly ActivityRow[]): ActivityCounts {
     fetches,
     agents,
     other,
+    apps: Array.from(apps.entries()),
     elapsedMs: Number.isFinite(first) && Number.isFinite(last) && last >= first ? last - first : null,
   };
 }
@@ -103,6 +111,11 @@ function plural(n: number, one: string, many: string): string {
  * empty string, so a caller can fall back to a count.
  */
 export function activitySentence(rows: readonly ActivityRow[]): string {
+  return activitySummary(rows).sentence;
+}
+
+/** The sentence and how many clauses it has: one clause already says the count, so the group heading leaves its own out (1.8.0-test.7: "5 other calls · 8.3 s 5 calls"). */
+export function activitySummary(rows: readonly ActivityRow[]): { sentence: string; clauses: number } {
   const c = activityCounts(rows);
   const parts: string[] = [];
   if (c.read > 0) parts.push(`read ${plural(c.read, c.readNotes ? 'note' : 'file', c.readNotes ? 'notes' : 'files')}`);
@@ -111,9 +124,10 @@ export function activitySentence(rows: readonly ActivityRow[]): string {
   if (c.searches > 0) parts.push(`searched ${plural(c.searches, 'time', 'times')}`);
   if (c.fetches > 0) parts.push(`fetched ${plural(c.fetches, 'page', 'pages')}`);
   if (c.agents > 0) parts.push(`sent ${plural(c.agents, 'agent', 'agents')}`);
+  for (const [app, n] of c.apps) parts.push(n === 1 ? `used ${app}` : `used ${app} ${n} times`);
   if (c.other > 0) parts.push(`${plural(c.other, 'other call', 'other calls')}`);
-  if (parts.length === 0) return '';
+  if (parts.length === 0) return { sentence: '', clauses: 0 };
   const head = parts[0] ?? '';
   const sentence = [head.charAt(0).toUpperCase() + head.slice(1), ...parts.slice(1)].join(', ');
-  return c.elapsedMs !== null ? `${sentence} · ${shortDuration(c.elapsedMs)}` : sentence;
+  return { sentence: c.elapsedMs !== null ? `${sentence} · ${shortDuration(c.elapsedMs)}` : sentence, clauses: parts.length };
 }

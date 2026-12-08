@@ -52,10 +52,12 @@
 
 import { query, AbortError } from '@anthropic-ai/claude-agent-sdk';
 import type { McpServerConfig, Options, Query, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import { ADD_CONNECTOR_TOOL, ASK_BOT_TOOL, OBSIDIAN_SERVER, OBSIDIAN_TOOLS, obsidianServer } from './obsidianTools';
+import { ADD_CONNECTOR_TOOL, ADD_KEY_TOOL, MESSAGE_BOT_TOOL, OBSIDIAN_SERVER, OBSIDIAN_TOOLS, SET_GOAL_TOOL, obsidianServer } from './obsidianTools';
 import { Normalizer } from './normalize';
 import { toolPurpose, toolTarget } from '../tooling';
 import { launchPermissions } from './launch';
+import { browserGuardHooks, keyGuardHooks, mergeHooks, unwrapKeyGuard, wrapForKeys } from './browserGuard';
+import { serversWithoutKeys } from '../keyEnv';
 import { ApprovalBroker, toPermissionAnswer } from './permissions';
 import { answeredInput, parseQuestions } from '../questions';
 import type {
@@ -65,7 +67,10 @@ import type {
 import type { EffortName, ModelChoice, PermissionModeName, RateLimitFacts } from '../../model/types';
 import { usageEvents } from './usage';
 import { authSourceFromApiKeySource } from './authSource';
-import { secretReadDeny } from '../../safety/secrets';
+import { pluginWriteDeny, secretReadDeny, sharedConfigWriteDeny } from '../../safety/secrets';
+import { PLUGIN_ID } from '../../constants';
+import { SEARCH_REDIRECT, VAULT_SEARCH, bashAllowRules, isWordSearch, shellDecision, vaultSearchTools } from '../../safety/readOnlyShell';
+import { existsSync, readFileSync } from 'node:fs';
 
 export type { SessionConfig, SessionHooks, SessionImage } from '../types';
 
@@ -152,6 +157,14 @@ export class ChatSession implements ProviderSession {
   private readonly input = new InputQueue();
   private readonly normalizer = new Normalizer();
   private readonly broker: ApprovalBroker;
+  /** The mode the session runs in now: the launch mode, then each switch the CLI took (1.5.8: Ask mode answers shell reads itself). */
+  private mode: PermissionModeName;
+  /** The tools the CLI said this session has, from its init message; null until then. */
+  private toolNames: string[] | null = null;
+  /** Whether the bot has run the vault's Obsidian search in this session (1.5.11): after that, grep is its fallback. */
+  private searchTried = false;
+  /** How often a word search was turned back to it; after two, grep runs anyway, so a bot is never stuck. */
+  private searchRedirects = 0;
   private handle: Query | null = null;
   /** The Obsidian tools' server as started, kept so a connector added later never drops it. */
   private obsidianInstance: ReturnType<typeof obsidianServer> | null = null;
@@ -161,11 +174,33 @@ export class ChatSession implements ProviderSession {
     const handle = this.handle;
     if (!handle) return null;
     try {
-      const result = await handle.setMcpServers({ ...servers, ...(this.obsidianInstance ? { [OBSIDIAN_SERVER]: this.obsidianInstance } : {}) });
+      const result = await handle.setMcpServers({ ...serversWithoutKeys(servers, this.config.keyEnv), ...(this.obsidianInstance ? { [OBSIDIAN_SERVER]: this.obsidianInstance } : {}) });
       const errors = Object.entries(result.errors ?? {});
       return errors.length ? errors.map(([n, e]) => `${n}: ${e}`).join('; ') : null;
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
+    }
+  }
+  /**
+   * How one server stands once it has had time to connect (1.8.0-test.13, ICOR-2): asked again for up to `waitMs`
+   * while it says "pending", so the bot is told its tools or why it failed, not "still starting".
+   */
+  async connectorStatus(server: string, waitMs = 10_000): Promise<{ status: string; tools: string[]; error?: string } | null> {
+    const handle = this.handle;
+    if (!handle) return null;
+    const until = Date.now() + waitMs;
+    for (;;) {
+      try {
+        const all = await handle.mcpServerStatus();
+        const hit = all.find((s) => s.name === server);
+        if (hit && (hit.status !== 'pending' || Date.now() >= until)) {
+          return { status: hit.status, tools: (hit.tools ?? []).map((t) => t.name), ...(hit.error ? { error: hit.error } : {}) };
+        }
+        if (!hit && Date.now() >= until) return null;
+      } catch {
+        return null;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500));
     }
   }
   private pump: Promise<void> | null = null;
@@ -181,6 +216,7 @@ export class ChatSession implements ProviderSession {
     private readonly launch: ClaudeLaunch,
     private readonly hooks: SessionHooks,
   ) {
+    this.mode = config.permissionMode;
     this.broker = new ApprovalBroker(hooks.onApprovalRequest, hooks.onApprovalSettled);
   }
 
@@ -213,15 +249,26 @@ export class ChatSession implements ProviderSession {
    * plugin's whole transcript path has been exercised against. Images switch
    * it to the block array, which is the only form that can carry them, and the
    * text block goes LAST so the question reads after the picture it is about. */
-  send(text: string, images: SessionImage[] = []): void {
+  /** The messages sent, by the uuid they carry, to the well each belongs to (1.8.0-test.7). */
+  private readonly sentKeys = new Map<string, string>();
+
+  send(text: string, images: SessionImage[] = [], opts: { key?: string } = {}): void {
     if (this.disposed) return;
     this.start();
     if (!this.handle) return;
     try {
+      /* A uuid on every message: the CLI names it again in command_lifecycle
+         ("queued", "started", "completed"), and "started" is the moment a
+         message sent mid-turn is handed to the AI (measured 3 Dec 2026, SDK
+         0.3.226: the queued message starts at the running turn's next model
+         call). The well's QUEUED mark comes off then, not at the turn's end. */
+      const uuid = globalThis.crypto?.randomUUID?.();
+      if (uuid && opts.key !== undefined) this.sentKeys.set(uuid, opts.key);
       this.input.push({
         type: 'user',
         message: { role: 'user', content: userContent(text, images) },
         parent_tool_use_id: null,
+        ...(uuid ? { uuid } : {}),
       } as SDKUserMessage);
     } catch (error) {
       this.fail(error);
@@ -281,7 +328,8 @@ export class ChatSession implements ProviderSession {
 
   /** Stop the turn without tearing the session down. */
   async interrupt(): Promise<void> {
-    this.broker.close();
+    // The turn stops; the session goes on and asks again in its next turn (1.8.0-test.13).
+    this.broker.cancelPending();
     try {
       await this.handle?.interrupt();
     } catch {
@@ -318,6 +366,7 @@ export class ChatSession implements ProviderSession {
     if (!this.handle) return false;
     try {
       await this.handle.setPermissionMode(mode);
+      this.mode = mode;
       return true;
     } catch (error) {
       this.hooks.onModeRefused?.(
@@ -356,10 +405,18 @@ export class ChatSession implements ProviderSession {
       for await (const message of handle) {
         if (this.disposed) break;
         this.hooks.onRawMessage?.(message);
+        const delivered = deliveredKey(message, this.sentKeys);
+        if (delivered !== null) this.hooks.onEvent({ kind: 'user-delivered', key: delivered, stream: null });
         if (message.type === 'system' && message.subtype === 'init') {
           this._authSource = authSourceFromApiKeySource(message.apiKeySource);
+          // The tools this session has, so a refusal names only those (1.5.9).
+          const tools = (message as { tools?: unknown }).tools;
+          if (Array.isArray(tools)) this.toolNames = tools.filter((t): t is string => typeof t === 'string');
         }
         for (const event of this.normalizer.normalize(message)) {
+          if (event.kind === 'tool-call' && event.name === 'Bash' && typeof event.input?.command === 'string' && event.input.command.includes(VAULT_SEARCH.replace('python3 ', ''))) {
+            this.searchTried = true;
+          }
           if (event.kind === 'rate-limit' && event.facts.window !== 'unknown') {
             this.wireStatus.set(event.facts.window, event.facts.status);
           }
@@ -409,7 +466,10 @@ export class ChatSession implements ProviderSession {
     const { config, launch } = this;
     const options: Options = {
       cwd: config.cwd,
-      env: launch.env,
+      /* THE STEP LIST (1.8.0-test.9). Claude Code's TodoWrite is what the chat draws as the bot's steps; the CLI of
+         SDK 0.3.226 offers its Task* tools instead unless told otherwise (measured: tools list with and without). A
+         person's own setting wins. */
+      env: { ...launch.env, CLAUDE_CODE_ENABLE_TASKS: launch.env.CLAUDE_CODE_ENABLE_TASKS ?? 'false' },
       pathToClaudeCodeExecutable: launch.cliPath,
       includePartialMessages: true,
       forwardSubagentText: true,
@@ -447,23 +507,54 @@ export class ChatSession implements ProviderSession {
           }
           return { behavior: 'allow', updatedInput: answeredInput(input, answer) };
         }
+        /* A SHELL COMMAND THAT ONLY LISTS OR READS THE VAULT (1.3.0) runs
+           without asking, as Read, Grep and Glob do. In Ask mode (1.5.8) a
+           command the check cannot prove is a read, and that shows no sign of
+           writing, running code, reaching out or leaving the vault, is refused
+           without a card and the bot told to use Read, Grep or Glob; only a
+           risky one asks. Other modes ask as before (src/safety/readOnlyShell.ts). */
+        // A chat with keys runs each command behind an exit trap (keysBefore): every check reads the command as the bot wrote it.
+        const asWritten = toolName === 'Bash' ? { ...input, command: unwrapKeyGuard(input.command) } : input;
+        /* What runs: in a chat with keys always the trapped command, also if the CLI handed over the input without the
+           hook's change (second review: not measured yet), so an allowed command never runs without the trap. */
+        const keyed = toolName === 'Bash' && Object.keys(config.keyEnv ?? {}).length > 0 && typeof asWritten.command === 'string';
+        const runs = keyed ? { ...input, command: wrapForKeys(asWritten.command as string) } : input;
+        if (toolName === 'Bash') {
+          const rules = vaultBashRules(config.cwd);
+          const base = config.cwd.replace(/\/+$/, '');
+          const search = vaultSearchTools({ search: existsSync(`${base}/_System/Tools/in-obsidian.py`), findEntity: existsSync(`${base}/_System/Tools/find-entity.py`) }, rules);
+          // The first search across folders by words goes through Obsidian's own search instead (1.5.11).
+          if (search.search && !this.searchTried && this.searchRedirects < 2 && isWordSearch(asWritten.command)) {
+            this.searchRedirects += 1;
+            return { behavior: 'deny', message: SEARCH_REDIRECT };
+          }
+          const decision = shellDecision(asWritten.command, config.cwd, config.configDir ?? '', rules, this.mode, this.toolNames, search);
+          if (decision.behavior === 'allow') return { behavior: 'allow', updatedInput: runs };
+          if (decision.behavior === 'refuse') return { behavior: 'deny', message: decision.message };
+        }
         const choice = await this.broker.request(
           {
             toolUseId,
             toolName,
-            target: toolTarget(toolName, input),
-            purpose: toolPurpose(toolName, input, config.cwd),
+            target: toolTarget(toolName, asWritten),
+            purpose: toolPurpose(toolName, asWritten, config.cwd),
             title: ctx.title ?? `Claude wants to run ${toolName}`,
           },
           ctx.signal,
         );
-        return toPermissionAnswer(choice, input, ctx.suggestions);
+        // A command behind the exit trap saves no "always allow" rule: the rule would be made from the trap, not the command.
+        const trapped = keyed || asWritten.command !== input.command;
+        return toPermissionAnswer(choice, runs, trapped ? undefined : ctx.suggestions);
       },
     };
     /* Keys files, other plugins' settings and Obsidian's config are never read
        without asking: Claude Code's Read, Grep and Glob run unprompted in Ask
        mode, and the working folder is the vault (src/safety/secrets.ts). */
-    options.disallowedTools = secretReadDeny(config.configDir);
+    options.disallowedTools = [...secretReadDeny(config.configDir), ...pluginWriteDeny(config.configDir, PLUGIN_ID), ...sharedConfigWriteDeny()];
+    /* THE STEP LIST (1.8.0-test.9): TodoWrite only writes the bot's own list, so it never asks. Measured on the CLI
+       2.1.333 the plugin finds on PATH: without it in the allowed tools the session has neither TodoWrite nor the
+       Task* list tools, whatever CLAUDE_CODE_ENABLE_TASKS says; with it and the switch below, TodoWrite is there. */
+    options.allowedTools = [...(options.allowedTools ?? []), 'TodoWrite'];
     /* A BOT'S OWN WORDS, after Claude Code's: its role and memory come from
        its files in the vault, never from the plugin (src/bots/). A plain chat
        sends none. The lead also gets every other bot as a helper. */
@@ -473,14 +564,32 @@ export class ChatSession implements ProviderSession {
     if (config.obsidian) {
       this.obsidianInstance = obsidianServer(config.obsidian);
       options.mcpServers = { ...(options.mcpServers ?? {}), [OBSIDIAN_SERVER]: this.obsidianInstance };
-      options.allowedTools = [...(options.allowedTools ?? []), ...OBSIDIAN_TOOLS, ...(config.obsidian.askBot ? [ASK_BOT_TOOL] : []), ...(config.obsidian.addConnector ? [ADD_CONNECTOR_TOOL] : [])];
+      options.allowedTools = [...(options.allowedTools ?? []), ...OBSIDIAN_TOOLS, ...(config.obsidian.messageBot ? [MESSAGE_BOT_TOOL] : []), ...(config.obsidian.addConnector ? [ADD_CONNECTOR_TOOL] : []), ...(config.obsidian.addKey ? [ADD_KEY_TOOL] : []), ...(config.obsidian.setSessionGoal ? [SET_GOAL_TOOL] : [])];
     }
     /* THE PLUGIN'S CONNECTORS (0.42.0), keys filled in, beside the person's
        own from Claude Code's settings and their Claude account. Their tools
        ask first like any other, as the mode says. */
     if (config.connectors && Object.keys(config.connectors).length) {
-      options.mcpServers = { ...config.connectors, ...(options.mcpServers ?? {}) };
+      options.mcpServers = { ...serversWithoutKeys(config.connectors, config.keyEnv), ...(options.mcpServers ?? {}) };
     }
+    /* CLAUDE IN CHROME (1.8.0-test.12, feedback: "this is a big flaw and we need to add this capabilities to the plugin!!").
+       The CLI's own --chrome switch (measured on the bundled 2.1.226 and on 2.1.333: "Enable Claude in Chrome
+       integration") gives the session the extension's tools through the helper the extension installs. The tools ask
+       first like any other, as the mode says; Chrome asks per site on its side too. */
+    if (config.chrome) {
+      options.extraArgs = { ...(options.extraArgs ?? {}), chrome: null };
+      /* THE BOT STOPS BEFORE A SECRET (1.8.0-test.15, ICOR-35): a step that would read a password or token field is
+         denied, and secrets a page shows are hidden before the model reads them, in every mode (browserGuard.ts). */
+      options.hooks = mergeHooks(options.hooks, browserGuardHooks());
+    }
+    /* THE PERSON'S KEYS (1.8.0-test.34, ICOR-81): every tool's output has them hidden before the model reads it. On
+       every session, also one without keys of its own: a key can show in a file another bot's script wrote. */
+    options.hooks = mergeHooks(options.hooks, keyGuardHooks({ hasKeys: Object.keys(config.keyEnv ?? {}).length > 0, mode: () => this.mode }));
+    /* FINDABLE BY NAME (1.8.0-test.13, ICOR-37). Measured on the CLI 2.1.333: a session the SDK starts registers in
+       ~/.claude/sessions/<pid>.json under a name made from the folder ("my-icor-for-life-4c", nameSource "derived"),
+       and that name is what ListAgents shows and SendMessage takes. The CLI's own --name sets it (nameSource "user"),
+       also when a session is resumed; the SDK's `title` sets it only for a new session. */
+    if (config.sessionName?.trim()) options.extraArgs = { ...(options.extraArgs ?? {}), name: config.sessionName.trim() };
     if (config.model) options.model = config.model;
     if (config.effort) options.effort = config.effort;
     if (config.resumeSessionId) options.resume = config.resumeSessionId;
@@ -492,4 +601,31 @@ export class ChatSession implements ProviderSession {
     options.allowDangerouslySkipPermissions = guards.allowDangerouslySkipPermissions;
     return options;
   }
+}
+
+/* THE VAULT'S OWN ALLOW RULES (1.3.1): Claude Code's project settings, read
+   fresh for each question so an edit counts at once. Claude Code applies them
+   to a command on its own; a chained command reaches canUseTool, where each
+   piece may be one of them (src/safety/readOnlyShell.ts). */
+function vaultBashRules(cwd: string): string[] {
+  const read = (name: string): string | null => {
+    try {
+      return readFileSync(`${cwd.replace(/\/+$/, '')}/.claude/${name}`, 'utf8');
+    } catch {
+      return null;
+    }
+  };
+  return [...bashAllowRules(read('settings.json')), ...bashAllowRules(read('settings.local.json'))];
+}
+
+
+/** The well a command_lifecycle "started" names (and forgets it), or null for any other message (1.8.0-test.7). */
+export function deliveredKey(message: unknown, sent: Map<string, string>): string | null {
+  if (!message || typeof message !== 'object') return null;
+  const m = message as { type?: unknown; state?: unknown; command_uuid?: unknown };
+  if (m.type !== 'command_lifecycle' || m.state !== 'started' || typeof m.command_uuid !== 'string') return null;
+  const key = sent.get(m.command_uuid);
+  if (key === undefined) return null;
+  sent.delete(m.command_uuid);
+  return key;
 }

@@ -15,6 +15,7 @@ import { ChatSession } from './session';
 import { reflectOnce } from './reflect';
 import { claudeStore, resolvedDefaultModel } from './store';
 import { CLAUDE_DISPLAY_NAME, CLAUDE_ID, CLAUDE_INSTALLATION } from './meta';
+import { maskedHooks, withKeyEnv } from '../keyEnv';
 import { CliNotFoundError, buildChildEnv, candidatePaths, resolveCliPath, isRunnableFile } from '../cli';
 import type { PathEnvironment } from '../cli';
 import type { DetectEnvironment, Detection, Provider, SessionConfig, SessionHooks } from '../types';
@@ -93,8 +94,9 @@ export const claudeProvider: Provider = {
   open(config: SessionConfig, hooks: SessionHooks): ChatSession {
     const pathEnv = pathEnvironment(config.detect);
     const cliPath = resolveCliPath(config.cliPath, pathEnv, isRunnableFile);
-    const env = buildChildEnv(process.env, pathEnv, { allowEnvApiKey: config.allowEnvApiKey === true });
-    return new ChatSession(config, { cliPath, env }, hooks);
+    // The chat's keys go into this process only, and whatever comes back has them hidden (1.8.0-test.34, ICOR-81).
+    const env = withKeyEnv(buildChildEnv(process.env, pathEnv, { allowEnvApiKey: config.allowEnvApiKey === true }), config.keyEnv);
+    return new ChatSession(config, { cliPath, env }, maskedHooks(hooks));
   },
 
   reflect(config, system, prompt): Promise<string> {

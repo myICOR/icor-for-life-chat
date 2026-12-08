@@ -56,7 +56,8 @@ class HttpTransport implements Transport {
   }
 }
 
-interface Entry { transport: HttpTransport; close: () => Promise<void> }
+/** One endpoint: a message in, its answer (null for a notification), and how to take it down. */
+interface Entry { deliver: (message: JSONRPCMessage) => Promise<JSONRPCMessage | null>; close: () => Promise<void> }
 
 let server: Server | null = null;
 let port = 0;
@@ -117,7 +118,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   }
   const batch = Array.isArray(body);
   const messages = (batch ? body : [body]) as JSONRPCMessage[];
-  const answers = (await Promise.all(messages.map((msg) => entry.transport.deliver(msg)))).filter((a): a is JSONRPCMessage => a !== null);
+  const answers = (await Promise.all(messages.map((msg) => entry.deliver(msg)))).filter((a): a is JSONRPCMessage => a !== null);
   if (!answers.length) return end(202);
   return end(200, batch ? answers : answers[0]);
 }
@@ -141,6 +142,32 @@ export async function serveObsidianTools(bridge: ObsidianBridge): Promise<{ url:
       server = null;
     }
   };
-  entries.set(key, { transport, close });
+  entries.set(key, { deliver: (m) => transport.deliver(m), close });
+  return { url: `http://127.0.0.1:${port}/mcp/${key}`, close };
+}
+
+/**
+ * Any other MCP endpoint for one Codex chat, on the same server and with the same rules (127.0.0.1, a random path,
+ * no browser): the Codex browser's guarded endpoint (1.8.0-test.15, src/browser/guardedBrowser.ts).
+ */
+export async function serveMcpHandler(
+  deliver: (message: JSONRPCMessage) => Promise<JSONRPCMessage | null>,
+  onClose: () => Promise<void>,
+): Promise<{ url: string; close: () => Promise<void> }> {
+  await ensureServer();
+  const key = token();
+  const close = async () => {
+    entries.delete(key);
+    try {
+      await onClose();
+    } catch {
+      // Already closed.
+    }
+    if (!entries.size && server) {
+      server.close();
+      server = null;
+    }
+  };
+  entries.set(key, { deliver, close });
   return { url: `http://127.0.0.1:${port}/mcp/${key}`, close };
 }

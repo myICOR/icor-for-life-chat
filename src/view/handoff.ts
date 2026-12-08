@@ -83,15 +83,21 @@ interface TerminalPluginApi {
   holdsSession?: (sessionId: string) => boolean;
 }
 
+function terminalEntry(app: App): unknown {
+  return (app as unknown as { plugins?: { plugins?: Record<string, unknown> } }).plugins?.plugins?.[TERMINAL_PLUGIN_ID];
+}
+
+/* Terminal's PUBLIC api only (1.4.2, the suite's consolidation): its
+   `api.holdsSession` when it offers one, else the leaf walk below. */
 function terminalPlugin(app: App): TerminalPluginApi | undefined {
-  const plugins = (app as unknown as { plugins?: { plugins?: Record<string, unknown> } }).plugins?.plugins;
-  const found = plugins?.[TERMINAL_PLUGIN_ID];
-  return found && typeof found === 'object' ? found : undefined;
+  const api = (terminalEntry(app) as { api?: unknown } | undefined)?.api;
+  return api && typeof api === 'object' ? api : undefined;
 }
 
 /** True when the terminal plugin is installed AND enabled (the contract's test). */
 export function terminalInstalled(app: App): boolean {
-  return terminalPlugin(app) !== undefined;
+  const found = terminalEntry(app);
+  return found !== undefined && found !== null && typeof found === 'object';
 }
 
 function terminalLeaves(app: App): WorkspaceLeaf[] {

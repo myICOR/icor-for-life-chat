@@ -1,6 +1,6 @@
 /* WHAT A BOT SEES AND DOES IN OBSIDIAN ITSELF. Claude Code runs beside
  * Obsidian, not in it: it reads and writes the vault's files, but it could not
- * tell which note the person has in front of them, nor put one there. Tom,
+ * tell which note the person has in front of them, nor put one there. Feedback,
  * 2026-11-29, after a voice call: "the bot doesn't see what actually is going
  * on inside Obsidian in real time and it seems it doesn't have the right
  * tools" (0.23.0: on_screen, open_note). Then Holista's own request after a

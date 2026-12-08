@@ -29,7 +29,7 @@ const API_URL = 'https://openrouter.ai/api/v1/chat/completions';
  * this purely as an attribution label, and the plugin has no hosted page to
  * point it at. */
 const APP_REFERRER = 'https://myicor.com';
-const APP_TITLE = 'ICOR AI Chat';
+const APP_TITLE = 'ICOR Agents';
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null;
@@ -60,8 +60,10 @@ function toOpenAiMessages(messages: EngineMessage[], system: string): unknown[] 
     const textParts: string[] = [];
     const toolCalls: unknown[] = [];
     const toolResults: EngineContentPart[] = [];
+    const images: unknown[] = [];
     for (const part of m.content) {
       if (part.type === 'text') textParts.push(part.text);
+      else if (part.type === 'image') images.push({ type: 'image_url', image_url: { url: `data:${part.mediaType};base64,${part.data}` } });
       else if (part.type === 'tool_use') {
         toolCalls.push({
           id: part.id,
@@ -72,7 +74,10 @@ function toOpenAiMessages(messages: EngineMessage[], system: string): unknown[] 
         toolResults.push(part);
       }
     }
-    if (textParts.length > 0 || toolCalls.length > 0) {
+    if (images.length > 0) {
+      // A user message with pictures: the OpenAI-shaped content array, pictures first.
+      out.push({ role: m.role, content: [...images, { type: 'text', text: textParts.join('\n') }] });
+    } else if (textParts.length > 0 || toolCalls.length > 0) {
       const msg: Record<string, unknown> = { role: m.role, content: textParts.join('\n') || null };
       if (toolCalls.length > 0) msg.tool_calls = toolCalls;
       out.push(msg);

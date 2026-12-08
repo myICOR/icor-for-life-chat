@@ -2,11 +2,30 @@
  * else; it never imports a provider SDK, only the Provider seam that wraps
  * whichever runtime answers. */
 
+import { SECRET_STOP_RULE, reachesOutside } from '../safety/browserSecrets';
+import { claimsHelper, goalCommand, goalStartMessage, handoverTurns, stripHidden, switchedFrom, wrapHidden } from '../bots/sessions';
+import { GoalModal } from './GoalModal';
+import { can } from '../provider/capabilities';
+import { nestedKey, sessionName } from '../bots/sessions';
+import { editInPlace } from './inlineEdit';
+import { sessionStateOf } from '../state/sessionState';
+import type { SessionState } from '../state/sessionState';
+import type { NestedSession } from '../bots/sessions';
+import { SubagentInline } from './SubagentInline';
+import { PROVIDER_DOMAINS } from './composer/aiLine';
+import { botFaceIn } from '../bots/faceIn';
 import { FileView, ItemView, MarkdownView, Menu, Notice, Platform, TFile, normalizePath, setIcon, setTooltip } from 'obsidian';
 import type { WorkspaceLeaf } from 'obsidian';
 import { registerBotTabIcon } from '../bots/tabIcon';
+import { newId } from '../phone/seal';
+import { PhoneMirror } from '../phone/mirror';
+import { splitPreamble } from '../model/contextText';
+import { REPLY_GUIDE, findingGuide } from '../model/replyGuide';
+import { vaultSearchLine } from '../safety/readOnlyShell';
+import type { MirrorSource, TurnPicture } from '../phone/mirror';
+import type { EventPage } from '../phone/protocol';
 import { QUIET_MS, parseReflection, reflectionPrompt, worthReflecting } from '../bots/journal';
-import { VIEW_TYPE_CHAT } from '../constants';
+import { INK_PLUGIN_ATTR, INK_PLUGIN_NAME, VIEW_TYPE_CHAT } from '../constants';
 import { TERMINAL_VIEW_TYPE, handoffUnavailableReason, terminalHoldsSession, terminalInstalled, terminalLeafFor, terminalState } from './handoff';
 import { remoteControlDisplayName } from '../remoteControl/displayName';
 import { remoteControlCommandLine } from '../remoteControl/command';
@@ -18,6 +37,8 @@ import { realLaunchPorts } from '../remoteControl/adapters';
 import { heldSessionsHas } from '../remoteControl/held';
 import { handoffActionPaint, paneHeaderTarget, remoteControlActionPaint } from './paneActions';
 import type { ActionPaint, RemoteControlPaintState } from './paneActions';
+import { SessionSwitcher } from './SessionSwitcher';
+import { showSessionMenu } from './sessionMenu';
 import { iconButton } from './dom';
 import { isSessionId } from '../model/sessionId';
 import { ChatStore } from '../state/store';
@@ -25,7 +46,12 @@ import { StreamRenderer } from './stream/StreamRenderer';
 import type { Composer } from './composer/Composer';
 import type { Statusline } from './composer/Statusline';
 import { buildPane } from './pane';
-import { renderChipTray } from './SubagentView';
+import { renderChipTray, tickChipTimes } from './SubagentView';
+import { chatAtWork } from './sessionHost';
+import { routeHelperEvent } from '../state/subagents';
+import { BackgroundWork, isShownReply } from '../state/background';
+import type { WorkItem } from '../state/background';
+import { openWorkCard, renderRunningRow, tickRunningRow } from './RunningRow';
 import { ArchiveWriter } from '../archive/writer';
 import type { ArchiveVault } from '../archive/writer';
 import { sessionIdsFromFrontmatter } from '../archive/resume';
@@ -45,9 +71,9 @@ import { renderPinTray } from './PinTray';
 import { isPinned, pinFirstPrompt, pinsFromState, pinsToState, togglePin, unpin } from '../model/pins';
 import type { PinnedPrompt } from '../model/pins';
 import type { TrayChip } from './composer/Composer';
-import { cliModule, missingProviderMessage, providerFor } from '../provider/registry';
+import { cliModule, missingProviderMessage, providerFor, providerName } from '../provider/registry';
 import { launchModelFor } from '../model/catalogCache';
-import { captureFolders, captureFrontmatter, capturePath, dailyNotesFolderOf, scratchFolder, uniquePath } from '../model/scratchpad';
+import { captureFolders, captureFrontmatter, capturePath, dailyNotesFolderOf, schemaDailyFolder, scratchFolder, uniquePath } from '../model/scratchpad';
 import { localDate } from '../model/format';
 import { approvalEvent } from '../provider/questions';
 import { isProviderId } from '../provider/types';
@@ -57,11 +83,18 @@ import { splitExtraPath } from '../provider/extraPath';
 import {
   BACKEND_LABEL, DEFAULT_MODEL_FOR, MOBILE_TOOLS, MODEL_PROVIDER_NAMES, WriteApprovalGate,
   anthropicModelDisplayName, createModelProvider, effectiveBackend, loadOwnKeySettings, missingKeyMessage,
-  readProviderKey, resolveTransports, runOwnKeyTurn, secretStorageOf,
+  readProviderKey, resolveTransports, runOwnKeyTurn, secretStorageOf, effectiveEngine, estimateAnthropicCost,
 } from '../engine';
+import { checkLimits, limitsOn, spendFrom, spendLine, unpricedModelMessage } from '../usage/limits';
+import type { SpendLimits } from '../usage/limits';
+import type { SecretsBackend } from '../engine';
 import type { EngineChoice, EngineMessage, OwnKeyHooks, OwnKeySettings } from '../engine';
 import { renderEngineStatus } from './EngineStatus';
-import { EMPTY_VAULT_CONTEXT, readVaultContext, vaultContextParts, vaultSystemPrompt } from '../vault/vaultContext';
+import { starterForKey, startersFor } from '../model/starters';
+import { isSignInError, renderSetupCard, setupWords } from './setupCard';
+import type { SetupStage } from './setupCard';
+import { terminalPluginPresent } from '../provider/install';
+import { EMPTY_VAULT_CONTEXT, readVaultContext, schemaMap, vaultContextParts, vaultSystemPrompt } from '../vault/vaultContext';
 import type { VaultContext } from '../vault/vaultContext';
 import { vaultToolsContextFor } from './ownKeyVault';
 import type { ChatEvent, EffortName, PermissionModeName, TurnContext, TurnImage } from '../model/types';
@@ -69,8 +102,9 @@ import { NO_FOLLOW_UPS, followUpSent, selfStartedTurn, turnAborted, turnEnded } 
 import type { FollowUpState } from '../model/followups';
 import { applyStatusBarClearance } from './statusbar';
 import type { Attachment } from './composer/Composer';
+import { prepareVideo, removeTempVideo, videoNote } from '../media/video';
 import type IcorChatPlugin from '../main';
-import type { ActionTarget } from './stream/StreamRenderer';
+import type { ActionTarget, StreamFace } from './stream/StreamRenderer';
 import { bindActions } from './actions';
 import type { Bot } from '../bots/format';
 import { BOT_PERMISSIONS } from '../bots/format';
@@ -78,26 +112,35 @@ import { maskSecrets } from '../safety/secrets';
 import { RECENT_CAP, assignedSkills, botInstructions, firstMessagePreamble, leadAgents } from '../bots/instructions';
 import type { LeadAgent } from '../bots/instructions';
 import type { LoggedTurn } from '../bots/conversation';
-import { touchedPaths } from '../bots/conversation';
+import { workedFiles } from '../bots/conversation';
 import { BotFace } from '../bots/faceView';
 import type { FaceState } from '../bots/faceView';
 import { VoiceCall } from '../voice/call';
 import type { CallPhase } from '../voice/call';
 import { obsidianBridge } from '../obsidian/bridge';
 import { ASK_BOT_WAIT_MS, renderCall, spokenPart, spokenRequest, voiceReply } from '../voice/protocol';
-import { answerNote, botMentionsIn, botRef, handOverText } from '../bots/mentions';
+import { peerSessionName } from '../bots/sessions';
+import { deliveredText, mentionNote, mentionTargets, newExchangeId, parseDelivered, pinnedText, refFor, replyText, resolveTarget, sameParty, sessionLabel, sideThreadNote, threadCallout } from '../bots/botMessages';
+import type { MentionTarget, Party } from '../bots/botMessages';
+import { BotTalkView } from './BotTalkView';
 import { shapeOfTool } from '../bots/work';
 import type { CallLine, CallRecord } from '../voice/protocol';
 import { CallIsland } from '../voice/island';
-import { connectorProblem, connectorWhere } from '../connectors/connectors';
-import { domainFor } from '../connectors/logos';
-import type { Connector } from '../connectors/connectors';
-import type { ConnectorRequest } from '../provider/types';
+import { KEY_STORE_CHOICES, connectorBots, connectorProblem, connectorWhere, keyStoreNote, keyStoreOf, keyWhere, perBotName, whoCanUse } from '../connectors/connectors';
+import { macKeychainName } from '../connectors/macKeychain';
+import { keyPickupText, pickupAnswer, pickupText } from '../connectors/pickup';
+import { envSignature, envNameFor, envNameProblem, keyProblem, keySecretId } from '../keys/keys';
+import type { ConnectorPickup } from '../connectors/pickup';
+import { appName, logoKeyFor } from '../connectors/toolApps';
+import { paintAppLogo } from './appLogo';
+import type { Connector, KeyStore } from '../connectors/connectors';
+import type { ConnectorRequest, KeyRequest } from '../provider/types';
 import { usageRow } from '../usage/usage';
 import type { UsageBilling } from '../usage/usage';
 import { botColour, botShape, faceIconSvg } from '../bots/face';
 import { callContext, callLength, callRecapPrompt, cleanRecap, splitCallContext } from '../voice/protocol';
 import type { ReplyAction, ReplyActionContext } from './actions';
+import { cleanQuote, joinQuotes, quoteNote, splitQuotes } from './stream/quotes';
 
 /** The newest slice of a stored conversation painted on resume. */
 const REPLAY_CAP = 400;
@@ -105,12 +148,24 @@ const REPLAY_CAP = 400;
 const ARCHIVE_READ_CAP = 5000;
 /** The plain state a session shows while handed off to a terminal running Remote Control. */
 /** One line of the conversation as this tab heard it, in order. */
+/** How a message is sent: relayed from a call, from the phone, or about parts of an answer (1.8.0-test.11). */
+interface SubmitOptions {
+  relayed?: boolean;
+  phone?: { context: NoteContext | null };
+  /** Parts of answers the message quotes, as the person picked them. */
+  quotes?: string[];
+  /** Set once the quotes are in the text: how many there were, for the bot's hidden note. */
+  quoteCount?: number;
+}
+
 interface TranscriptEntry {
   role: 'user' | 'assistant';
   text: string;
   /** Monotonic position in the conversation. */
   index: number;
   at: number;
+  /** Who handed this message over, when the person did not type it (api.relay). */
+  via?: string;
 }
 
 /** How long the lead waits for a bot it asked (ask_bot) before leaving it to finish in its own chat. */
@@ -120,16 +175,27 @@ const REMOTE_CONTROL_BANNER_TEXT =
   'This chat is open in a terminal with Remote Control. Continue it in the Claude app on your phone, or bring it back here.';
 
 /** 14:05, for a line in a bot's conversation note. */
+/** How much of a conversation travels to another AI app when it takes over (1.8.0-test.3). */
+const HANDOVER_CHARS = 40_000;
+
 function hhmm(ms: number): string {
   const d = new Date(ms);
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-export class ChatView extends ItemView {
+/** Counts the chats opened in this window, for each one's name on the subagent bus. */
+let chatSeq = 0;
+
+export class ChatView extends ItemView implements MirrorSource {
   private readonly store = new ChatStore();
   private stream: StreamRenderer | null = null;
   private composer: Composer | null = null;
   private session: ProviderSession | null = null;
+  /** What this chat's session signed in with (the settings' engine block reads it, 1.7.0). */
+  get authSourceNow(): 'subscription' | 'api-key' | 'unknown' {
+    const a = this.session?.authSource;
+    return a === 'subscription' || a === 'api-key' ? a : 'unknown';
+  }
   /* WHICH RUNTIME THIS TAB TALKS TO. Fixed for the life of the conversation:
    * the session id, the store and the mode vocabulary all belong to the
    * provider, so a mid-conversation switch would be a resume into a runtime
@@ -151,6 +217,10 @@ export class ChatView extends ItemView {
   private lastMarkdownView: MarkdownView | null = null;
   private lastFileLeaf: WorkspaceLeaf | null = null;
   private resumeSessionId: string | null = null;
+  /** The keys the running session started with, as a fingerprint (never a value): a change restarts it when idle (ICOR-81). */
+  private keySignature = '';
+  /** A key the bot asked for was saved while its turn ran: once the turn ends the session restarts with it and the bot is told. */
+  private keyPickup: { name: string; env: string } | null = null;
   private tick: number | null = null;
   /** The conversation as this tab heard it: the archive and the pins read it. */
   private readonly transcript: TranscriptEntry[] = [];
@@ -168,12 +238,14 @@ export class ChatView extends ItemView {
   /* THE MODEL PICKED BEFORE THE SESSION EXISTS. `changeModel` used to reach
      only a live session, so a pick made before the first message went
      nowhere and the launch took the settings value: the same defect the
-     permission mode had, in the model's clothes (Tom, 2026-09-06). The
+     permission mode had, in the model's clothes (feedback, 2026-09-06). The
      picker writes here; the launcher reads here. Cleared when the runtime
      changes, since a model id means something to one runtime. */
   private chosenModel: string | null = null;
   private readonly taskPrompts = new Map<string, string>();
   private chipTray: HTMLElement | null = null;
+  /** The Running row at the top (1.8.0-test.17). */
+  private runningEl: HTMLElement | null = null;
   private startedAt = Date.now();
   /**
    * A message to send the moment the pane is open: the handover text of a
@@ -195,7 +267,7 @@ export class ChatView extends ItemView {
      silently reappearing over a session an external terminal still holds. */
   private remoteControlAction: HTMLElement | null = null;
   private remoteControlHandedOff = false;
-  /* THE PANE'S OWN COPY OF THE THREE HEADER ACTIONS (Tom, 2026-09-07): Obsidian
+  /* THE PANE'S OWN COPY OF THE THREE HEADER ACTIONS (feedback, 2026-09-07): Obsidian
      hides `.view-header` entirely in a sidebar, and a chat opens in the right
      sidebar by default (`leafRoute.ts`), so the host icons above are
      unreachable there without ever being disabled or hidden BY THIS PLUGIN -
@@ -215,6 +287,18 @@ export class ChatView extends ItemView {
   /** Every provider session id this tab has held, oldest first. */
   private readonly sessionIds: string[] = [];
   private readonly events: ChatEvent[] = [];
+  /* THE PHONE WINDOW (1.1.0). On the computer: a phone follows this chat's
+     events by position, and `mirrorGen` changes when the conversation starts
+     over so the phone starts over too. On the phone: `mirror` keeps this pane
+     in step with the same bot's chat on the paired computer, and nothing in
+     this pane then runs a session, writes a note or records usage. */
+  private mirrorGen = newId(6);
+  private readonly mirrorListeners = new Set<() => void>();
+  private mirror: PhoneMirror | null = null;
+  private mirrorLive = false;
+  private mirrorDetail: string | null = null;
+  /** When this phone last sent a message the computer has not yet started a turn for. */
+  private mirrorSentAt: number | null = null;
   private archiving = false;
   /* THE MODE THIS TAB IS IN, which is not the same thing as the mode SETTINGS
    * start new tabs in.
@@ -244,7 +328,7 @@ export class ChatView extends ItemView {
    * from `src/provider/`) - so a tab on the own-key engine still carries a
    * `provider` value nothing ever opens; `ensureSession()` is simply never
    * called for one. */
-  private readonly engine: EngineChoice;
+  private engine: EngineChoice;
   /** The running message list `runOwnKeyTurn` reads and returns; empty until
    * the first message. Never touched when `engine !== 'own-key'`. */
   private ownKeyHistory: EngineMessage[] = [];
@@ -263,10 +347,24 @@ export class ChatView extends ItemView {
   /** What the vault says about itself (AGENTS.md, skills, schema), read on
    * open and again before the first own-key message of a conversation. */
   private vaultContext: VaultContext = EMPTY_VAULT_CONTEXT;
+  /** The first-run setup card (1.3.0, F9), in the stream while Claude Code is missing or not signed in. */
+  private setupEl: HTMLElement | null = null;
+  /** A turn here failed because Claude Code is not signed in. */
+  private signInNeeded = false;
   /* THE BOT this tab talks to, by its folder's name in the Bots folder; null
      for a plain chat. A bot has one ongoing conversation: its id rides the
      leaf state with the session id, and its words go into its own notes. */
   private botId: string | null = null;
+  /** A nested session of the bot (1.8.0-test.3): its own conversation and SDK session, the same bot and memory. Null for the bot's main chat. */
+  private nestedId: string | null = null;
+  /** The group this chat answers in, when it is a member's session of a group. */
+  private groupId: string | null = null;
+  /** This chat's name on the subagent bus (1.8.0): its turn ends and resets touch only its own subagents. */
+  private readonly subagentOwner = `chat-${++chatSeq}`;
+  /** A helper's work, shown in this panel in place of the conversation while it is open. */
+  private helperView: SubagentInline | null = null;
+  /** The conversation between this chat and another bot or session (1.8.0-test.10). */
+  private talkView: BotTalkView | null = null;
   /** The bot's instructions and the lead's helpers, read from its files before the session starts. */
   private botContext: { instructions: string; agents: Record<string, LeadAgent> | null } | null = null;
   /** Codex takes no extra instructions: the bot's words travel ahead of the first message instead. */
@@ -296,7 +394,7 @@ export class ChatView extends ItemView {
   /* MENTIONS (0.20). `relayWaiters`: messages handed to this tab's bot from
      another chat, answered in turn. `mentionNotes`: what mentioned bots
      answered, told to this tab's bot with the next message. */
-  private readonly relayWaiters: Array<{ before: number; resolve: (answer: string) => void }> = [];
+  private readonly relayWaiters: Array<{ before: number; resolve: (answer: string) => void; reject: (error: Error) => void }> = [];
   private mentionNotes: string[] = [];
 
   constructor(leaf: WorkspaceLeaf, private readonly plugin: IcorChatPlugin) {
@@ -309,7 +407,13 @@ export class ChatView extends ItemView {
      * a stale desktop choice is sitting in local storage from before the
      * device changed. Desktop reads the member's own radio, defaulting to
      * Claude Code the way every pane before this feature did. */
-    this.engine = Platform.isDesktopApp ? loadOwnKeySettings(this.app).engine : 'own-key';
+    this.engine = this.preferredEngine();
+  }
+
+  /** The subscription when one is found here, else this device's choice (`effectiveEngine`). */
+  private preferredEngine(): EngineChoice {
+    const subscriptionFound = this.plugin.detectedProviders().some((p) => this.plugin.detections[p.id]?.signedIn !== false);
+    return effectiveEngine(loadOwnKeySettings(this.app).engine, { desktop: Platform.isDesktopApp, subscriptionFound });
   }
 
   /** The runtime behind this tab. Never a Claude type: the seam is the whole contract. */
@@ -349,8 +453,78 @@ export class ChatView extends ItemView {
    * and again the moment a Claude session's `system`/`init` message answers
    * `authSource` (see `onEvent`'s `'session'` case).
    */
+  /** The starter prompts under a fresh conversation's empty state (1.5.0). Only the box is filled; nothing is sent. */
+  private paintStarters(): void {
+    if (!this.stream) return;
+    this.stream.renderStarters(startersFor(this.bot ? { lead: this.bot.lead === true } : null), (prompt) => this.draft(prompt));
+    this.stream.setStartersHidden((this.composer?.text ?? '').trim().length > 0);
+  }
+
+  /** 1 to 3 in the empty box while the starters show: that starter, into the box. */
+  private pickStarterByKey(ev: KeyboardEvent): boolean {
+    if (!this.contentEl.querySelector('.aic-starters:not(.is-hidden)')) return false;
+    const starter = starterForKey(ev.key, { alt: ev.altKey, ctrl: ev.ctrlKey, meta: ev.metaKey, shift: ev.shiftKey }, true, startersFor(this.bot ? { lead: this.bot.lead === true } : null));
+    if (!starter) return false;
+    this.draft(starter.prompt);
+    return true;
+  }
+
+  /** Which step the setup card is at, or null when this chat needs none. */
+  private setupStage(): SetupStage | null {
+    if (!Platform.isDesktopApp || this.mirror || this.engine === 'own-key' || this.provider !== 'claude') return null;
+    const found = this.plugin.detections.claude?.found;
+    if (found === false) return 'install';
+    if (found === true && this.signInNeeded) return 'signin';
+    return null;
+  }
+
+  /** Show, move or remove the first-run setup card (1.3.0, F9). */
+  private paintSetup(): void {
+    const stage = this.setupStage();
+    if (!stage || !this.column) {
+      this.setupEl?.remove();
+      this.setupEl = null;
+      return;
+    }
+    if (!this.setupEl || !this.setupEl.isConnected) this.setupEl = this.column.createDiv();
+    else if (stage === 'signin') this.column.appendChild(this.setupEl);
+    const platform = Platform.isWin ? 'win32' : Platform.isMacOS ? 'darwin' : 'linux';
+    renderSetupCard(this.setupEl, setupWords(stage, platform, terminalPluginPresent(this.app)), {
+      install: () => void this.plugin.installRuntime('claude'),
+      signIn: () => void this.plugin.signInRuntime(),
+      check: async () => {
+        await this.plugin.refreshDetections();
+        if (this.plugin.detections.claude?.found !== true) {
+          new Notice('Claude Code is not found yet. When the install has finished, check again.', 8000);
+          return;
+        }
+        if (this.signInNeeded) {
+          // A fresh session reads the new sign-in; the one that failed may not.
+          this.signInNeeded = false;
+          this.plugin.signInFailed = false;
+          if (this.store.state.status !== 'streaming') {
+            this.session?.dispose();
+            this.session = null;
+          }
+          this.paintSetup();
+          new Notice('Claude Code is ready. Send your message again.', 6000);
+        } else new Notice('Claude Code is ready. Write your first message.', 6000);
+      },
+      openSettings: () => this.openOwnSettings(),
+    });
+    if (stage === 'signin') this.scrollToBottom();
+  }
+
+  /** How to find and open things, with the vault's type-to-folder map when it has a schema (1.3.0). */
+  private findingGuide(): string {
+    const schema = this.vaultContext.schema;
+    const map = schema ? schemaMap(schema.text, schema.path) : null;
+    const guide = findingGuide(vaultSearchLine(this.vaultContext.searchTools ?? null));
+    return map ? `${guide}\n\n${map}` : guide;
+  }
+
   private refreshEngineStatus(): void {
-    /* AN ICON, NOT A LINE (Tom, 2026-11-30: "it's not disappearing and looks
+    /* AN ICON, NOT A LINE (feedback, 2026-11-30: "it's not disappearing and looks
        like the interface is broken. if needed, add an icon with a color
        indicator and if hovered or clicked show a tool tip"). The words live
        in the tooltip and in a small card on click; the dot says the state:
@@ -392,6 +566,7 @@ export class ChatView extends ItemView {
 
   /** The sign-in's state as one of INKLINE's status names, for the dot. */
   private engineState(): 'positive' | 'caution' | 'negative' | 'info' | 'neutral' {
+    if (this.mirror) return this.mirrorLive ? 'positive' : 'negative';
     if (this.engine === 'own-key') return 'info';
     const state = describeAuthTruth(this.plugin.detections.claude?.found, this.session?.authSource ?? 'unknown');
     return state.kind === 'subscription' ? 'positive' : state.kind === 'api-key' ? 'caution' : state.kind === 'not-found' ? 'negative' : 'neutral';
@@ -438,6 +613,7 @@ export class ChatView extends ItemView {
 
   /** Which engine this conversation runs on, and for Claude Code the desktop auth truth. */
   private engineLine(): string {
+    if (this.mirror) return this.mirrorLine();
     if (this.engine === 'own-key') {
       const settings = loadOwnKeySettings(this.app);
       return `My own key engine: ${MODEL_PROVIDER_NAMES[settings.provider]}, ${this.ownKeyModelLabel(settings)}.`;
@@ -484,7 +660,167 @@ export class ChatView extends ItemView {
   }
 
   override getDisplayText(): string {
-    return this.bot?.name ?? 'AI chat';
+    const n = this.nested;
+    return n ? `${this.bot?.name ?? 'Bot'} · ${n.name}` : (this.bot?.name ?? 'Agents');
+  }
+
+  /* ---------------------------------------- the tab's header (1.8.0-test.3) */
+
+  /** The bot in the tab's header: its face, moving with what it does, its name, and the session as the switcher's button. */
+  private tabHead: { el: HTMLElement; face: { setState(s: FaceState): void; destroy(): void } | null; title: HTMLElement; pin: HTMLElement; name: HTMLElement; session: HTMLButtonElement } | null = null;
+
+  /**
+   * Draw (or redraw) the bot's identity in the tab's header. Only a bot's chat has one.
+   *
+   * ON THE GRID (1.8.0-test.24, ICOR-73; INKLINERL rules 14, 19, 20): one line, centred in Obsidian's own header height
+   * (--header-height): the face (20 px), the name in the text colour, then the session as a quiet button with a
+   * chevron that opens the switcher. It stands after Obsidian's back and forward arrows with room (12 px), never under
+   * them, and ends in "…" before it reaches the action icons at the right. No aria-label on the block: Obsidian shows a
+   * tooltip for one, and in test.23 that tooltip covered the pin row under the header.
+   */
+  private paintTabHead(): void {
+    const bot = this.bot;
+    const header = this.containerEl.querySelector<HTMLElement>(':scope > .view-header');
+    if (!bot || !header) return;
+    if (!this.tabHead) {
+      const el = this.containerEl.ownerDocument.createElement('div');
+      el.className = 'aic-tabhead';
+      el.setAttr(INK_PLUGIN_ATTR, INK_PLUGIN_NAME);
+      header.addClass('has-aic-tabhead');
+      const faceWrap = el.createDiv({ cls: 'aic-tabhead__face' });
+      faceWrap.setAttr('aria-hidden', 'true');
+      const face = botFaceIn(this.app, faceWrap, bot, 20, (this.plugin.bots.activity.get(this.activityKey ?? bot.id)?.state ?? 'idle'), false);
+      const name = el.createDiv({ cls: 'aic-tabhead__name' });
+      /* THE NAME IS EDITED IN PLACE (1.8.0-test.27, ICOR-77): a click or ↵ on it, ↵ or leaving it renames the bot,
+         its folder and both notes (registry.rename), esc keeps the old name. No dialog. */
+      name.setAttr('tabindex', '0');
+      name.setAttr('role', 'button');
+      name.addEventListener('click', (e) => {
+        if (name.isContentEditable) return;
+        e.preventDefault();
+        e.stopPropagation();
+        this.editBotName();
+      });
+      name.addEventListener('keydown', (e) => {
+        if (name.isContentEditable || e.key !== 'Enter') return;
+        e.preventDefault();
+        this.editBotName();
+      });
+      const session = el.createEl('button', { cls: 'aic-tabhead__session', attr: { type: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': 'false' } });
+      const pin = session.createSpan({ cls: 'aic-tabhead__pin' });
+      pin.setAttr('aria-hidden', 'true');
+      setIcon(pin, 'pin');
+      const title = session.createSpan({ cls: 'aic-tabhead__title' });
+      const chev = session.createSpan({ cls: 'aic-tabhead__chev' });
+      chev.setAttr('aria-hidden', 'true');
+      setIcon(chev, 'chevron-down');
+      session.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.openSessionSwitcher(true);
+      });
+      session.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        const key = this.heldBotId;
+        if (key) showSessionMenu(this.plugin, key, { x: e.clientX, y: e.clientY }, undefined, session.ownerDocument);
+      });
+      this.tabHead = { el, face, title, pin, name, session };
+      this.placeTabHead();
+      this.register(() => {
+        this.tabHead?.face?.destroy();
+        this.tabHead?.el.remove();
+        header.removeClass('has-aic-tabhead');
+        this.tabHead = null;
+      });
+    }
+    const n = this.nested;
+    const key = this.heldBotId ?? bot.id;
+    if (!this.tabHead.name.isContentEditable) this.tabHead.name.setText(bot.name);
+    this.tabHead.name.setAttr('aria-label', `${bot.name}: rename`);
+    this.tabHead.title.setText(n ? (n.group ? `Group · ${n.name.replace(/^Group · /, '')}` : n.name) : 'Main chat');
+    this.tabHead.pin.toggleClass('is-hidden', !this.plugin.bots.isPinned(key));
+    this.tabHead.session.toggleClass('is-nested', !!n);
+  }
+
+  /** Put the bot's name in its chat's head into edit (a new bot opens like this; the Bots tab's Rename too). */
+  editBotName(): void {
+    this.paintTabHead();
+    const el = this.tabHead?.name;
+    const bot = this.bot;
+    if (!el || !bot || el.isContentEditable) return;
+    editInPlace(el, {
+      initial: bot.name,
+      placeholder: 'Name your bot',
+      done: (value, cancelled) => {
+        const now = this.bot;
+        if (cancelled || !now || !value || value === now.name) {
+          if (now) el.setText(now.name);
+          return;
+        }
+        void this.plugin.bots.rename(now, value).catch((error: unknown) => {
+          el.setText(this.bot?.name ?? now.name);
+          new Notice(error instanceof Error ? error.message : String(error));
+        });
+      },
+    });
+  }
+
+  /** Rename this tab's nested session in place, in the head (the session menu's Rename). The main chat has no name to change. */
+  editSessionName(): void {
+    this.paintTabHead();
+    const head = this.tabHead;
+    const n = this.nested;
+    const bot = this.bot;
+    if (!head || !n || !bot || n.group || head.el.querySelector('.aic-tabhead__title-edit')) return;
+    const field = head.el.createSpan({ cls: 'aic-tabhead__title aic-tabhead__title-edit' });
+    head.session.after(field);
+    head.session.addClass('is-hidden');
+    editInPlace(field, {
+      initial: n.name,
+      placeholder: 'Name this session',
+      done: (value, cancelled) => {
+        field.remove();
+        head.session.removeClass('is-hidden');
+        const name = cancelled ? null : sessionName(value);
+        if (name && name !== n.name) void this.plugin.bots.renameNested(bot.id, n.id, name);
+        else head.session.focus();
+      },
+    });
+  }
+
+  /** The header's session switcher, for this tab's bot (also the command "Switch session"). */
+  openSessionSwitcher(toggle = false): void {
+    const bot = this.bot;
+    if (!bot) return;
+    if (toggle && SessionSwitcher.isOpen) {
+      SessionSwitcher.closeAny();
+      return;
+    }
+    const anchor = this.tabHead?.session.isConnected && this.tabHead.session.offsetParent !== null ? this.tabHead.session : null;
+    SessionSwitcher.open(this.plugin, bot, this.heldBotId, anchor);
+  }
+
+  /**
+   * The bot and session stand in whichever top row the person can see (ICOR-55).
+   * Obsidian hides `.view-header` in a sidebar, so there the one element moves
+   * to the left of the pane's own row (`.aic-pane-header`), beside the
+   * actions; in the main area it sits in the host header as before. One
+   * element, moved, never copied: the face's motion and the goal mark follow.
+   */
+  private placeTabHead(): void {
+    const el = this.tabHead?.el;
+    const header = this.containerEl.querySelector<HTMLElement>(':scope > .view-header');
+    if (!el || !header) return;
+    if (this.paneHeaderEl && this.paneHeaderTargetNow() === 'in-pane') {
+      if (el.parentElement !== this.paneHeaderEl) this.paneHeaderEl.prepend(el);
+      this.paneHeaderEl.addClass('has-aic-tabhead');
+      return;
+    }
+    this.paneHeaderEl?.removeClass('has-aic-tabhead');
+    if (el.parentElement === header) return;
+    const titleBox = header.querySelector<HTMLElement>('.view-header-title-container');
+    if (titleBox) titleBox.before(el);
+    else header.prepend(el);
   }
 
   override getIcon(): string {
@@ -496,7 +832,7 @@ export class ChatView extends ItemView {
 
   /**
    * The tab shows the bot's own still face in its colour, so a bot's chat is
-   * found by its look (Tom, 2026-11-30). A bot with a picture keeps the plain
+   * found by its look (feedback, 2026-11-30). A bot with a picture keeps the plain
    * icon. The icon id carries the face's look, so a change draws anew.
    */
   private paintTabIcon(): void {
@@ -516,7 +852,34 @@ export class ChatView extends ItemView {
 
   /** The bot's id, for the router that opens one tab per bot. */
   get heldBotId(): string | null {
-    return this.botId;
+    // A nested session is its own tab: keyed `<bot>#<session>`, so opening the bot never lands on it, and it is never closed as the bot's duplicate.
+    return this.botId && this.nestedId ? nestedKey(this.botId, this.nestedId) : this.botId;
+  }
+
+  /** The AI app this chat runs on. */
+  get app_(): ProviderId {
+    return this.provider;
+  }
+
+  /** The model this chat's session runs on, as it reported it; else the one it was asked to start with. */
+  get liveModel(): string | null {
+    return this.store.state.model ?? this.chosenModel;
+  }
+
+  /** Start this chat's next session on this model (a nested session takes its bot's model when it has none of its own). */
+  useModel(model: string | null): void {
+    if (!model || this.session) return;
+    this.chosenModel = model;
+  }
+
+  /** The nested session this tab holds, as the plugin's record has it; null for the bot's main chat. */
+  get nested(): NestedSession | null {
+    return this.botId && this.nestedId ? this.plugin.bots.nested(this.botId, this.nestedId) : null;
+  }
+
+  /** Where this chat's face, unread count and status live: the bot, or `<bot>#<session>` for a nested session. */
+  private get activityKey(): string | null {
+    return this.heldBotId;
   }
 
   /** A turn is running: such a tab is never closed as a duplicate. */
@@ -527,7 +890,7 @@ export class ChatView extends ItemView {
   /**
    * Both hand-offs, also in the pane's own "More options" menu - a keyboard
    * user, or anyone whose theme buries the header icons some other way,
-   * still has a path (Tom, 2026-09-07, fix step 2). Same paint objects the
+   * still has a path (feedback, 2026-09-07, fix step 2). Same paint objects the
    * header icons use, so a disabled row here names the exact same reason a
    * disabled icon would have shown.
    */
@@ -547,7 +910,92 @@ export class ChatView extends ItemView {
     }
   }
 
+  /* ONE CHAT, ONE TAB; CLOSING A TAB NEVER STOPS A SESSION (1.8.0-test.7, feedback).
+     A view whose session is still at work when its tab closes, or when the
+     bot's tab is turned to another of its sessions, is not torn down: it is
+     PARKED in the plugin's session host (view/sessionHost.ts) with its session,
+     its stream and its helpers running, and keeps writing its notes. Opening
+     the session again attaches the same view to the tab (WorkspaceLeaf.open),
+     the live state and a turn still streaming included. Only Stop, or quitting
+     Obsidian, ends a turn. A parked view lets go of itself once its work is
+     done: that is the conversation's real end. */
+  parked = false;
+  private built = false;
+  private releasing = false;
+
+  /** What the host files this view under: the bot or nested session, else the plain chat's session. */
+  get hostKey(): string | null {
+    const sid = this.store.state.sessionId ?? this.resumeSessionId;
+    return this.heldBotId ?? (sid ? `chat:${sid}` : null);
+  }
+
+  /** Still at work: a turn running, a question for the person, or a helper not finished. */
+  get atWork(): boolean {
+    if (!this.session || this.mirror) return false;
+    /* A command still running in the background is work too (1.8.0-test.9): its notice wakes the bot for another
+       turn. A view let go before that was gone when the bot carried on, and a tab opened on it showed a replay that
+       ended in a still "thinking" while the session worked on out of sight. */
+    return chatAtWork(this.isBusy || (this.stream?.hasBackgroundWork() ?? false), this.plugin.subagents.activeFor(this.subagentOwner));
+  }
+
+  /** The tab this view is shown in now (a parked view moving to another tab takes it). */
+  adoptLeaf(leaf: WorkspaceLeaf): void {
+    (this as unknown as { leaf: WorkspaceLeaf }).leaf = leaf;
+  }
+
+  /* Obsidian unloads a view before onClose when its tab closes or shows
+     another view. A view at work is parked instead: its registrations, its
+     components and its session stay. */
+  override unload(): void {
+    if (!this.releasing && !this.plugin.unloading && this.built && this.hostKey && this.atWork) {
+      this.parked = true;
+      this.plugin.host.park(this.hostKey, this);
+      return;
+    }
+    super.unload();
+  }
+
+  /** Back in a tab: the same view, its stream and its live state as they are. */
+  private reattach(): void {
+    this.parked = false;
+    (this as unknown as { titleEl?: HTMLElement }).titleEl?.setText(this.getDisplayText());
+    this.paintTabHead();
+    this.paintTabIcon();
+    this.paintGoal();
+    this.composer?.setSimple(this.plugin.settings.simpleMode === true);
+    this.seeBot();
+    // The working row as live: the face back in its loop, or no row when the turn ended out of sight (1.8.0-test.9).
+    this.stream?.resyncWorking(this.isBusy);
+    this.composer?.setStreaming(this.isBusy);
+    this.renderChips();
+    this.scrollToEnd();
+  }
+
+  /** The work of a parked view is done: the conversation ends for real (the bot looks back at it now) and the view lets go. */
+  releaseFromHost(): void {
+    if (this.releasing) return;
+    this.releasing = true;
+    const key = this.hostKey;
+    if (key) this.plugin.host.forget(key, this);
+    this.parked = false;
+    // A view no tab shows leaves no element behind in one.
+    if (this.leaf.view !== this) this.containerEl.detach();
+    void this.teardown().finally(() => super.unload());
+  }
+
+  private maybeRelease(event: ChatEvent): void {
+    if (!this.parked || this.releasing) return;
+    if (event.kind !== 'turn-end' && event.kind !== 'aborted' && event.kind !== 'error' && event.kind !== 'task-update') return;
+    // After this event's own work (the notes, the archive) has started.
+    window.setTimeout(() => { if (this.parked && !this.atWork) this.releaseFromHost(); }, 0);
+  }
+
   override async onOpen(): Promise<void> {
+    if (this.built) {
+      this.reattach();
+      return;
+    }
+    this.built = true;
     /* The pane skeleton comes from `buildPane`, which the computed-style
        fixture calls too. This method used to build the tree while the fixture
        built a replica, so the census assertion that guards rung order and the
@@ -567,10 +1015,12 @@ export class ChatView extends ItemView {
         providerLocked: this.resumeSessionId !== null,
         // The own-key engine has no runtime picker, no permission modes and
         // no reasoning effort - see `ComposerState.hideRuntimeControls`'s own doc.
-        hideRuntimeControls: this.engine === 'own-key',
+        hideRuntimeControls: this.engine === 'own-key' || this.mirror !== null,
+        showDetails: this.plugin.settings.showComposerDetails,
+        simple: this.plugin.settings.simpleMode === true,
       },
       callbacks: {
-        onSubmit: (text, attachments) => void this.submit(text, attachments),
+        onSubmit: (text, attachments, quotes) => void this.submit(text, attachments, { quotes }),
         onStop: () => void this.stop(),
         onModeChange: (mode) => void this.changeMode(mode),
         onModelChange: (model) => void this.changeModel(model),
@@ -579,20 +1029,95 @@ export class ChatView extends ItemView {
         readPreview: (path) => this.readPreview(path),
         onAddContext: (pick) => this.addPick(pick),
         onProviderChange: (provider) => this.changeProvider(provider),
+        onProviderSwitch: (provider) => this.switchProvider(provider),
+        onDetailsChange: (show) => {
+          this.plugin.settings.showComposerDetails = show;
+          void this.plugin.saveSettings();
+        },
+        onConnectApp: () => this.plugin.openConnectApp(),
+        onSimpleChange: (simple) => {
+          this.plugin.settings.simpleMode = simple;
+          void this.plugin.saveSettings();
+        },
+        onTextChange: (text) => this.stream?.setStartersHidden(text.trim().length > 0),
+        onEmptyKey: (ev) => this.pickStarterByKey(ev),
+        // Escape in the box denies a waiting OK before it stops anything (1.8.0-test.18).
+        approvalWaiting: () => this.stream?.hasPendingApproval() === true,
+        onDenyApproval: () => void this.stream?.denyPendingApproval(),
       },
       facts: () => FACT_VISIBILITY,
     });
     this.scroller = pane.scroller;
+    this.anchorToBottomOnResize(pane.scroller);
     this.column = pane.column;
     this.pinsEl = pane.pins;
     this.chipTray = pane.chipTray;
+    this.runningEl = pane.running;
+    this.watchRunningWidth(pane.running);
     this.composer = pane.composer;
+    this.paintProviderLogo();
+    this.helperView = new SubagentInline(pane.root, pane.scroller, {
+      app: this.app,
+      owner: this,
+      bus: this.plugin.subagents,
+      renderHost: this.plugin.renderHostFor(),
+      botName: () => this.bot?.name ?? null,
+      face: (wrap, size, state, still) => {
+        const bot = this.plugin.bots.byId(this.botId);
+        return bot ? botFaceIn(this.app, wrap, bot, size, state, still) : null;
+      },
+      openInTab: (agentId) => void this.plugin.openSubagent(agentId),
+    });
+    this.talkView = new BotTalkView(pane.root, pane.scroller, {
+      app: this.app,
+      owner: this,
+      party: (p) => this.partyInfo(p),
+      face: (wrap, bot, size) => this.partyFace(wrap, bot, size),
+      between: (a, b) => this.plugin.bots.exchangesBetween(a, b),
+      subscribe: (fn) => {
+        const ref = this.plugin.bots.on('exchange', fn);
+        return () => this.plugin.bots.offref(ref);
+      },
+    });
+    // A Linear answer posted or failed: the card's footer says so at once.
+    const onLinear = (): void => this.stream?.paintLinearFooters();
+    this.plugin.linearListeners.add(onLinear);
+    this.register(() => this.plugin.linearListeners.delete(onLinear));
     this.statusline = pane.statusline;
     this.engineStatusEl = pane.engineStatus;
     this.refreshEngineStatus();
 
     this.stream = new StreamRenderer(this.app, this, this.column, '', {
+      // The bot that answers here, as a face: beside "thinking", and on the rows of the subagents it sends.
+      face: (wrap, size, state, still) => {
+        const bot = this.plugin.bots.byId(this.botId);
+        return bot ? botFaceIn(this.app, wrap, bot, size, state, still) : null;
+      },
+      onOpenSubagent: (agentId) => this.helperView?.open(agentId),
+      // Bots messaging each other (1.8.0-test.10): who a bot or session is, its face, the record, the two chats' conversation.
+      party: (p) => this.partyInfo(p),
+      partyFace: (wrap, bot, size) => this.partyFace(wrap, bot, size),
+      // The other session's live state on a "Handed to" line (1.8.0-test.18).
+      partyState: (p) => this.partyState(p),
+      exchange: (id) => {
+        const e = this.plugin.bots.exchange(id);
+        return e ? { state: e.state, answer: e.answer } : null;
+      },
+      onOpenTalk: (other, exchangeId, from) => this.openTalk(other, exchangeId, from),
+      // Retry on a failed side thread (1.8.0-test.25): the same message to the same bot again.
+      onRetryExchange: (id) => this.retryExchange(id),
+      // Work from Linear (1.8.0-test.14, ICOR-40): what became of the answer, for the card's footer.
+      linearResult: (id) => this.plugin.linearInbox?.result(id) ?? null,
+      // A queued message goes now: the current step stops (the Stop path) and the message, still queued, is next (1.8.0-test.7).
+      onSendNow: () => void this.stop(),
+      queueWaits: () => this.engine === 'own-key',
+      // A connected app's own icon, kept when it was connected (never fetched to draw a row).
+      toolLogo: (server) => this.plugin.connectors.iconFor(server),
       onApproval: (toolUseId, choice) => {
+        if (this.mirror) {
+          this.mirror.approve(toolUseId, choice).catch((e: unknown) => new Notice(`Not sent to your computer: ${e instanceof Error ? e.message : String(e)}`));
+          return;
+        }
         // A stale button after the hand-off (Vex L1): `disablePendingApprovals`
         // greys these out the moment a hand-off paints, but a click that
         // still lands here must say so rather than silently no-op. Scoped to
@@ -604,7 +1129,22 @@ export class ChatView extends ItemView {
         }
         this.session?.answerApproval(toolUseId, choice);
       },
+      onReply: (text) => {
+        // The message as a quote at the top of the box (1.8.0-test.11); the reply is the person's to write.
+        const quote = cleanQuote(splitQuotes(text).body);
+        if (quote) this.composer?.addQuote(quote);
+      },
+      // Select words in an answer: Quote puts them at the top of the box, Reply here sends a reply about them (1.8.0-test.11).
+      onQuote: (quote) => this.composer?.addQuote(quote),
+      onReplyQuote: (quote, words) => void this.submit(words, [], { quotes: [quote] }),
+      botName: () => this.bot?.name ?? null,
+      quoteKey: () => this.plugin.commandKey('quote-selection'),
+      onQuestionState: (open) => this.composer?.setPlaceholder(open ? 'Type your answer, or ask something else' : null),
       onQuestion: (toolUseId, answer) => {
+        if (this.mirror) {
+          this.mirror.answerQuestion(toolUseId, answer).catch((e: unknown) => new Notice(`Not sent to your computer: ${e instanceof Error ? e.message : String(e)}`));
+          return;
+        }
         if (!this.session && this.remoteControlHandedOff) {
           new Notice('Answer this in the terminal - the session moved to Remote Control.');
           return;
@@ -615,24 +1155,50 @@ export class ChatView extends ItemView {
         const ref = this.sentGroups.get(label);
         if (ref) new ContextModal(this.app, ref).open();
       },
-      onTogglePin: (key, text) => this.togglePinFor(key, text),
+      onTogglePin: (key, text, index) => this.togglePinFor(key, text, index),
       actionsFor: (target) => this.actionsFor(target),
       renderHost: {
         openFile: (path) => void this.openPath(path),
         openWebLink: (url) => void this.plugin.openWebLink(url),
+        openBotLink: (target) => {
+          const bot = this.plugin.botForLink(target);
+          if (!bot) return false;
+          void this.plugin.openBot(bot.id);
+          return true;
+        },
       },
     });
     this.registerBuiltInActions();
-    this.composer?.setProviders(this.plugin.detectedProviders());
+    /* LISTENING COMES FIRST, before anything below can fail: on a phone a
+       runtime call further down threw, and the chat never heard the
+       computer's events (an iPhone, 2026-12-01: sends stuck on Queue). */
+    this.store.subscribe((event) => this.onEvent(event));
+    this.composer?.setProviders(this.plugin.detectedProviders(), this.plugin.missingProviders());
     this.composer?.setModeDetail(this.runtime?.modeLabel?.(this.permissionMode) ?? null);
     if (!this.runtime) this.requireRuntime();
     this.stream.renderEmptyState();
     this.renderBotIntro();
+    this.paintStarters();
     this.renderPins();
+    this.paintSetup();
+    this.register(this.plugin.onDetections(() => {
+      this.paintSetup();
+      this.refreshEngineStatus();
+    }));
     /* Not awaited: the pane opens on the vault's own timing, and the empty
        state names what the vault holds when the adapter answers. */
     void this.refreshVaultContext();
     void this.fillResumeRows();
+    // The bots known (after a start-up replay): faces and names on the lines between bots, drawn again (1.8.0-test.10).
+    this.registerEvent(this.plugin.bots.on('changed', () => {
+      if (this.plugin.bots.isLoaded) this.stream?.refreshParties();
+    }));
+    // An answer that came after message_bot stopped waiting: drawn under its line (1.8.0-test.10).
+    this.registerEvent(this.plugin.bots.on('exchange', () => {
+      for (const e of this.plugin.bots.exchangeData.exchanges.slice(-40)) {
+        if (e.state !== 'waiting') this.stream?.settleExchange(e.id, e.state, e.answer ?? '');
+      }
+    }));
     this.registerEvent(this.plugin.bots.on('renamed', (from: unknown, to: unknown) => {
       if (typeof from === 'string' && typeof to === 'string' && from === this.botId) {
         this.botId = to;
@@ -641,7 +1207,13 @@ export class ChatView extends ItemView {
       }
     }));
     this.registerEvent(this.plugin.bots.on('changed', () => this.onBotsChanged()));
+    // Session states (1.8.0-test.18): the "Handed to" lines follow the other session, the tab follows this one.
+    this.registerEvent(this.plugin.bots.on('activity', () => {
+      this.stream?.refreshPartyStates();
+      this.paintTabState();
+    }));
     this.paintTabIcon();
+    this.paintTabState();
     this.paintMentionBots();
     /* THE IN-PANE ROW FIRST, so it is the first child of `.aic-root` and the
        host actions' click handlers exist by the time either surface can
@@ -654,16 +1226,19 @@ export class ChatView extends ItemView {
     this.authAction = this.addAction('key-round', 'Sign-in', (ev) => this.toggleAuthPop(ev.currentTarget as HTMLElement));
     this.authActionInPane = iconButton(this.paneHeaderEl, 'key-round', 'Sign-in', (ev) => this.toggleAuthPop(ev.currentTarget as HTMLElement));
     this.refreshEngineStatus();
-    this.handoffAction = this.addAction('terminal', 'Continue in the terminal', () => void this.continueInTerminal());
-    this.handoffActionInPane = iconButton(
-      this.paneHeaderEl, 'terminal', 'Continue in the terminal', () => void this.continueInTerminal(),
-    );
-    this.paintHandoffAction();
-    this.remoteControlAction = this.addAction('smartphone', 'Continue on your phone', () => void this.onRemoteControlAction());
-    this.remoteControlActionInPane = iconButton(
-      this.paneHeaderEl, 'smartphone', 'Continue on your phone', () => void this.onRemoteControlAction(),
-    );
-    this.paintRemoteControlAction();
+    // A terminal and Remote Control are a computer's: on a phone or tablet these two buttons only led to a copied command.
+    if (Platform.isDesktopApp) {
+      this.handoffAction = this.addAction('terminal', 'Continue in the terminal', () => void this.continueInTerminal());
+      this.handoffActionInPane = iconButton(
+        this.paneHeaderEl, 'terminal', 'Continue in the terminal', () => void this.continueInTerminal(),
+      );
+      this.paintHandoffAction();
+      this.remoteControlAction = this.addAction('smartphone', 'Continue on your phone', () => void this.onRemoteControlAction());
+      this.remoteControlActionInPane = iconButton(
+        this.paneHeaderEl, 'smartphone', 'Continue on your phone', () => void this.onRemoteControlAction(),
+      );
+      this.paintRemoteControlAction();
+    }
     this.paintCallButton();
     this.trackPaneHeaderVisibility();
     /* LANDING BACK FROM THE TERMINAL. `Back to chat` swaps the leaf with
@@ -676,6 +1251,7 @@ export class ChatView extends ItemView {
     if (this.resumeSessionId && !this.session && this.app.workspace.layoutReady) {
       void this.resume(this.resumeSessionId);
     }
+    this.restoreWithWindow();
     /* A CONTINUATION sends its handover as the first message, once, and only
        into an empty pane: a runtime that never saw the thread gets the words
        of it, never its session id. */
@@ -688,21 +1264,19 @@ export class ChatView extends ItemView {
        override, the name comes from the CLI's own settings cascade - the same
        files the session will read - so the face and the behaviour cannot
        disagree. The composer applies it only while nothing truer is known. */
-    if (!this.plugin.modelFor(this.provider) && this.runtime) {
+    if (Platform.isDesktopApp && !this.plugin.modelFor(this.provider) && this.runtime) {
       void this.runtime.defaultModel(this.plugin.vaultPath).then((model) => {
         if (model) this.composer?.presetModel(model);
       });
     }
     void this.offerCatalog();
-
-    this.store.subscribe((event) => this.onEvent(event));
     this.registerEvent(
       this.app.workspace.on('active-leaf-change', (leaf) => {
         const view = leaf?.view;
         if (view instanceof MarkdownView) this.lastMarkdownView = view;
         // The note, canvas or PDF the person looks at last, wherever this chat is (0.24.0).
         if (leaf && view instanceof FileView && leaf.getRoot() === this.app.workspace.rootSplit) this.lastFileLeaf = leaf;
-        if (leaf === this.leaf) {
+        if (leaf === this.leaf && !this.parked) {
           this.clearFinishBadge();
           this.seeBot();
         }
@@ -715,7 +1289,11 @@ export class ChatView extends ItemView {
         this.seeBot();
       }
     });
-    this.registerEvent(this.app.workspace.on('file-open', () => this.refreshContext()));
+    // A file opened into a tab that is already active fires no leaf change; the next frame has its view.
+    this.registerEvent(this.app.workspace.on('file-open', () => {
+      this.refreshContext();
+      window.requestAnimationFrame(() => this.refreshContext());
+    }));
     this.registerDomEvent(document, 'selectionchange', () => this.refreshContext());
     const current = this.app.workspace.getActiveViewOfType(MarkdownView);
     if (current) this.lastMarkdownView = current;
@@ -737,6 +1315,8 @@ export class ChatView extends ItemView {
     this.registerEvent(this.app.vault.on('delete', () => this.loadMentionFiles()));
     this.registerEvent(this.app.vault.on('rename', () => this.loadMentionFiles()));
     this.focusComposer();
+    // With no key the chat says so before the first send, not after it.
+    if (this.engine === 'own-key') void this.ownKeyProblem().then((problem) => { if (problem && !this.mirror && !this.plugin.phoneClient?.host()) this.showKeyCard(problem); });
   }
 
   /* -------------------------------------------------------------- actions */
@@ -755,12 +1335,12 @@ export class ChatView extends ItemView {
         },
       },
       {
-        id: 'insert-at-cursor', icon: 'text-cursor-input', label: 'Insert at cursor',
+        id: 'insert-at-cursor', icon: 'text-cursor-input', label: 'Insert at cursor', section: 'more',
         when: (ctx) => ctx.role === 'assistant',
         run: (ctx) => ctx.view.insertAtCursor(ctx.text),
       },
       {
-        id: 'save-as-note', icon: 'file-plus', label: 'Save as note',
+        id: 'save-as-note', icon: 'file-plus', label: 'Save as note', section: 'more',
         when: (ctx) => ctx.role === 'assistant',
         run: (ctx) => ctx.view.saveAsNote(ctx.text),
       },
@@ -768,6 +1348,20 @@ export class ChatView extends ItemView {
         id: 'edit-resend', icon: 'pencil-line', label: 'Edit and resend',
         when: (ctx) => ctx.role === 'user' && ctx.key !== null,
         run: (ctx) => ctx.view.editAndResend(ctx.key ?? '', ctx.text),
+      },
+      {
+        /* TRY AGAIN (1.8.0-test.11): on the person's last message, the answer to it once more. The row shows it only
+           there; a long press on an older one says why it is not offered. */
+        id: 'retry', icon: 'rotate-ccw', label: 'Try again',
+        when: (ctx) => ctx.role === 'user' && ctx.key !== null,
+        run: (ctx) => {
+          const last = [...ctx.view.transcriptKeys()].pop();
+          if (last !== ctx.key) {
+            new Notice('Only your last message can be tried again.');
+            return;
+          }
+          return ctx.view.regenerate();
+        },
       },
       {
         id: 'regenerate', icon: 'refresh-cw', label: 'Regenerate', section: 'more',
@@ -811,7 +1405,7 @@ export class ChatView extends ItemView {
 
   /**
    * The reply as its own note. A quick capture in the vault's Daily notes
-   * folder (Obsidian's Daily notes setting, else `00 Daily Notes` when the
+   * folder (Obsidian's Daily notes setting, else `01 Daily Notes` when the
    * vault has it; see `scratchFolder`): `YYYY/MM/YYYYMMDDHHmm.md` (` 2` on a
    * same-minute collision), named and dated by the moment in the machine's
    * own day (issue #1). Else the vault root, named by the reply's first words.
@@ -824,7 +1418,7 @@ export class ChatView extends ItemView {
       const found = this.app.vault.getAbstractFileByPath(path);
       return found !== null && !(found instanceof TFile);
     };
-    const target = scratchFolder(await this.dailyNotesSetting(), isFolder);
+    const target = scratchFolder(await this.dailyNotesSetting(), isFolder, schemaDailyFolder(this.vaultContext.schema?.text));
     // The folder, its year and its month may not exist yet; createFolder throws on one that does.
     if (target) for (const folder of captureFolders(now, target)) if (!exists(folder)) await this.app.vault.createFolder(folder);
     const path = normalizePath(target ? capturePath(now, exists, target) : uniquePath(slugOf(text) || 'reply', exists));
@@ -862,6 +1456,22 @@ export class ChatView extends ItemView {
     if (rewound === 'unsupported') new Notice('This runtime cannot fork a conversation. The edit goes out as a new turn.');
     this.composer?.setText(text);
     this.focusComposer();
+  }
+
+  /** The keys of the person's messages, in order. */
+  transcriptKeys(): string[] {
+    return this.transcript.filter((t) => t.role === 'user').map((t) => String(t.index));
+  }
+
+  /** The keyboard way to quote (the command, 1.8.0-test.11): words selected in an answer go to the top of the box. */
+  quoteSelection(): boolean {
+    if (!this.stream?.quoteSelection()) return false;
+    return true;
+  }
+
+  /** Whether words in an answer of this chat are selected: the command is offered only then. */
+  hasQuotableSelection(): boolean {
+    return this.stream?.hasQuotableSelection() ?? false;
   }
 
   /** The last reply again: rewind to before the last prompt and send it once more. */
@@ -918,12 +1528,14 @@ export class ChatView extends ItemView {
     this.resumeSessionId = null;
     this.stream?.renderEmptyState();
     this.stream?.renderEmptyVault(vaultContextParts(this.vaultContext));
+    this.paintStarters();
     return 'fresh';
   }
 
   /** Everything this tab remembers about one conversation, cleared for the next. */
   private resetConversation(): void {
     this.stopTicking();
+    this.talkView?.close();
     this.transcript.length = 0;
     this.blockIndex.clear();
     this.turnCounter = 0;
@@ -939,11 +1551,17 @@ export class ChatView extends ItemView {
     this.startedAt = Date.now();
     this.resumeSessionId = null;
     this.store.state = { ...this.store.state, sessionId: null, status: 'idle', usage: null, contextTokens: null, subagents: {}, turnStartedAt: null, resumed: false, sessionStartedAt: null };
-    this.plugin.subagents.retireFinished();
+    // A new conversation: nothing of the old one is live, its background subagents included.
+    this.plugin.subagents.orphanRunning(this.subagentOwner, { all: true });
+    this.plugin.subagents.retireFinished(this.subagentOwner);
+    this.work.endAll('Stopped: a new conversation started');
+    this.work.userSent();
     this.stream?.reset();
     this.renderPins();
     this.renderChips();
     this.composer?.setStreaming(false);
+    this.mirrorGen = newId(6);
+    for (const fn of [...this.mirrorListeners]) fn();
   }
 
   /** A bot chat starts in the bot's own mode (its permission on its page), when it has one and nothing runs yet. */
@@ -1006,10 +1624,10 @@ export class ChatView extends ItemView {
     if (!this.botId) return;
     const registry = this.plugin.bots;
     if (!this.newLine?.isConnected) {
-      const n = registry.unreadCount(this.botId);
+      const n = registry.unreadCount(this.activityKey ?? this.botId);
       if (n > 0) this.placeNewLineFromEnd(n);
     }
-    registry.markRead(this.botId);
+    registry.markRead(this.activityKey ?? this.botId);
   }
 
   /** The line above the n-th turn from the end (a turn starts at the person's message). */
@@ -1049,6 +1667,7 @@ export class ChatView extends ItemView {
   }
 
   private setFinishBadge(): void {
+    if (this.parked) return;
     const header = (this.leaf as unknown as { tabHeaderEl?: HTMLElement }).tabHeaderEl;
     if (!header) return;
     header.addClass('aic-tab-done');
@@ -1072,7 +1691,7 @@ export class ChatView extends ItemView {
    * in - the host's `addAction` icon, or this pane's own button. Neither
    * caller below re-derives icon/label/disabled; both paint the same object,
    * which is the whole guarantee that the two surfaces cannot say different
-   * things about the same state (Tom, 2026-09-07).
+   * things about the same state (feedback, 2026-09-07).
    */
   private paintAction(el: HTMLElement | null, paint: ActionPaint, offClass: string): void {
     if (!el) return;
@@ -1403,7 +2022,7 @@ export class ChatView extends ItemView {
 
   /**
    * The in-pane row shows only while the host header is unreachable - never
-   * both at once (Tom, 2026-09-07: "no duplicates" when the host header IS
+   * both at once (feedback, 2026-09-07: "no duplicates" when the host header IS
    * visible). The host's own icons need no matching toggle here: Obsidian's
    * `display: none` on a hidden `.view-header` already removes them from
    * view AND from the tab order, so there is nothing to duplicate on that
@@ -1412,6 +2031,7 @@ export class ChatView extends ItemView {
   private paintPaneHeaderVisibility(): void {
     const inPane = this.paneHeaderTargetNow() === 'in-pane';
     this.paneHeaderEl?.toggleClass('is-hidden', !inPane);
+    this.placeTabHead();
   }
 
   /** Measured at layout time and on every `layout-change`, per the brief's own check list. */
@@ -1427,6 +2047,7 @@ export class ChatView extends ItemView {
    * nowhere is the difference between a usable surface and a broken one.
    */
   focusComposer(): void {
+    if (this.parked) return;
     this.composer?.focus();
     window.setTimeout(() => this.composer?.focus(), 0);
   }
@@ -1453,6 +2074,8 @@ export class ChatView extends ItemView {
       resumeSessionId: this.store.state.sessionId ?? this.resumeSessionId,
       provider: this.provider,
       ...(this.botId ? { bot: this.botId } : {}),
+      ...(this.nestedId ? { nested: this.nestedId } : {}),
+      ...(this.groupId ? { group: this.groupId } : {}),
       pins: pinsToState(this.pins),
       ...(this.continuedFrom ? { continuedFrom: this.continuedFrom } : {}),
       ...(this.remoteControlHandedOff
@@ -1464,13 +2087,23 @@ export class ChatView extends ItemView {
   /* CHOOSING THE RUNTIME, allowed only while there is nothing to resume: a
      session id means something to exactly one runtime, and the composer
      trigger goes dark the moment a session exists. */
+  /** The icon of the AI app this chat runs on, for the composer's collapsed line (fetched once, kept with the connector logos). */
+  private paintProviderLogo(): void {
+    const provider = this.provider;
+    const domain = PROVIDER_DOMAINS[provider];
+    if (!domain || !this.plugin.logos) return;
+    void this.plugin.logos.logo(domain).then((src) => {
+      if (this.provider === provider) this.composer?.setProviderLogo(provider, src);
+    });
+  }
+
   private changeProvider(provider: ProviderId): void {
     this.adoptProvider(provider);
   }
 
   /**
    * THE PANE TAKES A RUNTIME, from the composer trigger or from the launcher
-   * revealing an empty pane for "Start new session with X" (Tom, 2026-09-06:
+   * revealing an empty pane for "Start new session with X" (feedback, 2026-09-06:
    * that click used to land on the empty Claude pane and stay on Claude).
    * Refused, with false, once anything to resume exists: a session id means
    * something to exactly one runtime.
@@ -1481,6 +2114,7 @@ export class ChatView extends ItemView {
     this.provider = provider;
     if (changed) this.chosenModel = null;
     this.composer?.setProvider(provider);
+    this.paintProviderLogo();
     this.composer?.setModeDetail(this.runtime?.modeLabel?.(this.permissionMode) ?? null);
     this.sessionCommands = [];
     this.refreshSlashCommands();
@@ -1506,6 +2140,63 @@ export class ChatView extends ItemView {
     this.composer?.setModelCatalog(models);
   }
 
+  /** The apps found on this computer, offered again once detection has finished. */
+  refreshProviders(): void {
+    this.composer?.setProviders(this.plugin.detectedProviders(), this.plugin.missingProviders());
+  }
+
+  /** The nested session's record wins over the tab's saved app and session. Returns the session id to resume, if it changed. */
+  adoptNestedRecord(): string | null {
+    if (!this.nestedId || !this.botId || this.session || this.store.state.sessionId) return null;
+    const n = this.plugin.bots.nested(this.botId, this.nestedId);
+    if (!n?.sessionId || !isSessionId(n.sessionId) || !n.provider || !isProviderId(n.provider)) return null;
+    if (n.sessionId === this.resumeSessionId && n.provider === this.provider) return null;
+    if (n.provider !== this.provider) {
+      // Its model is the new app's too: a Codex session read "Opus 5.5" beside the Codex icon (1.8.0-test.6).
+      this.chosenModel = null;
+      this.modelCatalogLoaded = false;
+      this.composer?.setModelCatalog([]);
+      this.composer?.setModel(this.plugin.modelFor(n.provider) || '');
+    }
+    this.provider = n.provider;
+    this.composer?.setProvider(n.provider);
+    void this.offerCatalog();
+    this.paintProviderLogo();
+    this.resumeSessionId = n.sessionId;
+    return n.sessionId;
+  }
+
+  /** After the bots are read at start: a nested tab restored before its record was known reopens its real session. */
+  async adoptNestedRecordAndResume(): Promise<void> {
+    // Its tab says the session's name again (it read only the bot's while the records were unknown).
+    if (this.nestedId) {
+      (this.leaf as unknown as { updateHeader?: () => void }).updateHeader?.();
+      (this as unknown as { titleEl?: HTMLElement }).titleEl?.setText(this.getDisplayText());
+      this.paintTabHead();
+    }
+    const id = this.adoptNestedRecord();
+    if (id && this.stream && this.app.workspace.layoutReady) await this.resume(id);
+  }
+
+  /**
+   * THE CONVERSATIONS RESUME (1.8.0-test.6). A tab restored while the window opens (a start, a reload of the vault)
+   * showed an empty chat and waited; the person's next message then went on in the session with none of its history
+   * on screen. Once the layout is ready its history is painted from the stored session; the process itself still
+   * starts only with the person's next message, as before.
+   */
+  private restoreWithWindow(): void {
+    if (this.app.workspace.layoutReady || this.restoreQueued) return;
+    this.restoreQueued = true;
+    this.app.workspace.onLayoutReady(() => {
+      this.restoreQueued = false;
+      const id = this.adoptNestedRecord() ?? this.resumeSessionId;
+      if (!id || this.session || !this.stream || this.transcript.length > 0 || this.remoteControlHandedOff) return;
+      void this.resume(id, { start: false });
+    });
+  }
+
+  private restoreQueued = false;
+
   override async setState(state: unknown, result: unknown): Promise<void> {
     let arrivedId: string | null = null;
     if (state && typeof state === 'object' && 'resumeSessionId' in state) {
@@ -1525,7 +2216,15 @@ export class ChatView extends ItemView {
       // runtime that minted it.
       const id = (state as { provider?: unknown }).provider;
       if (isProviderId(id)) {
+        // The composer was made with the default app's model; a tab restored on another app shows that app's (1.8.0-test.6).
+        const moved = id !== this.provider;
+        if (moved) this.composer?.setModel(this.plugin.modelFor(id) || '');
         this.provider = id;
+        if (moved) void this.offerCatalog();
+        /* The composer says the app the conversation really runs on (1.8.0-test.2): a reopened chat on Codex showed
+           "Claude" beside Codex's model, because only a choice in the composer ever told it. */
+        this.composer?.setProvider(id);
+        this.paintProviderLogo();
       } else if (typeof id === 'string' && id) {
         /* A workspace saved on a runtime this build no longer carries (the
            ACP four left on 2026-09-06). The session id it holds belongs to
@@ -1539,13 +2238,21 @@ export class ChatView extends ItemView {
     if (state && typeof state === 'object' && 'bot' in state) {
       const id = (state as { bot?: unknown }).bot;
       if (typeof id === 'string' && id && !this.botId) {
+        const nested = (state as { nested?: unknown }).nested;
+        if (typeof nested === 'string' && nested) this.nestedId = nested;
+        const group = (state as { group?: unknown }).group;
+        if (typeof group === 'string' && group) this.groupId = group;
         this.botId = id;
         this.applyBotMode();
         this.renderBotIntro();
         this.paintCallButton();
         this.paintTabIcon();
+        this.startMirror();
       }
     }
+    /* A NESTED SESSION'S RECORD IS ITS TRUTH (1.8.0-test.5): a tab saved before its session moved to another AI
+       (Stop and switch) came back empty on its old app. The record's app and session win over the tab's. */
+    arrivedId = this.adoptNestedRecord() ?? arrivedId;
     if (state && typeof state === 'object' && 'handover' in state) {
       const text = (state as { handover?: unknown }).handover;
       if (typeof text === 'string' && text.trim()) this.handover = text;
@@ -1582,11 +2289,36 @@ export class ChatView extends ItemView {
     // state: the hand-off's way back. See the note in onOpen for the rule.
     } else if (arrivedId && this.stream && !this.session && this.app.workspace.layoutReady) {
       await this.resume(arrivedId);
+    } else {
+      this.restoreWithWindow();
     }
   }
 
   override async onClose(): Promise<void> {
+    // Parked: the session goes on without a tab; only the tab's own marks go.
+    if (this.parked) {
+      this.clearFinishBadge();
+      return;
+    }
+    await this.teardown();
+  }
+
+  private async teardown(): Promise<void> {
     this.closing = true;
+    if (this.chipTick !== null) window.clearTimeout(this.chipTick);
+    this.chipTick = null;
+    this.helperView?.close();
+    this.talkView?.close();
+    // The tab closes: its session ends, and with it every subagent it still ran.
+    this.plugin.subagents.orphanRunning(this.subagentOwner, { all: true });
+    // Not when the plugin goes: the registry kept it as it stood, and the reload is what stopped it.
+    if (!this.plugin.background.isFrozen) this.work.endAll('Stopped when the chat closed');
+    if (this.runningTick !== null) window.clearTimeout(this.runningTick);
+    this.runningTick = null;
+    this.runningResize?.disconnect();
+    this.mirror?.dispose();
+    this.mirror = null;
+    this.mirrorListeners.clear();
     this.closeAuthPop();
     // Closing the tab ends the conversation: the bot looks back at it now rather than after the quiet.
     if (this.reflectTimer !== null) void this.reflect();
@@ -1783,7 +2515,7 @@ export class ChatView extends ItemView {
   }
 
   /** Resume a prior session. A session id that no longer exists says so. */
-  async resume(sessionId: string): Promise<void> {
+  async resume(sessionId: string, opts: { start?: boolean } = {}): Promise<void> {
     // The same thread asked for twice (the hand-off's setState and the
     // launcher's own call) is one resume, never a Notice.
     if (this.resuming && this.resuming.id === sessionId) return this.resuming.done;
@@ -1822,6 +2554,8 @@ export class ChatView extends ItemView {
       return;
     }
     this.resumeSessionId = sessionId;
+    // The conversation exists: its app is switched (with a hand-over), not chosen afresh.
+    this.composer?.lockProvider();
     /* The ORIGINAL start, read back from the stored record, BEFORE the live
        session event arrives. A resumed thread that stamped its start at the
        moment it was reopened would print a plausible number with no event
@@ -1837,7 +2571,10 @@ export class ChatView extends ItemView {
     this.botLogged = this.transcript.length;
     this.reflected = this.transcript.length;
     this.botEventsLogged = this.events.length;
+    // Restored with the window: its history is shown, and its process starts with the person's next message.
+    if (opts.start === false) return;
     if (this.botId) await this.prepareBot(false);
+    if (!this.session) await this.refreshVaultContext();
     const session = this.ensureSession();
     if (session) {
       session.start();
@@ -1875,22 +2612,45 @@ export class ChatView extends ItemView {
       this.stream?.note(`Showing the last ${entries.length} messages. ${omitted} earlier ones are in the session file.`);
     }
     for (const entry of entries) {
-      const said = entry.spoken !== null ? splitCallContext(entry.spoken) : null;
+      // Each stored message drawn at its own time (1.8.0-test.11: "19 minutes ago" under it).
+      this.stream?.setClock(entry.at ?? null, true);
+      // What the plugin added for the AI (a hand-over, a goal) is not the person's words: a replay shows what they typed.
+      const said = entry.spoken !== null ? splitCallContext(stripHidden(entry.spoken)) : null;
+      // Where a hand-over came in, the replay shows the switch as the line the person saw live.
+      const switched = entry.spoken !== null ? switchedFrom(entry.spoken) : null;
+      if (switched && entry.spoken !== null) {
+        // The part before the switch, from the hand-over: what was said there, as it was said.
+        for (const t of handoverTurns(entry.spoken, this.bot?.name ?? this.botId ?? 'The assistant')) {
+          if (t.role === 'user') {
+            this.stream?.appendUserWell(t.text, null, [], null, [], String(this.turnCounter));
+            this.transcript.push({ role: 'user', text: t.text, index: this.turnCounter, at: Date.now() });
+            this.turnCounter += 1;
+          } else {
+            this.stream?.apply({ kind: 'text-final', blockId: `handover-${this.turnCounter}-${t.text.length}`, text: t.text, stream: null });
+            this.transcript.push({ role: 'assistant', text: t.text, index: this.turnCounter - 1, at: Date.now() });
+          }
+        }
+        this.stream?.note(`Switched to ${switched}`);
+      }
       for (const call of said?.calls ?? []) this.paintCallCard(call);
-      const spoken = said && said.rest ? said.rest : null;
+      // The CLI's own note that a turn was stopped (Stop, Send now) is not the person's words (1.8.0-test.7).
+      const spoken = said && said.rest && !/^\[Request interrupted by user[^\]]*\]$/.test(said.rest.trim()) ? said.rest : null;
       if (spoken !== null) {
         const key = String(this.turnCounter);
-        this.stream?.appendUserWell(spoken, null, [], null, [], key);
-        this.transcript.push({ role: 'user', text: spoken, index: this.turnCounter, at: Date.now() });
+        // The note the message was about goes back to being its chip; the words are the message.
+        const split = splitPreamble(spoken);
+        const noteName = split.path ? split.path.split('/').pop()!.replace(/\.(md|canvas)$/, '') : null;
+        this.stream?.appendUserWell(split.body, noteName, [], split.path, [], key);
+        this.transcript.push({ role: 'user', text: split.body, index: this.turnCounter, at: Date.now() });
         // The first replayed prompt is the conversation's first prompt, and
         // it is pinned by the same rule a live one is: only into an empty tray.
-        this.pins = pinFirstPrompt(this.pins, { key, text: spoken, index: this.turnCounter });
+        this.pins = pinFirstPrompt(this.pins, { key, text: split.body, index: this.turnCounter });
         this.turnCounter += 1;
       }
       for (const event of entry.events) {
         this.events.push(event);
         this.routeSubagent(event);
-        if (event.kind === 'text-final' && event.stream === null && event.text.trim()) {
+        if (event.kind === 'text-final' && event.stream === null && isShownReply(event.text)) {
           this.transcript.push({
             role: 'assistant',
             text: event.text,
@@ -1901,15 +2661,20 @@ export class ChatView extends ItemView {
         if (event.stream === null) this.stream?.apply(event);
       }
     }
+    this.stream?.setClock(null);
     // Nothing in a replay is live: a subagent that was running when the
     // transcript was written is not running now.
-    this.plugin.subagents.orphanRunning();
+    this.plugin.subagents.orphanRunning(this.subagentOwner, { all: true });
+    /* Helpers of an earlier conversation are not news (1.8.0-test.4): they sat as a strip of chips reading "0 s"
+       (their times are the replay's). Their rows in the conversation still open their work. */
+    this.plugin.subagents.retireFinished(this.subagentOwner);
     this.renderChips();
     // The wells exist now, so the stored pins can light their controls.
     this.renderPins();
     // Replies that were new when this chat was opened: the "New" line above the first of them.
     if (this.botId) {
-      const n = this.plugin.bots.takeJustRead(this.botId) || this.plugin.bots.unreadCount(this.botId);
+      const key = this.activityKey ?? this.botId;
+      const n = this.plugin.bots.takeJustRead(key) || this.plugin.bots.unreadCount(key);
       if (n > 0) this.placeNewLineFromEnd(n);
     }
     // Calls since the last message, not yet sent along with one, come last.
@@ -1921,8 +2686,7 @@ export class ChatView extends ItemView {
   /* ----------------------------------------------------------------- pins */
 
   /** The user clicked a well's pin control: pin it, or unpin it. */
-  private togglePinFor(key: string, text: string): void {
-    const index = Number(key);
+  private togglePinFor(key: string, text: string, index: number): void {
     if (!Number.isFinite(index)) return;
     this.pins = togglePin(this.pins, { key, text, index });
     this.renderPins();
@@ -1935,7 +2699,8 @@ export class ChatView extends ItemView {
    */
   private renderPins(): void {
     if (this.pinsEl) {
-      renderPinTray(this.pinsEl, this.pins, {
+      // A message from another bot shows as who sent it and its words, not its wrapping (1.8.0-test.12.1).
+      renderPinTray(this.pinsEl, this.pins.map((p) => ({ ...p, text: pinnedText(p.text) })), {
         open: this.openPins,
         onToggleOpen: (key) => {
           if (this.openPins.has(key)) this.openPins.delete(key);
@@ -1955,13 +2720,26 @@ export class ChatView extends ItemView {
       const key = String(entry.index);
       this.stream?.setPinned(key, isPinned(this.pins, key));
     }
+    // Answers can be pinned too (1.8.0-test.11).
+    for (const key of this.stream?.answerKeys() ?? []) this.stream?.setPinned(key, isPinned(this.pins, key));
     this.app.workspace.requestSaveLayout();
   }
 
   /* -------------------------------------------------------------- context */
 
-  /** The last file leaf, while it is still open. */
+  /**
+   * The file in front: the main area's most recent tab when it shows a file,
+   * else the last file tab this chat saw, while it is still open. Asked fresh
+   * each time (1.5.2, run 3's R3-23: a canvas opened into a tab that was still
+   * loading never reached the remembered leaf, and the chip kept the note
+   * from before).
+   */
   private liveFileLeaf(): WorkspaceLeaf | null {
+    const recent = this.app.workspace.getMostRecentLeaf();
+    if (recent && recent !== this.leaf && recent.view instanceof FileView && recent.view.file && recent.getRoot() === this.app.workspace.rootSplit) {
+      this.lastFileLeaf = recent;
+      return recent;
+    }
     const leaf = this.lastFileLeaf;
     if (!leaf || !(leaf.view instanceof FileView) || leaf.getRoot() !== this.app.workspace.rootSplit) return null;
     return leaf;
@@ -2031,6 +2809,7 @@ export class ChatView extends ItemView {
   private ensureSession(): ProviderSession | null {
     if (this.session) return this.session;
     const settings = this.plugin.settings;
+    const keyEnv = this.plugin.keys.envFor(this.botId, this.provider);
     /* The provider finds its own runtime. The view hands over where to look
        and what the child should inherit; a launch that cannot find the
        executable throws a message the user can act on, shown as an error
@@ -2059,17 +2838,34 @@ export class ChatView extends ItemView {
       // session has connected) is the fact to show in Settings and the chat
       // header - see `provider/claude/authSource.ts`.
       allowEnvApiKey: settings.allowEnvApiKey,
-      ...(this.botContext ? { instructions: this.botContext.instructions } : {}),
+      // How a reply is shown (links, embeds) goes to every session, ahead of a bot's own words.
+      instructions: [REPLY_GUIDE, this.findingGuide(), this.botContext?.instructions, this.botId ? this.plugin.connectors.noteFor(this.botId) : '', this.plugin.keys.noteFor(this.botId, this.provider), reachesOutside(settings) ? SECRET_STOP_RULE : ''].filter(Boolean).join('\n\n'),
+      /* THE BOT'S API KEYS (ICOR-81): the ones it may use, as variables of this chat's own process only. The
+         instructions above name the variables, never a value. */
+      keyEnv,
+      /* FINDABLE BY NAME (1.8.0-test.13, ICOR-37): other Claude sessions on this computer list this one as
+         "<Bot> · <session>" (ListAgents, SendMessage), not as the vault's folder name. */
+      ...(this.bot ? { sessionName: peerSessionName(this.bot.name, this.nested?.name ?? null) } : {}),
       ...(this.botContext?.agents ? { agents: this.botContext.agents } : {}),
-      // The lead also reaches the other bots' own chats (ask_bot, 0.30.0); only the lead, so bots never ask each other in circles.
-      // Every chat may ask for a connector's key with a box (0.42.0).
+      /* Every bot's chat but a group's messages another bot or a nested session (message_bot, 1.8.0-test.10; the lead's
+         ask_bot before). A chat answering a bot's message cannot message on, so bots never ask each other in circles.
+         Every chat may ask for a connector's key with a box (0.42.0). */
       obsidian: {
         ...obsidianBridge(this.app),
-        ...(this.bot?.lead ? { askBot: (name: string, request: string) => this.askOtherBot(name, request) } : {}),
+        ...(this.botId && !this.groupId ? { messageBot: (bot: string, session: string | null, text: string) => this.messageBot(bot, session, text) } : {}),
+        // A bot starts a named nested session of its own (1.8.0-test.3); a group's member session does not.
+        ...(this.botId && !this.groupId ? { startNestedSession: (name: string, brief: string) => this.plugin.startNestedSessionFor(this.botId!, name, brief, this.nested?.name ?? null) } : {}),
         addConnector: (spec: ConnectorRequest) => this.askForConnector(spec),
+        addKey: (spec: KeyRequest) => this.askForKey(spec),
+        // Only the bot changes or clears the goal once it is set, when the person asks (1.8.0-test.7).
+        setSessionGoal: (goal: string | null) => this.setGoalByBot(goal),
       },
-      // Every bot gets every connector (Tom: "their skills and purpose will tell them what they should use").
-      connectors: this.plugin.connectors.servers(),
+      // Only this bot's connectors and the ones every bot may use (1.8.0-test.13, ICOR-38).
+      connectors: this.plugin.connectors.serversFor(this.botId),
+      chrome: this.plugin.settings.chromeInChats,
+      // A browser for Codex and computer use (1.8.0-test.15, ICOR-35): each off until the person turns it on.
+      browser: this.plugin.settings.browserInCodex,
+      computerUse: this.plugin.settings.computerUse,
     };
     const hooks: SessionHooks = {
         onEvent: (event) => this.store.apply(event),
@@ -2091,6 +2887,7 @@ export class ChatView extends ItemView {
     if (!runtime) return null;
     try {
       this.session = runtime.open(config, hooks);
+      this.keySignature = envSignature(keyEnv);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.store.apply({ kind: 'error', message, stream: null });
@@ -2099,7 +2896,104 @@ export class ChatView extends ItemView {
     return this.session;
   }
 
-  private async submit(text: string, attachments: Attachment[] = [], opts: { relayed?: boolean } = {}): Promise<void> {
+  /**
+   * EVERY SEND ENDS IN AN ANSWER OR A VISIBLE ERROR (feedback, 2026-12-01: on the
+   * iPad a message went out and nothing happened, no error). The callers fire
+   * this with `void`, so a throw anywhere below used to vanish: no event, no
+   * error line, the composer stuck, and a relay waiting forever. Now it lands
+   * in the chat as an error, which also settles a waiting relay.
+   */
+  private async submit(text: string, attachments: Attachment[] = [], opts: SubmitOptions = {}): Promise<void> {
+    try {
+      await this.prepareVideos(attachments);
+      await this.submitTurn(text, attachments, opts);
+    } catch (error) {
+      console.warn('[icor-for-life-chat] a send failed', error);
+      this.composer?.setStreaming(false);
+      this.store.apply({ kind: 'error', message: `The message could not be sent: ${error instanceof Error ? error.message : String(error)}`, stream: null });
+    }
+  }
+
+  /* A VIDEO GOES AS WHAT A MODEL READS (1.8.0-test.9): stills, a contact sheet, a transcript, made here on send with
+     the computer's own ffmpeg and whisper. A pasted video's temp file goes once that is done. */
+  private async prepareVideos(attachments: Attachment[]): Promise<void> {
+    const videos = attachments.filter((a) => a.video?.ffmpeg && !a.video.prepared);
+    if (!videos.length) return;
+    this.composer?.setStreaming(true);
+    const notice = new Notice(videos.length === 1 ? 'Turning the video into pictures and words…' : `Turning ${videos.length} videos into pictures and words…`, 0);
+    try {
+      for (const a of videos) {
+        const v = a.video;
+        if (!v?.ffmpeg) continue;
+        v.prepared = await prepareVideo(v.path, v.ffmpeg, v.durationSec, this.plugin.homeDir);
+      }
+    } finally {
+      notice.hide();
+      for (const a of attachments) if (a.video?.temp) removeTempVideo(a.video.path);
+    }
+  }
+
+  /**
+   * A SESSION NAMED BY ITS FIRST MESSAGE (1.8.0-test.27, ICOR-77): a nested session started at once is "New session"
+   * until the person's first message, whose first words become its name, before anything is written under it.
+   */
+  private async nameFromFirstMessage(text: string, opts: SubmitOptions): Promise<void> {
+    if (opts.relayed || !this.botId || !this.nestedId || !this.nested?.autoName) return;
+    const named = await this.plugin.bots.nameNestedFromMessage(this.botId, this.nestedId, text);
+    if (!named) return;
+    this.paintTabHead();
+    (this.leaf as unknown as { updateHeader?: () => void }).updateHeader?.();
+    (this as unknown as { titleEl?: HTMLElement }).titleEl?.setText(this.getDisplayText());
+  }
+
+  private async submitTurn(text: string, attachments: Attachment[], opts: SubmitOptions): Promise<void> {
+    /* A MESSAGE ABOUT PART OF AN ANSWER (1.8.0-test.11): the quotes go first as `> ` lines, the person's words under
+       them. That is what the chat draws, what the note keeps and what a reload reads back; the bot is also told, in a
+       hidden line, that the quote is part of its own answer. */
+    const quoted = opts.quotes?.filter((q) => q.trim()).length ?? 0;
+    if (quoted) {
+      text = joinQuotes(opts.quotes ?? [], text);
+      opts = { ...opts, quotes: [], quoteCount: quoted };
+    }
+    /* A QUESTION IS WAITING: the words in the box are its answer, here and on a
+       phone alike (the card's own answer path reaches the session, or the
+       computer). Pictures can't answer a question, so a message with one goes
+       as a message. */
+    if (!opts.relayed && !opts.phone && !opts.quoteCount && attachments.length === 0 && text.trim() && this.stream?.answerOpenQuestion(text.trim())) {
+      this.composer?.setStreaming(true);
+      return;
+    }
+    /* /goal <words> sets the session's goal, /goal alone clears it (1.8.0-test.3). It stays in the plugin: the AI is
+       told the goal with the next message, not the command. */
+    const goalCmd = !opts.relayed && !opts.quoteCount && attachments.length === 0 ? goalCommand(text) : null;
+    if (goalCmd) {
+      this.composer?.setStreaming(false);
+      const key = this.goalKey;
+      const existing = key ? this.plugin.bots.goal(key) : null;
+      /* SET ONCE, THEN THE BOT'S (1.8.0-test.7, feedback): a goal that is set is
+         changed or cleared by the bot when the person asks it, never by typing
+         /goal again. */
+      if (existing) {
+        const who = this.bot?.name ?? 'the AI';
+        new Notice(`This session already has a goal. Ask ${who} to change or clear it.`);
+        return;
+      }
+      if (!goalCmd.goal) {
+        new Notice('Write the goal after /goal, for example: "/goal a shed plan I can build from".');
+        return;
+      }
+      this.composer?.setText('');
+      if (!(await this.setGoal(goalCmd.goal))) return;
+      /* AND THE WORK STARTS (1.8.0-test.7, feedback): the goal goes to the AI as the
+         person's own message, which the chat shows as theirs. */
+      this.goalOwed = null;
+      await this.nameFromFirstMessage(goalCmd.goal, opts);
+      await this.submitTurn(goalStartMessage(goalCmd.goal), [], opts);
+      return;
+    }
+    // On the phone, the paired computer answers: the message goes there, and its chat comes back here.
+    if (this.mirror && !opts.relayed) return this.submitToComputer(text, attachments);
+    await this.nameFromFirstMessage(text, opts);
     // The conversation goes on: no looking back yet.
     this.clearReflection();
     // The person writes: what was new has been read.
@@ -2107,48 +3001,59 @@ export class ChatView extends ItemView {
       this.newLine?.remove();
       this.newLine = null;
     }
-    /* A MESSAGE THAT NAMES A BOT goes to that bot's own chat, not to this
-       one's session. A message handed over from another chat never routes
-       again: a mention is one hop, asked by the person. */
-    if (!opts.relayed && this.plugin.bots) {
-      const named = botMentionsIn(text, this.plugin.bots.bots).filter((b) => b.id !== this.botId);
-      if (named.length) {
-        this.composer?.setStreaming(false);
-        await this.sendMentions(text, named);
-        return;
-      }
+    /* A MENTION IS A REFERENCE, NOT A SEND (1.8.0-test.10, feedback). A message that names another bot or a nested
+       session with @ goes to this chat like any other; the mention travels with it as a pointer (which bot or
+       session, its name and id), and the bot reaches out itself with message_bot when the person asks it to. */
+    /* The person writes while this chat answers another bot (1.8.0-test.25): their message waits for that side thread
+       to end, so neither is read into the other's answer. */
+    if (!opts.relayed && !opts.phone && this.answeringBot > 0 && this.store.state.status === 'streaming') {
+      this.heldTurns.push(() => void this.submit(text, attachments, opts));
+      new Notice(`${this.bot?.name ?? 'The bot'} is answering another bot. Your message goes as soon as it is done.`);
+      return;
     }
+    const mentioned = !opts.relayed ? this.mentionedIn(text) : [];
     if (this.remoteControlHandedOff) {
       // Two live writers on one session file fork it silently; the terminal's
       // CLI is the only writer while this pane is handed off.
       new Notice('This chat is open in a terminal with Remote Control. Bring it back before sending here.');
       this.composer?.setStreaming(false);
+      if (opts.relayed) this.relayFailed('this chat is open in a terminal with Remote Control');
       return;
     }
+    /* Detection can finish after a restored pane was built: a conversation
+       that has not begun picks its engine again, so a subscription found a
+       moment late still comes first. */
+    if (this.transcript.length === 0 && !this.session && this.ownKeyHistory.length === 0) this.engine = this.preferredEngine();
     /* Read before any of the turn's bookkeeping, and only while the block is
        still owed: once it has travelled, a send never waits on the adapter
        again. Both engines pass through here, so neither needs its own read. */
     if (this.engine === 'own-key') return this.submitOwnKey(text, attachments);
     if (this.botId && !this.session) await this.prepareBot(this.resumeSessionId === null && this.store.state.sessionId === null);
+    // The vault's own words (and its search tools) are read before a session starts, so they reach it (1.5.11).
+    if (!this.session) await this.refreshVaultContext();
     const session = this.ensureSession();
     if (!session) {
       this.composer?.setStreaming(false);
+      // ensureSession put its reason in the chat as an error, which settles a waiting relay.
       return;
     }
     // Read now, not at the last selection change: a canvas selection fires none (0.24.0).
     this.refreshContext();
-    const ctx = this.plugin.settings.contextAwareness && this.contextPinned ? this.context : null;
+    // A message from the phone carries the phone's own open note, not this computer's.
+    /* A MESSAGE FROM ANOTHER BOT (1.8.0-test.25, ICOR-74) is a side thread: it carries no open note of the person's
+       and none of the notes meant for the person's next message. */
+    const fromBot = opts.relayed === true && parseDelivered(text) !== null;
+    const ctx = fromBot ? null : opts.phone ? this.phoneContext(opts.phone.context) : this.plugin.settings.contextAwareness && this.contextPinned ? this.context : null;
     const index = this.turnCounter;
     this.turnCounter += 1;
-    this.transcript.push({ role: 'user', text, index, at: Date.now() });
+    this.transcript.push({ role: 'user', text, index, at: Date.now(), ...(this.nextTurnVia ? { via: this.nextTurnVia } : {}) });
     // Finished subagent chips dismiss on the next send.
-    this.plugin.subagents.retireFinished();
+    this.plugin.subagents.retireFinished(this.subagentOwner);
+    this.work.userSent();
     this.renderChips();
-    const images: TurnImage[] = attachments.map((a) => ({
-      name: a.name,
-      mediaType: a.mediaType,
-      data: a.data,
-    }));
+    // What the chat shows: the pictures, and one still of each video. What the model gets adds the video's stills.
+    const images: TurnImage[] = shownImages(attachments);
+    const video = videoExtras(attachments);
     /* THE MESSAGE'S CONTEXT, assembled once. Groups are re-resolved so the
        count the chip shows is the count the model gets; links in the text
        become note refs; the open note stays first because it always was. */
@@ -2165,7 +3070,7 @@ export class ChatView extends ItemView {
         path: ref.kind === 'note' ? ref.id : null,
       });
     }
-    /* A SEND WHILE A TURN RUNS IS A FOLLOW-UP, never a stop (Tom, 2026-09-04).
+    /* A SEND WHILE A TURN RUNS IS A FOLLOW-UP, never a stop (feedback, 2026-09-04).
        The CLI queues it and answers it as the next turn, so it enters the
        stream now, marked QUEUED, and the mark leaves when its turn begins. */
     const queued = this.store.state.status === 'streaming';
@@ -2179,15 +3084,23 @@ export class ChatView extends ItemView {
       contexts,
       queued,
       key: String(index),
+      ...this.takeVia(),
       stream: null,
     });
     /* The first prompt of a fresh conversation is pinned on send. The pin
        carries the words as typed, never the preamble the model receives: the
        tray answers "what did I ask", and the open note was not asked. */
-    this.pins = pinFirstPrompt(this.pins, { key: String(index), text, index });
+    if (!fromBot) this.pins = pinFirstPrompt(this.pins, { key: String(index), text, index });
     this.renderPins();
     this.refreshContext();
-    let outgoing = this.takeMentionNotes(withContext(text, ctx, refs));
+    let outgoing = fromBot ? this.takeHandover(text) : this.takeHandover(this.takeMentionNotes(withContext(text, ctx, refs)));
+    if (mentioned.length) outgoing = `${outgoing}\n\n${wrapHidden(mentionNote(mentioned))}`;
+    // The person writes after this bot answered another bot: that side thread was not theirs (1.8.0-test.25).
+    if (!opts.relayed && this.sideThreads.length) {
+      outgoing = `${outgoing}\n\n${wrapHidden(sideThreadNote(this.sideThreads))}`;
+      this.sideThreads = [];
+    }
+    if (opts.quoteCount) outgoing = `${outgoing}\n\n${wrapHidden(quoteNote(opts.quoteCount, this.bot?.name ?? null))}`;
     // Calls since the last message go along with this one: the bot learns of them, and a replay draws them here.
     if (this.botId) {
       const calls = this.plugin.bots.callsFor(this.botId);
@@ -2196,11 +3109,13 @@ export class ChatView extends ItemView {
         void this.plugin.bots.takeCalls(this.botId);
       }
     }
+    if (video.note) outgoing = `${outgoing}\n\n${video.note}`;
+    const modelImages = [...modelPictures(attachments), ...video.images];
     if (this.botPreambleOwed && this.botContext) {
       this.botPreambleOwed = false;
-      session.send(firstMessagePreamble(this.botContext.instructions, outgoing), images);
+      session.send(firstMessagePreamble(this.botContext.instructions, outgoing), modelImages, { key: String(index) });
     } else {
-      session.send(outgoing, images);
+      session.send(outgoing, modelImages, { key: String(index) });
     }
     this.scrollToBottom();
   }
@@ -2216,16 +3131,13 @@ export class ChatView extends ItemView {
    * worse than two short ones.
    */
   private async submitOwnKey(text: string, attachments: Attachment[]): Promise<void> {
-    if (attachments.length > 0) {
-      // The own-key engine's own message shape (`EngineContentPart`) has no
-      // image block at all - not a mobile-only limit, true on every
-      // platform this engine runs on today (spec §6).
-      new Notice('Images are not supported yet with your own API key.');
-    }
+    // Pictures travel as image blocks (1.0.4); before that they were dropped with a notice.
+    const images: TurnImage[] = shownImages(attachments);
+    const video = videoExtras(attachments);
     const ctx = this.plugin.settings.contextAwareness && this.contextPinned ? this.context : null;
     const index = this.turnCounter;
     this.turnCounter += 1;
-    this.transcript.push({ role: 'user', text, index, at: Date.now() });
+    this.transcript.push({ role: 'user', text, index, at: Date.now(), ...(this.nextTurnVia ? { via: this.nextTurnVia } : {}) });
     const refs = [...this.refs.map((r) => this.refreshRef(r)), ...this.linkedRefs(text)];
     this.refs = [];
     const contexts: TurnContext[] = [];
@@ -2249,10 +3161,11 @@ export class ChatView extends ItemView {
       text,
       contextNote: ctx ? ctx.basename : null,
       contextPath: ctx ? ctx.path : null,
-      images: [],
+      images,
       contexts,
       queued,
       key: String(index),
+      ...this.takeVia(),
       stream: null,
     });
     this.pins = pinFirstPrompt(this.pins, { key: String(index), text, index });
@@ -2260,16 +3173,22 @@ export class ChatView extends ItemView {
     this.refreshContext();
     this.scrollToBottom();
 
-    const prompt = this.takeMentionNotes(withContext(text, ctx, refs));
-    this.ownKeyChain = this.ownKeyChain.then(() => {
-      return this.runOwnKeyTurnNow(prompt);
+    const typed = this.takeHandover(this.takeMentionNotes(withContext(text, ctx, refs)));
+    const prompt = video.note ? `${typed}\n\n${video.note}` : typed;
+    const modelImages = [...modelPictures(attachments), ...video.images];
+    /* A turn that failed must not stop the ones after it: a rejected chain
+       skips every later `.then`, and each send after the first failure did
+       nothing at all. The failure itself is shown by `submit`. */
+    const turn = this.ownKeyChain.then(() => {
+      return this.runOwnKeyTurnNow(prompt, modelImages);
     });
-    await this.ownKeyChain;
+    this.ownKeyChain = turn.catch(() => undefined);
+    await turn;
   }
 
   /** One own-key model-API round trip (`runOwnKeyTurn`'s whole tool loop),
    * chained by `submitOwnKey` so two sends never race the same history. */
-  private async runOwnKeyTurnNow(prompt: string): Promise<void> {
+  private async runOwnKeyTurnNow(prompt: string, images: TurnImage[] = []): Promise<void> {
     const settings = loadOwnKeySettings(this.app);
     /* The key comes from the ONE backend the member chose (secrets.ts):
      * Obsidian's keychain, or the env file in the vault. Never the other
@@ -2290,18 +3209,34 @@ export class ChatView extends ItemView {
       return;
     }
     if (!apiKey) {
-      this.store.apply({ kind: 'error', message: missingKeyMessage(settings.provider, backend), stream: null });
+      const message = missingKeyMessage(settings.provider, backend);
+      this.store.apply({ kind: 'error', message, stream: null });
+      this.showKeyCard(message);
       return;
     }
+    this.keyCard?.remove();
+    this.keyCard = null;
     const provider = createModelProvider(settings.provider, apiKey, resolveTransports());
     const model = settings.model.trim() || DEFAULT_MODEL_FOR[settings.provider];
+    /* THE SPENDING LIMITS, before anything is sent (usage/limits.ts). */
+    const limits: SpendLimits = { dailyUsd: settings.dailyLimitUsd, monthlyUsd: settings.monthlyLimitUsd };
+    const spend = spendFrom(await this.plugin.usage.rows());
+    const verdict = checkLimits(spend, limits);
+    if (!verdict.ok) {
+      this.store.apply({ kind: 'error', message: verdict.message, stream: null });
+      return;
+    }
+    if (limitsOn(limits) && settings.provider === 'anthropic' && estimateAnthropicCost(model, 0, 0, 0) === null) {
+      this.store.apply({ kind: 'error', message: unpricedModelMessage(model), stream: null });
+      return;
+    }
     /* THE VAULT'S OWN WORDS are this engine's whole system prompt, re-read
      * before every turn so an edit to AGENTS.md or a skill counts at once.
      * The Claude Code and Codex engines read the same files themselves from
      * their working directory; this engine has no runtime underneath it, so
      * the plugin hands them over (`src/vault/vaultContext.ts`). */
     await this.refreshVaultContext();
-    let system = vaultSystemPrompt(this.vaultContext, MOBILE_TOOLS.map((tool) => tool.name));
+    let system = `${vaultSystemPrompt(this.vaultContext, MOBILE_TOOLS.map((tool) => tool.name))}\n\n${REPLY_GUIDE}`;
     if (this.botId) {
       if (!this.botContext) await this.prepareBot(this.ownKeyHistory.length === 0);
       if (this.botContext) system = `${system}\n\n${this.botContext.instructions}`;
@@ -2325,17 +3260,67 @@ export class ChatView extends ItemView {
           system,
           model,
           maxTokens: settings.maxTokens,
+          images: images.map((i) => ({ mediaType: i.mediaType, data: i.data })),
+          budgetUsd: verdict.leftUsd,
         },
         hooks,
         this.ownKeyWriteGate,
         controller.signal,
       );
       this.ownKeyHistory = result.history;
-      this.stream?.appendOwnKeyCostLine(result.cost.estimatedUsd);
+      // What this reply cost, and where today and the month stand against the limits.
+      const spent = result.cost.estimatedUsd ?? 0;
+      const after = { ...spend, today: spend.today + spent, month: spend.month + spent };
+      this.stream?.appendOwnKeyCostLine(result.cost.estimatedUsd, spendLine(after, limits), () => this.plugin.showUsage());
       this.recordUsage(result.cost.inputTokens, result.cost.outputTokens, 0, result.cost.estimatedUsd, typeof model === 'string' ? model : null);
     } finally {
       if (this.ownKeyAbort === controller) this.ownKeyAbort = null;
+      this.composer?.setStreaming(false);
     }
+  }
+
+  /** Why the own-key engine cannot answer on this device, or null when a key is there. */
+  private async ownKeyProblem(): Promise<string | null> {
+    const settings = loadOwnKeySettings(this.app);
+    const hosts = { store: secretStorageOf(this.app), env: this.app.vault.adapter, envFilePath: settings.envFilePath };
+    const backend: SecretsBackend = effectiveBackend(settings.secretsBackend, hosts.store);
+    try {
+      return (await readProviderKey(hosts, backend, settings.provider)) ? null : missingKeyMessage(settings.provider, backend);
+    } catch (error) {
+      return `Could not read the API key from ${BACKEND_LABEL[backend]}: ${error instanceof Error ? error.message : 'unknown error'}`;
+    }
+  }
+
+  /** The card that says this chat needs a key, and opens the settings where it goes. One at a time. */
+  private keyCard: HTMLElement | null = null;
+
+  private showKeyCard(message: string): void {
+    this.keyCard?.remove();
+    const card = this.stream?.block('aic-keybox') ?? this.contentEl.createDiv({ cls: 'aic-keybox' });
+    this.keyCard = card;
+    const head = card.createDiv({ cls: 'aic-keybox__head' });
+    setIcon(head.createSpan({ cls: 'aic-keybox__icon' }), 'key-round');
+    if (!Platform.isDesktopApp) {
+      // On a phone the first way in is the person's own computer, on their own plan; a key is the second.
+      head.createSpan({ cls: 'aic-keybox__title', text: 'Pair this phone with your computer' });
+      card.createDiv({ cls: 'aic-keybox__where', text: 'Your bots answer here from your computer, on your own plan. On your computer, in the ICOR Agents settings under Phone: turn on Let my phone reach this computer, press Show the code, and scan it with this phone\'s camera.' });
+      card.createDiv({ cls: 'aic-keybox__note', text: `Or answer here with your own API key: ${message}` });
+    } else {
+      head.createSpan({ cls: 'aic-keybox__title', text: 'This chat needs an API key' });
+      card.createDiv({ cls: 'aic-keybox__where', text: message });
+      card.createDiv({ cls: 'aic-keybox__note', text: 'Without one, nothing can answer here.' });
+    }
+    const row = card.createDiv({ cls: 'aic-keybox__row' });
+    const open = row.createEl('button', { cls: 'ik-btn ik-btn--sm', text: 'Open settings' });
+    open.addEventListener('click', () => this.openOwnSettings());
+    this.scrollToBottom();
+  }
+
+  private openOwnSettings(): void {
+    const setting = (this.app as unknown as { setting?: { open(): void; openTabById(id: string): void } }).setting;
+    if (!setting) return;
+    setting.open();
+    setting.openTabById(this.plugin.manifest.id);
   }
 
   /** Stop the turn that runs here (a Stop on an ask_bot card in the lead's chat). */
@@ -2343,7 +3328,18 @@ export class ChatView extends ItemView {
     void this.stop();
   }
 
+  /** The person pressed Stop (or Escape) in this turn (1.8.0-test.18): its end reads "Stopped by you", not an error. */
+  private stopRequested = false;
+
   private async stop(): Promise<void> {
+    if (this.isBusy) {
+      this.stopRequested = true;
+      this.stream?.markStopRequested();
+    }
+    if (this.mirror) {
+      await this.mirror.stop().catch(() => undefined);
+      return;
+    }
     if (this.engine === 'own-key') {
       this.ownKeyAbort?.abort();
       return;
@@ -2391,22 +3387,220 @@ export class ChatView extends ItemView {
     // With no session this is the whole job: the pick is stored and the
     // session launches with it as its model flag.
     this.chosenModel = model;
+    this.plugin.rememberModel(this.provider, model);
     await this.session?.setModel(model);
   }
 
   private changeEffort(effort: EffortName): void {
-    // Effort is a launch option; it applies to the next session in this tab.
+    // Effort is a launch option. A running conversation is resumed with it (1.8.0-test.3): the same session, its history kept, from the next message.
     this.plugin.settings.effort = effort;
     void this.plugin.saveSettings();
+    const id = this.store.state.sessionId;
+    if (this.session && id && this.store.state.status !== 'streaming') {
+      this.session.dispose();
+      this.session = null;
+      this.resumeSessionId = id;
+    }
+  }
+
+  /* ------------------------------------- no helper reported that did not run */
+
+  /** A helper really started in the turn now running. */
+  private turnSpawned = false;
+
+  /**
+   * THE PLUGIN'S OWN GUARD (1.8.0-test.4). A bot on Codex ran a shell command
+   * and answered "The helper named two tools …". When an answer says a helper
+   * or subagent ran and none started in that turn, a quiet line under it says
+   * so; the plugin knows, because a real helper always opens with an event.
+   */
+  private guardHelperClaims(event: ChatEvent): void {
+    if (event.stream !== null) return;
+    if (event.kind === 'user-turn') this.turnSpawned = false;
+    if (event.kind === 'subagent-start' || event.kind === 'subagent-resume' || event.kind === 'subagent-message') this.turnSpawned = true;
+    if (event.kind !== 'turn-end' || this.turnSpawned) return;
+    /* Only this turn's words, and not where a helper of this chat ran before: "the helper counted 60" about an
+       earlier helper is true (1.8.0-test.5: the note stood under such an answer). */
+    const lastUser = this.transcript.map((t) => t.role).lastIndexOf('user');
+    const said = this.transcript.slice(lastUser + 1).filter((t) => t.role === 'assistant').map((t) => t.text).join('\n');
+    const helpedBefore = this.plugin.subagents.all().some((t) => t.owner === this.subagentOwner)
+      || this.transcript.slice(0, lastUser).some((t) => t.role === 'assistant' && claimsHelper(t.text));
+    if (!helpedBefore && claimsHelper(said)) this.stream?.note('No helper was started in this turn: this answer came from the bot itself.');
+  }
+
+  /* ------------------------------------------------- switching the AI app */
+
+  /** The conversation so far, for the next app to read with the next message. Null when there is nothing to hand over. */
+  private handoverOwed: string | null = null;
+  /** An app picked while an answer is being written: it takes over when the turn ends. */
+  private switchAfterTurn: ProviderId | null = null;
+
+  /**
+   * ANOTHER AI APP TAKES OVER THIS CONVERSATION (1.8.0-test.3). A session
+   * belongs to the app that made it, so the new app starts its own session
+   * and reads what was said so far (this chat's own transcript, the last part
+   * when it is long) with the next message; the bot's note, memory and skills
+   * come as always. A quiet line in the chat and in the conversation note marks
+   * the switch. While an answer is being written, it waits for the turn's end.
+   */
+  switchProvider(provider: ProviderId): void {
+    if (provider === this.provider) return;
+    if (this.store.state.status === 'streaming') {
+      /* AN ANSWER IS BEING WRITTEN (1.8.0-test.4): the person chooses. "Stop and switch" ends the answer now and
+         switches; "Switch when done" waits for its end. */
+      this.switchAfterTurn = provider;
+      const card = this.stream?.block('aic-switch-card');
+      if (card) {
+        card.createSpan({ cls: 'aic-switch-card__text', text: `Switch to ${providerName(provider)}?` });
+        const now = card.createEl('button', { cls: 'ik-btn ik-btn--sm', type: 'button', text: 'Stop and switch' });
+        const later = card.createEl('button', { cls: 'ik-btn ik-btn--sm aic-switch-card__later', type: 'button', text: 'Switch when done' });
+        now.addEventListener('click', () => {
+          card.remove();
+          this.stopTurn();
+        });
+        later.addEventListener('click', () => {
+          card.empty();
+          card.createSpan({ cls: 'aic-switch-card__text', text: `Switching to ${providerName(provider)} when this answer is done.` });
+        });
+        this.scrollToBottom();
+      }
+      return;
+    }
+    const was = this.liveModel;
+    const from = `${providerName(this.provider)}${was && was !== 'default' ? ` (${this.plugin.modelLabel(this.provider, was)})` : ''}`;
+    const turns = this.transcript.filter((t) => t.text.trim());
+    this.session?.dispose();
+    this.session = null;
+    this.resumeSessionId = null;
+    this.store.state = { ...this.store.state, sessionId: null };
+    this.provider = provider;
+    this.chosenModel = null;
+    this.composer?.setProvider(provider);
+    this.paintProviderLogo();
+    this.sessionCommands = [];
+    this.refreshSlashCommands();
+    if (turns.length) {
+      let text = turns.map((t) => `${t.role === 'user' ? 'You' : (this.bot?.name ?? 'The assistant')}: ${stripHidden(t.text).trim()}`).join('\n\n');
+      if (text.length > HANDOVER_CHARS) text = `(the earlier part is left out)\n\n${text.slice(text.length - HANDOVER_CHARS)}`;
+      // Wrapped, so a replay of the new app's session never shows it as the person's words (1.8.0-test.5).
+      this.handoverOwed = wrapHidden(
+        `This conversation ran on ${from} until now and continues here on ${providerName(provider)}. What was said so far, so you carry on from it ` +
+        `(only the words travelled: tool results, reasoning and pictures did not):\n\n---\n${text}\n---`,
+      );
+    }
+    const modelName = this.plugin.modelNameFor(provider);
+    const line = `Switched to ${providerName(provider)}${modelName ? ` · ${modelName}` : ''}`;
+    this.stream?.note(line);
+    const bot = this.bot;
+    const nested = this.nested;
+    if (bot && nested) void this.plugin.bots.appendNestedLine(bot, nested, `> ${line} · ${hhmm(Date.now())}\n`, provider);
+    else if (bot && !this.nestedId) void this.plugin.bots.appendBlock(bot, `> ${line} · ${hhmm(Date.now())}\n`, Date.now(), provider);
+    if (bot) void this.prepareBot(false);
+  }
+
+  /** The conversation so far, ahead of the first message to a new app; and the session's goal, once after it changes. */
+  private takeHandover(prompt: string): string {
+    let out = prompt;
+    if (this.goalOwed) {
+      out = `${this.goalOwed}\n\n${out}`;
+      this.goalOwed = null;
+    }
+    const h = this.handoverOwed;
+    if (!h) return out;
+    this.handoverOwed = null;
+    return `${h}\n\n${out}`;
+  }
+
+  /* --------------------------------------------- the session's goal (/goal) */
+
+  /** What the AI hears with the next message after the goal changed. */
+  private goalOwed: string | null = null;
+  private goalEl: HTMLElement | null = null;
+
+  /** The key the goal is kept under: the bot, `<bot>#<session>`, or this chat's own session id for a plain chat. */
+  private get goalKey(): string | null {
+    return this.activityKey ?? (this.store.state.sessionId ? `chat:${this.store.state.sessionId}` : null);
+  }
+
+  /** Set or clear the session's goal: pinned on top in gold, kept with the session, told to the AI with the next message. */
+  async setGoal(goal: string | null): Promise<boolean> {
+    const key = this.goalKey;
+    if (!key) {
+      new Notice('Send a first message, then set the goal of this conversation.');
+      return false;
+    }
+    await this.plugin.bots.setGoal(key, goal);
+    this.goalOwed = wrapHidden(goal ? `The person set the goal of this session: "${goal}". Keep to it and say when the work is done.` : 'The person cleared the goal of this session.');
+    this.paintGoal();
+    return true;
+  }
+
+  /** The bot's set_session_goal tool: the goal changed or cleared because the person asked; the result is what it is now. */
+  private async setGoalByBot(goal: string | null): Promise<string> {
+    const key = this.goalKey;
+    if (!key) return 'Nothing changed: this conversation has no session yet.';
+    await this.plugin.bots.setGoal(key, goal);
+    this.paintGoal();
+    return goal ? `The goal of this session is now: ${goal}` : 'The goal of this session is cleared.';
+  }
+
+  /** The goal bar on top of the session, and the gold mark in the tab's header. */
+  private paintGoal(): void {
+    // The session's key may be known now: its Running row with it (restored after a reload).
+    this.renderRunning();
+    const key = this.goalKey;
+    const goal = key ? this.plugin.bots.goal(key) : null;
+    const root = this.contentEl.querySelector<HTMLElement>('.aic-root') ?? this.contentEl;
+    if (!goal) {
+      this.goalEl?.remove();
+      this.goalEl = null;
+    } else {
+      if (!this.goalEl) {
+        this.goalEl = root.ownerDocument.createElement('div');
+        this.goalEl.className = 'aic-goal';
+        // Above the Running row (1.8.0-test.17), which is above the pins.
+        const pins = root.querySelector(':scope > .aic-running') ?? root.querySelector(':scope > .aic-pins');
+        if (pins) pins.before(this.goalEl);
+        else root.prepend(this.goalEl);
+      }
+      const el = this.goalEl;
+      el.empty();
+      setIcon(el.createSpan({ cls: 'aic-goal__icon' }), 'target');
+      /* Two lines, then "…"; a click opens the whole goal to read (1.8.0-test.7).
+         It is not edited here: the bot changes or clears it when asked. */
+      const text = el.createEl('button', { cls: 'aic-goal__text', type: 'button', text: goal });
+      text.setAttr('aria-label', `Goal: ${goal}. Read it in full`);
+      setTooltip(text, 'The goal of this session. Click to read it in full.');
+      text.addEventListener('click', () => new GoalModal(this.app, goal, this.bot?.name ?? null).open());
+    }
+    if (this.tabHead) {
+      this.tabHead.el.querySelector('.aic-tabhead__goal')?.remove();
+      if (goal) {
+        const mark = this.tabHead.el.createSpan({ cls: 'aic-tabhead__goal' });
+        setIcon(mark, 'target');
+        setTooltip(mark, `Goal: ${goal}`);
+        mark.setAttr('aria-label', `Goal: ${goal}`);
+      }
+    }
   }
 
   /* ------------------------------------------------------------ rendering */
 
   private onEvent(event: ChatEvent): void {
+    // When it came (1.8.0-test.21, ICOR-68): a step's time is from its call to its result, also drawn again later.
+    if (typeof event.seen !== 'number') event.seen = Date.now();
+    if (this.mirror) {
+      this.onMirrorEvent(event);
+      return;
+    }
+    this.guardHelperClaims(event);
     this.events.push(event);
+    for (const fn of [...this.mirrorListeners]) fn();
     this.routeSubagent(event);
-    // The assistant's own words enter the transcript before the block renders.
-    if (event.kind === 'text-final' && event.stream === null && event.text.trim()) {
+    // The Running row: what runs in the background, from the live session only (a replay is history).
+    this.work.apply(event);
+    // The assistant's own words enter the transcript before the block renders. A no-op wake-up is not words (ICOR-57).
+    if (event.kind === 'text-final' && event.stream === null && isShownReply(event.text)) {
       this.transcript.push({
         role: 'assistant',
         text: event.text,
@@ -2415,6 +3609,15 @@ export class ChatView extends ItemView {
       });
     }
     if (event.stream === null) this.stream?.apply(event);
+    // The bot's reply is shown: finished chips have been seen with it and leave the row.
+    if (event.kind === 'text-final' && event.stream === null && isShownReply(event.text)) this.work.replyShown();
+    /* NOT SIGNED IN (1.3.0, F9): the turn's own words say so; the setup card
+       comes back at its sign-in step, under the message that failed. */
+    if (event.stream === null && ((event.kind === 'error' && isSignInError(event.message)) || (event.kind === 'turn-end' && event.isError && isSignInError(event.text)))) {
+      this.signInNeeded = true;
+      this.plugin.signInFailed = true;
+      this.paintSetup();
+    } else if (event.stream === null && event.kind === 'turn-end' && !event.isError) this.plugin.signInFailed = false;
     if (event.kind === 'user-turn') this.composer?.setStreaming(true);
     if (event.kind === 'session' && event.stream === null && event.mcpServers?.length) this.plugin.connectors.noteSeen(event.mcpServers);
     if (event.kind === 'turn-end' && event.stream === null) this.recordUsage(event.usage.inputTokens, event.usage.outputTokens, event.usage.cacheReadTokens, event.usage.costUsd);
@@ -2478,14 +3681,30 @@ export class ChatView extends ItemView {
     if (event.kind === 'session' && event.sessionId && !this.sessionIds.includes(event.sessionId)) {
       this.sessionIds.push(event.sessionId);
     }
+    if ((event.kind === 'turn-end' || event.kind === 'aborted' || event.kind === 'error') && event.stream === null && this.switchAfterTurn) {
+      // An app picked while the answer was being written takes over now that it is done.
+      const next = this.switchAfterTurn;
+      this.switchAfterTurn = null;
+      window.setTimeout(() => this.switchProvider(next), 0);
+    }
+    if (event.kind === 'turn-end' && event.stream === null && this.session) {
+      // A key saved or changed during the turn: the session takes it now that the turn is over (ICOR-81).
+      window.setTimeout(() => {
+        if (!this.isBusy && this.session) this.refreshKeys();
+      }, 0);
+    }
     if (event.kind === 'turn-end' || event.kind === 'aborted' || event.kind === 'error') {
-      this.plugin.subagents.orphanRunning();
+      // A subagent in the background outlives the turn; an error ends the session, and with it everything it ran.
+      this.plugin.subagents.orphanRunning(this.subagentOwner, { all: event.kind === 'error' });
       this.renderChips();
       void this.archive();
     }
     this.trackBot(event);
+    this.maybeRelease(event);
     this.statusline?.render(this.store.state);
-    this.scrollToBottom();
+    // A message just sent: the view goes to it, wherever it was scrolled.
+    if (event.kind === 'user-turn') this.scrollToEnd();
+    else this.scrollToBottom();
   }
 
   /* ----------------------------------------------------------------- bots */
@@ -2496,7 +3715,8 @@ export class ChatView extends ItemView {
     if (!bot) return;
     const registry = this.plugin.bots;
     const memory = await registry.readMemory(bot);
-    const recent = fresh ? await registry.readRecent(bot, RECENT_CAP) : '';
+    const nested = this.nested;
+    const recent = fresh ? (nested ? await registry.readNestedRecent(bot, nested, RECENT_CAP) : await registry.readRecent(bot, RECENT_CAP)) : '';
     // Its assigned skills, whole (the vault's list may not be read yet when a bot tab opens).
     const skills: Array<{ name: string; path: string; text: string }> = [];
     if (bot.skills.length) {
@@ -2509,7 +3729,16 @@ export class ChatView extends ItemView {
         }
       }
     }
-    const instructions = botInstructions({ bot, memory, recent, others: registry.bots.filter((b) => b.id !== bot.id), conversations: this.plugin.archiveFolder(), skills });
+    const instructions = botInstructions({
+      bot, memory, recent, others: registry.bots.filter((b) => b.id !== bot.id), conversations: this.plugin.archiveFolder(), skills,
+      // What this chat really can do (1.8.0-test.3): a bot never claims a session or a helper it has no tool for.
+      session: nested ? { name: nested.name, group: nested.group ? registry.group(nested.group)?.name ?? null : null } : null,
+      canStartSessions: can(this.engine === 'own-key' ? 'own-key' : this.provider, 'bot starts a nested session') && !nested?.group,
+      nestedSessions: registry.nestedOf(bot.id).map((n) => n.name),
+      canStartHelpers: can(this.engine === 'own-key' ? 'own-key' : this.provider, 'subagents'),
+      canMessageBots: this.engine !== 'own-key' && !nested?.group,
+      sessionsByBot: Object.fromEntries(registry.bots.map((b) => [b.id, registry.nestedOf(b.id).filter((n) => !n.group).map((n) => n.name)])),
+    });
     const agents = bot.lead && this.engine !== 'own-key' && this.provider === 'claude' ? leadAgents(bot, registry.bots) : null;
     this.botContext = { instructions, agents };
     // Codex takes a bot's words as developer instructions since 0.44.0, so nothing goes in front of the first message any more.
@@ -2518,11 +3747,15 @@ export class ChatView extends ItemView {
 
   /** What the bot is doing, for the Bots tab and its face here; its words, into its notes. */
   private trackBot(event: ChatEvent): void {
-    const id = this.botId;
-    if (!id) return;
+    const id = this.activityKey;
+    if (!id || !this.botId) return;
     const registry = this.plugin.bots;
     if (event.kind === 'session' && event.sessionId && this.engine !== 'own-key') {
-      void registry.rememberSession(id, { provider: this.provider, sessionId: event.sessionId });
+      // A nested session keeps its own SDK session in the plugin's record; the bot's main session is never touched by it.
+      if (this.nestedId) void registry.rememberNested(this.botId, this.nestedId, { provider: this.provider, sessionId: event.sessionId });
+      else void registry.rememberSession(id, { provider: this.provider, sessionId: event.sessionId });
+      // The tab keeps the session it now runs (after a switch of the AI too), so a restart reopens this one.
+      this.app.workspace.requestSaveLayout();
     }
     if (event.stream !== null) return;
     switch (event.kind) {
@@ -2535,6 +3768,7 @@ export class ChatView extends ItemView {
         break;
       case 'user-turn':
       case 'text-open':
+        if (event.kind === 'user-turn') this.stopRequested = false;
         // Its own words: the face comes home.
         registry.setActivity(id, { state: 'work', subject: null });
         break;
@@ -2543,13 +3777,18 @@ export class ChatView extends ItemView {
         break;
       case 'tool-approval':
         registry.setActivity(id, { state: 'need', reason: event.purpose || event.name });
+        // No tab shows it: said in a notice too, and nothing is approved until the person opens it.
+        if (this.parked) new Notice(`${this.bot?.name ?? 'A bot'}${this.nested ? ` (${this.nested.name})` : ''} is waiting for you: ${event.purpose || event.name}. Open it from the Bots list.`);
         this.notifyAboutBot('need', `Needs your OK: ${event.purpose || event.name}`);
         this.voiceNeedsYou(event.purpose || event.name);
+        this.showRelayAsk();
         break;
       case 'tool-question':
         registry.setActivity(id, { state: 'need', reason: 'A question for you' });
+        if (this.parked) new Notice(`${this.bot?.name ?? 'A bot'}${this.nested ? ` (${this.nested.name})` : ''} has a question for you. Open it from the Bots list.`);
         this.notifyAboutBot('need', 'Has a question for you');
         this.voiceNeedsYou('a question');
+        this.showRelayAsk();
         break;
       case 'turn-end':
       case 'aborted':
@@ -2562,24 +3801,33 @@ export class ChatView extends ItemView {
             this.noteUnseenTurn();
             this.notifyAboutBot('done', event.kind === 'turn-end' ? event.text : '');
           }
-          registry.setActivity(id, { state: 'idle' }, unseen);
+          // How it ended, for the rows and the tab (1.8.0-test.18): stopped by the person, an error, or nothing to say.
+          // A turn the person stopped often ends as an error on the wire (the CLI's "interrupted"): it reads stopped.
+          const outcome = event.kind === 'aborted' || this.stopRequested ? 'stopped' : event.isError ? 'failed' : null;
+          this.stopRequested = false;
+          registry.setActivity(id, { state: 'idle', outcome }, unseen);
         }
         void this.logBotTurns();
         this.scheduleReflection();
         this.voiceAnswered();
         this.relayAnswered();
+        this.turnToken += 1;
+        window.setTimeout(() => this.releaseHeldTurn(), 0);
         break;
       case 'error':
-        registry.setActivity(id, { state: 'sad', reason: 'Something went wrong' });
+        registry.setActivity(id, { state: 'sad', reason: event.message || 'Something went wrong', outcome: 'failed' });
         void this.logBotTurns();
         this.voiceAnswered(event.message);
-        this.relayAnswered();
+        this.relayFailed(event.message);
+        this.turnToken += 1;
+        window.setTimeout(() => this.releaseHeldTurn(), 0);
         break;
       default:
         return;
     }
     const now = registry.activity.get(id);
     this.botFace?.setState(now?.state ?? 'idle');
+    this.tabHead?.face?.setState(now?.state ?? 'idle');
     this.botFace?.setSubject(now?.state === 'work' ? (now.subject ?? null) : null);
     if (this.call) this.callFace?.setSubject(now?.state === 'work' ? (now.subject ?? null) : null);
   }
@@ -2650,17 +3898,22 @@ export class ChatView extends ItemView {
     const fresh = this.transcript.slice(this.botLogged);
     if (fresh.length === 0) return;
     this.botLogged = this.transcript.length;
-    const turns: LoggedTurn[] = fresh.map((t) => ({ role: t.role, text: t.text, at: t.at }));
-    // What it read or changed on the way, as links under its answer.
-    const worked = touchedPaths(this.events.slice(this.botEventsLogged), this.plugin.vaultPath, [bot.file, bot.memoryFile])
-      .filter((p) => !p.startsWith(`${this.plugin.archiveFolder()}/`))
-      .map((p) => this.plugin.bots.linkTo(p))
-      .filter((l): l is string => !!l);
+    const turns: LoggedTurn[] = fresh.map((t) => ({ role: t.role, text: t.text, at: t.at, ...(t.via ? { via: t.via } : {}) }));
+    // What it changed and what it only read on the way, as links under its answer (1.4.3).
+    const worked = this.workedOn(this.events.slice(this.botEventsLogged), [bot.file, bot.memoryFile]);
     this.botEventsLogged = this.events.length;
     const last = [...turns].reverse().find((t) => t.role === 'assistant');
-    if (last && worked.length) last.touched = worked;
+    // The side threads this turn sent, folded, before its answer (1.8.0-test.25); with no answer to carry them, on their own.
+    const threads = this.pendingThreadNotes;
+    this.pendingThreadNotes = [];
+    if (last && threads.length) last.threads = threads;
+    else for (const c of threads) void this.noteExchange(c);
+    if (last && worked.changed.length) last.changed = worked.changed;
+    if (last && worked.read.length) last.read = worked.read;
     try {
-      await this.plugin.bots.appendConversation(bot, turns, this.engine === 'own-key' ? 'own-key' : this.provider);
+      const nested = this.nested;
+      if (nested) await this.plugin.bots.appendNestedConversation(bot, nested, turns, this.engine === 'own-key' ? 'own-key' : this.provider);
+      else if (!this.nestedId) await this.plugin.bots.appendConversation(bot, turns, this.engine === 'own-key' ? 'own-key' : this.provider);
     } catch (error) {
       new Notice(`Could not save ${bot.name}'s conversation: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -2668,15 +3921,40 @@ export class ChatView extends ItemView {
 
   /* -------------------------------------------------------------- mentions */
 
-  /** The bots `@` can name in this tab: every bot but this tab's own. */
+  /** The bots and nested sessions `@` can name in this tab: every bot but this tab's own, and every nested session but this one. */
   private paintMentionBots(): void {
-    const bots = this.plugin.bots?.bots ?? [];
-    this.composer?.setMentionBots(
-      bots.filter((b) => !b.hidden && b.id !== this.botId).map((b) => ({ name: b.name, description: b.description, ref: botRef(b.name) })),
-    );
+    const registry = this.plugin.bots;
+    if (!registry) return;
+    const self = this.selfParty();
+    const items: Array<{ name: string; description: string; ref: string; session?: boolean }> = [];
+    for (const b of registry.bots) {
+      if (b.hidden) continue;
+      if (b.id !== this.botId || (self && self.session)) items.push({ name: b.name, description: b.id === this.botId ? 'Your main chat' : b.description, ref: refFor(b.name) });
+    }
+    for (const b of registry.bots) {
+      if (b.hidden) continue;
+      for (const n of registry.nestedOf(b.id)) {
+        if (n.group || (self && sameParty(self, { bot: b.id, session: n.id }))) continue;
+        const label = sessionLabel(b, n);
+        items.push({ name: label, description: '', ref: refFor(label), session: true });
+      }
+    }
+    this.composer?.setMentionBots(items);
   }
 
-  /** What mentioned bots answered, ahead of the next message to this tab's bot. */
+  /** This chat as one side of a message between bots: its bot, and its nested session if it is one. Null in a plain chat. */
+  private selfParty(): Party | null {
+    return this.botId ? { bot: this.botId, session: this.nested?.id ?? null } : null;
+  }
+
+  /** The bots and nested sessions a message names with @ (never this chat itself). */
+  private mentionedIn(text: string): MentionTarget[] {
+    const registry = this.plugin.bots;
+    if (!registry || !text.includes('@')) return [];
+    return mentionTargets(text, registry.bots, registry.sessionData.nested, this.selfParty());
+  }
+
+  /** What mentioned bots answered, and answers that came late, ahead of the next message to this tab's bot. */
   private takeMentionNotes(prompt: string): string {
     if (!this.mentionNotes.length) return prompt;
     const notes = this.mentionNotes.join('\n');
@@ -2684,50 +3962,75 @@ export class ChatView extends ItemView {
     return `${notes}\n\n${prompt}`;
   }
 
-  /**
-   * The person named bots: each gets the message in its own chat (opened in
-   * the background when closed), with the last turns of this one. A card here
-   * shows who was asked and, when it comes, the answer.
-   */
-  private async sendMentions(text: string, bots: Bot[]): Promise<void> {
-    const origin = this.bot;
-    const from = origin ? `${origin.name}'s chat` : 'a chat';
-    const recent = this.transcript.slice(-8).map((t) => ({ role: t.role, text: t.text }));
-    const provider = this.engine === 'own-key' ? 'own-key' : this.provider;
-    if (origin) void this.plugin.bots.appendBlock(origin, `**You** · ${hhmm(Date.now())}\n\n${text.trim()}\n`, Date.now(), provider);
-    for (const bot of bots) {
-      const card = this.renderMentionCard(bot, text);
-      const message = handOverText({ from, text, recent, fromBotName: origin?.name ?? null });
-      try {
-        const answer = (await this.plugin.relayToBot(bot.id, message)).trim() || 'Done.';
-        this.paintMentionAnswer(card, bot, answer);
-        this.mentionNotes.push(answerNote(bot.name, answer));
-        if (origin) void this.plugin.bots.appendBlock(origin, `> **${bot.name}** answered in their own chat: ${answer.split('\n')[0] ?? ''}\n`, Date.now(), provider);
-      } catch (error) {
-        this.paintMentionAnswer(card, bot, null, error instanceof Error ? error.message : String(error));
-      }
-    }
+  /** This chat answers a message from another bot right now: it does not message on (no circles). */
+  private answeringBot = 0;
+  /** The bots this chat answered in side threads since the person last wrote (1.8.0-test.25). */
+  private sideThreads: string[] = [];
+  /** Side threads this turn sent, as note callouts, waiting for the turn to be written to the note (1.8.0-test.25). */
+  private pendingThreadNotes: string[] = [];
+  /** Which turn this is, counted at each turn's end: a callout joins the turn it was sent in, never a later one. */
+  private turnToken = 0;
+  /** Turns held until this chat is idle (1.8.0-test.25): a bot's message, or the person's while a side thread is answered. */
+  private heldTurns: Array<() => void> = [];
+
+  /** The next held turn, once nothing runs. */
+  private releaseHeldTurn(): void {
+    if (this.store.state.status === 'streaming' || this.closing) return;
+    this.heldTurns.shift()?.();
   }
 
   /**
-   * The lead asks another bot in its own chat (the ask_bot tool): the request
-   * shows here as a card and goes into that bot's chat through the same relay
-   * as a mention, and its answer comes back as the tool's result. A bot that
-   * takes longer than ASK_OTHER_WAIT_MS is left to finish in its own chat.
+   * THE BOT MESSAGES ANOTHER BOT OR A NESTED SESSION (message_bot, 1.8.0-test.10). The message goes into that chat
+   * (opened in the background when closed), marked as from this bot; its answer comes back as the tool's result.
+   * Both chats draw the exchange from their own records (the tool call here, the marked turn there), and the plugin's
+   * record keeps it whole for the view of the two bots' conversation. An answer that takes longer than
+   * ASK_OTHER_WAIT_MS is left to come: it is kept, shown here when it does, and told to this bot with the next message.
    */
-  private async askOtherBot(name: string, request: string): Promise<string> {
-    const origin = this.bot;
+  private async messageBot(botName: string, sessionName: string | null, text: string): Promise<string> {
     const registry = this.plugin.bots;
-    const key = name.replace(/^@|^\[\[|\]\]$/g, '').split('|')[0]!.trim().toLowerCase();
-    const others = registry.bots.filter((b) => b.id !== origin?.id && !b.hidden);
-    const bot = others.find((b) => b.id.toLowerCase() === key || b.name.toLowerCase() === key);
-    if (!bot) return `There is no other bot called "${name}". The bots are: ${others.map((b) => b.name).join(', ') || 'none yet'}.`;
-    if (!request.trim()) return 'The request is empty: write what you need from the bot.';
-    const card = this.renderMentionCard(bot, request);
-    const provider = this.engine === 'own-key' ? 'own-key' : this.provider;
-    const message = handOverText({ from: origin ? `${origin.name}, your lead` : 'the lead', text: request, recent: [], fromBotName: origin?.name ?? null });
+    const origin = this.bot;
+    const from = this.selfParty();
+    if (!origin || !from) return 'Only a bot can message another bot.';
+    if (!text.trim()) return 'The message is empty: write what you need from the bot.';
+    if (this.answeringBot > 0) return 'You are answering a message from another bot: answer it in your reply, and do not message other bots about it. Hand work on only from a turn of your own.';
+    const target = resolveTarget({ bot: botName, session: sessionName }, registry.bots, registry.sessionData.nested);
+    if (typeof target === 'string') return target;
+    const to: Party = { bot: target.bot.id, session: target.session?.id ?? null };
+    if (sameParty(from, to)) return 'That is this conversation itself: answer here.';
+    const toName = target.session ? sessionLabel(target.bot, target.session) : target.bot.name;
+    const id = newExchangeId();
+    await registry.addExchange({ id, from, to, request: text.trim(), answer: null, state: 'waiting', at: Date.now(), answeredAt: null });
+    const answer = this.deliverExchange(id, target, text);
+    const waited = await Promise.race([answer, new Promise<null>((resolve) => window.setTimeout(() => resolve(null), ASK_OTHER_WAIT_MS))]);
+    if (waited === null) {
+      void answer.then((late) => {
+        if (!('error' in late)) this.mentionNotes.push(`(${toName} answered your message later, in its own chat: ${late.a.replace(/\s+/g, ' ').trim().slice(0, 1500)})`);
+      });
+      return replyText({ id, to, state: 'waiting', text: '' }, toName);
+    }
+    if ('error' in waited) return replyText({ id, to, state: 'failed', text: waited.error }, toName);
+    return replyText({ id, to, state: 'answered', text: waited.a }, toName);
+  }
+
+  /**
+   * The message into the other chat, and its answer into the record and this chat's note as a side thread (one folded
+   * callout, 1.8.0-test.25). Resolves with the answer or why it failed; never rejects.
+   */
+  private deliverExchange(id: string, target: { bot: Bot; session: NestedSession | null }, text: string, again = false): Promise<{ a: string } | { error: string }> {
+    const registry = this.plugin.bots;
+    const origin = this.bot!;
+    const from = this.selfParty()!;
+    const toName = target.session ? sessionLabel(target.bot, target.session) : target.bot.name;
+    const toLink = `[[${target.bot.id}]]${target.session ? ` · ${target.session.name}` : ''}`;
+    const at = Date.now();
+    const turn = this.store.state.status === 'streaming' ? this.turnToken : -1;
+    const delivered = deliveredText({ id, from, fromName: origin.name, fromSessionName: this.nested?.name ?? null, text });
     // Block-bodied callbacks only: a concise one returning a component froze Obsidian once (test/thenable.test.mjs).
-    const answer: Promise<{ a: string } | { error: string }> = this.plugin.relayToBot(bot.id, message).then(
+    const answer: Promise<{ a: string } | { error: string }> = (async () => {
+      const view = target.session ? await this.plugin.openNested(target.bot.id, target.session.id, { focus: false }) : await this.plugin.botChatView(target.bot.id);
+      if (!view) throw new Error(`${toName}'s chat could not be opened`);
+      return view.relay(delivered);
+    })().then(
       (a) => {
         return { a: a.trim() || 'Done.' };
       },
@@ -2735,59 +4038,99 @@ export class ChatView extends ItemView {
         return { error: error instanceof Error ? error.message : String(error) };
       },
     );
-    const waited = await Promise.race([answer, new Promise<null>((resolve) => window.setTimeout(() => resolve(null), ASK_OTHER_WAIT_MS))]);
-    if (waited === null) {
-      const el = card.querySelector('.aic-mention__answer');
-      if (el instanceof HTMLElement) el.setText(`${bot.name} is still working on it in its own chat…`);
-      void answer.then((late) => {
-        if ('error' in late) this.paintMentionAnswer(card, bot, null, late.error);
-        else this.paintMentionAnswer(card, bot, late.a);
-      });
-      return `${bot.name} is still working on it in its own chat. Tell the person it will answer there, and go on.`;
-    }
-    if ('error' in waited) {
-      this.paintMentionAnswer(card, bot, null, waited.error);
-      return `${bot.name} could not be asked: ${waited.error}`;
-    }
-    this.paintMentionAnswer(card, bot, waited.a);
-    if (origin) void registry.appendBlock(origin, `> **${bot.name}** answered in their own chat: ${waited.a.split('\n')[0] ?? ''}\n`, Date.now(), provider);
-    return `${bot.name} answered in its own chat:\n\n${waited.a}`;
+    void answer.then(async (r) => {
+      await registry.settleExchange(id, 'error' in r ? 'failed' : 'answered', 'error' in r ? r.error : r.a);
+      this.keepThreadNote(threadCallout({
+        dir: 'to', other: toLink, self: `[[${origin.id}]]`, request: text.trim(),
+        answer: 'error' in r ? r.error : r.a, state: 'error' in r ? 'failed' : 'answered', at, again,
+      }), turn);
+    });
+    return answer;
   }
 
-  private renderMentionCard(bot: Bot, text: string): HTMLElement {
-    const card = this.stream?.block('aic-mention') ?? this.contentEl.createDiv({ cls: 'aic-mention' });
-    const head = card.createDiv({ cls: 'aic-mention__head' });
-    const faceEl = head.createDiv({ cls: 'aic-mention__face' });
-    new BotFace(faceEl, { name: bot.name, shape: bot.face, eyes: bot.eyes, color: bot.color, lead: bot.lead }, 28, 'work', undefined, { still: true });
-    head.createDiv({ cls: 'aic-mention__to', text: `To ${bot.name}` });
-    const open = head.createEl('button', { cls: 'clickable-icon aic-mention__open', attr: { 'aria-label': `Open ${bot.name}'s chat` } });
-    setIcon(open, 'arrow-up-right');
-    open.addEventListener('click', () => void this.plugin.openBot(bot.id));
-    /* ITS STATE AND A STOP (0.41.0, findings item 7): Waiting until the
-       bot starts, then Working or Needs you as its own chat shows, then
-       Answered, Stopped or Failed. Stop ends its turn in its own chat. */
-    const state = head.createSpan({ cls: 'aic-mention__state ik-chip', text: 'Waiting' });
-    const stop = head.createEl('button', { cls: 'ik-btn ik-btn--sm aic-mention__stop', text: 'Stop' });
+  /** A sent side thread for the note: with this turn when it is still running (under the person's message), else now. */
+  private keepThreadNote(callout: string, turn: number): void {
+    if (turn === this.turnToken && this.store.state.status === 'streaming') this.pendingThreadNotes.push(callout);
+    else void this.noteExchange(callout);
+  }
+
+  /** Retry on a failed side thread (1.8.0-test.25): the same message to the same bot or session, under the same id.
+   *  False when it cannot be sent again from here (the line goes back to failed). */
+  private retryExchange(id: string): boolean {
     const registry = this.plugin.bots;
-    const ref = registry.on('activity', (id: unknown) => {
-      if (id !== bot.id || !card.hasClass('is-open')) return;
-      const s = registry.activity.get(bot.id)?.state;
-      if (s === 'work' || s === 'think') state.setText('Working');
-      else if (s === 'need') state.setText('Needs you');
-    });
-    this.mentionCards.set(card, { stopped: false, done: () => registry.offref(ref) });
-    card.addClass('is-open');
-    stop.addEventListener('click', () => {
-      const m = this.mentionCards.get(card);
-      if (m) m.stopped = true;
-      stop.disabled = true;
-      state.setText('Stopping…');
-      this.plugin.stopBot(bot.id);
-    });
-    card.createDiv({ cls: 'aic-mention__asked', text: text.trim() });
-    card.createDiv({ cls: 'aic-mention__answer is-pending', text: `${bot.name} is on it…` });
-    this.scrollToBottom();
-    return card;
+    const e = registry.exchange(id);
+    const from = this.selfParty();
+    if (!e || !from || !this.bot || !sameParty(e.from, from)) return false;
+    // Already on its way again (another tab retried it): its answer settles this line too.
+    if (e.state === 'waiting') return true;
+    const target = resolveTarget({ bot: e.to.bot, session: e.to.session }, registry.bots, registry.sessionData.nested);
+    void (async () => {
+      if (typeof target === 'string') {
+        await registry.settleExchange(id, 'failed', target);
+        return;
+      }
+      await registry.reopenExchange(id);
+      const r = await this.deliverExchange(id, target, e.request, true);
+      const toName = target.session ? sessionLabel(target.bot, target.session) : target.bot.name;
+      // The bot learns the answer with the person's next message.
+      if (!('error' in r)) this.mentionNotes.push(`(${toName} answered your message after a retry, in its own chat: ${r.a.replace(/\s+/g, ' ').trim().slice(0, 1500)})`);
+    })();
+    return true;
+  }
+
+  /** One line about a message between bots into this chat's conversation note (the main chat's or the nested session's). */
+  private async noteExchange(line: string): Promise<void> {
+    const bot = this.bot;
+    if (!bot) return;
+    const provider = this.engine === 'own-key' ? 'own-key' : this.provider;
+    try {
+      if (this.nested) await this.plugin.bots.appendNestedLine(bot, this.nested, line, provider);
+      else await this.plugin.bots.appendBlock(bot, line, Date.now(), provider);
+    } catch {
+      // The exchange is still in the plugin's record and in both sessions.
+    }
+  }
+
+  /** The live state of a bot's main chat or a nested session, for a "Handed to" line (1.8.0-test.18). */
+  private partyState(p: Party): SessionState | null {
+    const info = this.partyInfo(p);
+    if (!info) return null;
+    const key = info.party.session ? nestedKey(info.party.bot, info.party.session) : info.party.bot;
+    return sessionStateOf(this.plugin.bots.activity.get(key));
+  }
+
+  /* THE TAB WEARS THE SESSION'S STATE (1.8.0-test.18): a thin ring while it works, a dot while it needs you, a × after
+     an error or a stop; nothing when done. A class on Obsidian's own tab header, drawn by the stylesheet. */
+  private paintTabState(): void {
+    const header = (this.leaf as unknown as { tabHeaderEl?: HTMLElement }).tabHeaderEl;
+    if (!header) return;
+    const key = this.activityKey ?? this.botId;
+    const state = key ? sessionStateOf(this.plugin.bots.activity.get(key)) : this.composer?.isStreaming ? 'working' : 'done';
+    for (const s of ['working', 'needs-you', 'failed', 'stopped'] as const) header.toggleClass(`aic-tab-${s}`, state === s);
+  }
+
+  /** A bot or nested session by what a line knows of it (an id or a name): its name as the lines say it, its colour, its ids. */
+  private partyInfo(p: Party): { name: string; color: string | null; party: Party } | null {
+    const registry = this.plugin.bots;
+    const hit = resolveTarget({ bot: p.bot, session: p.session }, registry.bots, registry.sessionData.nested);
+    if (typeof hit === 'string') {
+      // A bot hidden or gone since: its name as it was written.
+      const bot = registry.byId(p.bot);
+      return bot ? { name: p.session ? `${bot.name} · ${p.session}` : bot.name, color: bot.color ?? null, party: p } : null;
+    }
+    return { name: hit.session ? sessionLabel(hit.bot, hit.session) : hit.bot.name, color: hit.bot.color ?? null, party: { bot: hit.bot.id, session: hit.session?.id ?? null } };
+  }
+
+  private partyFace(wrap: HTMLElement, bot: string, size: number): StreamFace | null {
+    const b = this.plugin.bots.byId(bot) ?? this.plugin.bots.bots.find((x) => x.name.toLowerCase() === bot.toLowerCase()) ?? null;
+    return b ? botFaceIn(this.app, wrap, b, size, 'idle', true) : null;
+  }
+
+  /** The conversation between this chat and another bot or session, opened from a "Messaged" or "Message from" line. */
+  private openTalk(other: Party, focusId: string | null, from: HTMLElement | null): void {
+    const self = this.selfParty();
+    if (!self || !this.talkView) return;
+    this.talkView.open(self, other, focusId, from);
   }
 
   /**
@@ -2800,15 +4143,27 @@ export class ChatView extends ItemView {
    */
   private askForConnector(spec: ConnectorRequest): Promise<string> {
     return new Promise((resolve) => {
+      const store = this.plugin.connectors;
+      const bot = this.bot;
+      /* PER BOT (1.8.0-test.13, ICOR-38): a bot's chat adds the connector for that bot, named for it ("Linear · Forge"),
+         so the same service can be added once per bot with its own key. A chat without a bot adds one for every bot. */
+      const service = spec.name.trim();
+      const name = bot ? perBotName(service, bot.name) : service;
+      const before = store.get(name);
       const connector: Connector = {
-        name: spec.name.trim(),
+        name,
         kind: spec.kind,
         ...(spec.kind === 'http' ? { url: (spec.url ?? '').trim() } : { command: (spec.command ?? '').trim(), args: spec.args ?? [] }),
         key: { place: spec.keyPlace, ...(spec.keyName ? { name: spec.keyName.trim() } : {}) },
         ...(spec.hint ? { hint: spec.hint.trim() } : {}),
         addedAt: Date.now(),
+        ...(name !== service ? { service } : {}),
+        ...(this.botId ? { owner: this.botId } : {}),
+        // Asked again for a connector it has: who may use it stays as the person set it.
+        bots: before ? connectorBots(before) : this.botId ? [this.botId] : 'all',
+        keyStore: before ? keyStoreOf(before) : 'obsidian',
       };
-      const problem = connectorProblem(connector, this.plugin.connectors.all.filter((c) => c.name !== connector.name).map((c) => c.name));
+      const problem = connectorProblem(connector, store.all.filter((c) => c.name !== connector.name).map((c) => c.name));
       if (problem) {
         resolve(`The connector cannot be added: ${problem}`);
         return;
@@ -2816,31 +4171,52 @@ export class ChatView extends ItemView {
       const card = this.stream?.block('aic-keybox') ?? this.contentEl.createDiv({ cls: 'aic-keybox' });
       const head = card.createDiv({ cls: 'aic-keybox__head' });
       const icon = head.createSpan({ cls: 'aic-keybox__icon' });
-      setIcon(icon, 'plug');
-      // Its logo, from the service's own address (0.43.0).
-      void this.plugin.logos.logo(domainFor(connector.name, connector.url)).then((src) => {
-        if (!src) return;
-        icon.empty();
-        icon.createEl('img', { attr: { src, alt: '', width: 16, height: 16 } });
-      });
+      // Its bundled mark, else its first letter: nothing is downloaded (1.8.0-test.15, ICOR-15).
+      paintAppLogo(icon, appName(service), logoKeyFor(service));
       head.createSpan({ cls: 'aic-keybox__title', text: `Connect ${connector.name}` });
       card.createDiv({ cls: 'aic-keybox__where', text: connectorWhere(connector) });
       const needsKey = connector.key.place !== 'none';
       let input: HTMLInputElement | null = null;
+      let keyStore: KeyStore = keyStoreOf(connector);
       if (needsKey) {
         if (connector.hint) card.createDiv({ cls: 'aic-keybox__hint', text: connector.hint });
         input = card.createEl('input', { cls: 'aic-keybox__input', attr: { type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: 'Paste the key here', 'aria-label': `Key for ${connector.name}` } });
-        card.createDiv({ cls: 'aic-keybox__note', text: "It goes straight into Obsidian's keychain. No bot sees it, and it is never written into the chat or a note." });
+        /* WHERE THE KEY IS KEPT (1.8.0-test.13, ICOR-34): Obsidian's keychain (the default), the Mac Keychain under its
+           name, or both; the note under it says the trade-off. */
+        const keep = card.createDiv({ cls: 'aic-keybox__keep' });
+        keep.createSpan({ cls: 'aic-keybox__keep-label', text: 'Keep the key in' });
+        const select = keep.createEl('select', { cls: 'dropdown aic-keybox__keep-select', attr: { 'aria-label': `Where to keep the key for ${connector.name}` } });
+        for (const [value, label] of KEY_STORE_CHOICES) {
+          const option = select.createEl('option', { text: label, attr: { value } });
+          if (value !== 'obsidian' && !store.mac.available) option.disabled = true;
+        }
+        select.value = keyStore;
+        const note = card.createDiv({ cls: 'aic-keybox__note' });
+        const paintNote = (): void => note.setText(keyStoreNote(keyStore, connector.name, store.mac.available));
+        paintNote();
+        select.addEventListener('change', () => {
+          keyStore = select.value === 'mac' || select.value === 'both' ? select.value : 'obsidian';
+          paintNote();
+        });
       } else {
         card.createDiv({ cls: 'aic-keybox__note', text: 'It needs no key.' });
       }
       const row = card.createDiv({ cls: 'aic-keybox__row' });
-      const save = row.createEl('button', { cls: 'ik-btn ik-btn--sm ik-btn--marker', text: needsKey ? 'Save key and connect' : 'Connect' });
+      const save = row.createEl('button', { cls: 'ik-btn ik-btn--sm', text: needsKey ? 'Save key and connect' : 'Connect' });
+      // Its key makes it the primary action, not a colour (INKLINER, 1.4.0).
+      save.createSpan({ cls: 'ik-key', text: '↵', attr: { 'aria-hidden': 'true' } });
+      input?.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' && !ev.isComposing) {
+          ev.preventDefault();
+          save.click();
+        }
+      });
       const cancel = row.createEl('button', { cls: 'ik-btn ik-btn--sm', text: 'Not now' });
       const status = card.createDiv({ cls: 'aic-keybox__status' });
       const finish = (text: string, answer: string) => {
         if (input) input.value = '';
         input?.remove();
+        card.querySelector('.aic-keybox__keep')?.remove();
         row.remove();
         status.setText(text);
         card.addClass('is-done');
@@ -2849,60 +4225,353 @@ export class ChatView extends ItemView {
       cancel.addEventListener('click', () => finish('Not connected.', `The person chose not to connect ${connector.name} now.`));
       save.addEventListener('click', () => void (async () => {
         const key = input?.value ?? '';
-        const problem = await this.plugin.connectors.add(connector, key);
+        const saved: Connector = { ...connector, keyStore };
+        const problem = await store.add(saved, key);
         if (problem) {
           status.setText(problem);
           return;
         }
+        const who = whoCanUse(saved, this.plugin.bots.bots);
+        const server = store.serverNameFor(this.botId, saved.name);
+        const base = { name: saved.name, server, tools: [] as string[], where: keyWhere(saved, macKeychainName), who: `${who} it` };
+        let pickup: ConnectorPickup;
         // Claude Code takes it into this chat at once; another engine from its next chat.
         if (!this.session?.setConnectors) {
-          finish(`Saved. Every bot gets ${connector.name} from its next chat.`, `${connector.name} is saved; its tools come with the next chat (this engine loads connectors when a chat starts). The key is kept in Obsidian's keychain; you never see it.`);
-          return;
+          pickup = { ...base, state: 'later' };
+          finish(`Saved. ${who} it from the next chat.`, pickupAnswer(pickup));
+        } else {
+          const failed = await this.session.setConnectors(store.serversFor(this.botId));
+          const stand = failed ? null : ((await this.session.connectorStatus?.(server)) ?? null);
+          const reason = failed ?? (stand && stand.status !== 'connected' ? stand.error ?? `it says "${stand.status}"` : null);
+          pickup = reason ? { ...base, state: 'failed', reason } : { ...base, state: 'connected', tools: stand?.tools ?? [] };
+          finish(reason ? `Saved. It did not connect yet: ${reason}` : `Connected. ${who} ${saved.name} now.`, pickupAnswer(pickup));
         }
-        const failed = await this.session.setConnectors(this.plugin.connectors.servers());
-        finish(failed ? `Saved. It did not connect yet: ${failed}` : `Connected. Every bot can use ${connector.name} now.`,
-          failed ? `${connector.name} was saved, but it did not connect: ${failed}` : `${connector.name} is connected and its tools can be used now. The key is kept in Obsidian's keychain; you never see it.`);
+        /* THE BOT CARRIES ON (ICOR-2): while its add_connector call still waits, the answer above reaches it. When that
+           call is over (its turn ended, or it ran out of time while the person found the key), the chat tells it. */
+        if (!this.isBusy) void this.submit(pickupText(pickup), [], { relayed: true });
       })());
       input?.focus();
       this.scrollToBottom();
     });
   }
 
-  /** Each open ask_bot card: whether it was stopped, and how to stop listening for its bot's state. */
-  private readonly mentionCards = new WeakMap<HTMLElement, { stopped: boolean; done: () => void }>();
-
-  private paintMentionAnswer(card: HTMLElement, bot: Bot, answer: string | null, error?: string): void {
-    const el = card.querySelector('.aic-mention__answer');
-    if (!(el instanceof HTMLElement)) return;
-    const m = this.mentionCards.get(card);
-    m?.done();
-    card.removeClass('is-open');
-    card.querySelector('.aic-mention__stop')?.remove();
-    card.querySelector('.aic-mention__state')?.setText(m?.stopped ? 'Stopped' : answer === null ? 'Failed' : 'Answered');
-    card.toggleClass('is-stopped', m?.stopped === true);
-    el.removeClass('is-pending');
-    el.empty();
-    if (m?.stopped && (!answer || answer === 'Done.')) {
-      el.setText(`You stopped ${bot.name}. What it did so far is in its own chat.`);
-      return;
-    }
-    if (answer === null) {
-      el.addClass('is-error');
-      el.setText(`${bot.name} could not be asked: ${error ?? 'unknown reason'}`);
-      return;
-    }
-    el.createSpan({ cls: 'aic-mention__who', text: `${bot.name}: ` });
-    const first = answer.split(/\n\s*-{3,}\s*\n/)[0] ?? answer;
-    el.createSpan({ text: first.length > 600 ? `${first.slice(0, 599)}…` : first });
-    this.scrollToBottom();
+  /**
+   * A KEY BOX IN THE CHAT (1.8.0-test.34, ICOR-81), the key counterpart of the connector's. A bot asked for an API key
+   * its scripts need: the card names the key and its variable, and has a password field the person pastes it into.
+   * Save keeps it in Obsidian's keychain for this bot (a chat without a bot: for every bot); the bot gets back only
+   * whether it was saved, never the key, and the field is emptied right away. A key reaches a chat's process only when
+   * it starts, so the chat starts its session again (the conversation kept) once the turn is over, and tells the bot.
+   */
+  private askForKey(spec: KeyRequest): Promise<string> {
+    return new Promise((resolve) => {
+      const store = this.plugin.keys;
+      const name = (spec.name ?? '').trim();
+      const env = (spec.env ?? '').trim() || envNameFor(name);
+      const before = store.get(name);
+      const others = store.all.filter((k) => k !== before);
+      const problem = keyProblem({ name, env, secretId: before?.secretId ?? keySecretId(name) }, others) ?? envNameProblem(env);
+      if (problem) {
+        resolve(`The key cannot be added: ${problem}`);
+        return;
+      }
+      if (!store.canKeepKeys) {
+        resolve('The key cannot be added: this Obsidian has no keychain to keep it in (Obsidian 1.11.4 or newer has one). Tell the person.');
+        return;
+      }
+      const card = this.stream?.block('aic-keybox') ?? this.contentEl.createDiv({ cls: 'aic-keybox' });
+      const head = card.createDiv({ cls: 'aic-keybox__head' });
+      setIcon(head.createSpan({ cls: 'aic-keybox__icon' }), 'key-round');
+      head.createSpan({ cls: 'aic-keybox__title', text: `The ${name} key` });
+      card.createDiv({ cls: 'aic-keybox__where', text: `$${env}` });
+      const hint = (spec.hint ?? '').trim();
+      if (hint) card.createDiv({ cls: 'aic-keybox__hint', text: hint });
+      const input = card.createEl('input', { cls: 'aic-keybox__input', attr: { type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: 'Paste the key here', 'aria-label': `The ${name} key` } });
+      // A chat without a bot gives it to no bot: the person chooses in Settings → Keys (security review, 1.8.0-test.34).
+      const owner = this.bot && this.botId ? this.bot.name : null;
+      const who = before ? 'Who may use it stays as you set it' : owner ? `Only ${owner} may use it` : 'No bot may use it until you choose one in Settings → Keys';
+      const codexWord = this.provider === 'codex' && !before?.codex ? ' Codex chats get it only when you turn that on in Settings → Keys: there the AI can see what a command prints.' : '';
+      card.createDiv({ cls: 'aic-keybox__note', text: `Kept in Obsidian's keychain on this device, never in a note. ${who}.${codexWord}` });
+      const row = card.createDiv({ cls: 'aic-keybox__row' });
+      const save = row.createEl('button', { cls: 'ik-btn ik-btn--sm', text: 'Save key' });
+      save.createSpan({ cls: 'ik-key', text: '↵', attr: { 'aria-hidden': 'true' } });
+      input.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' && !ev.isComposing) {
+          ev.preventDefault();
+          save.click();
+        }
+      });
+      const cancel = row.createEl('button', { cls: 'ik-btn ik-btn--sm', text: 'Not now' });
+      const status = card.createDiv({ cls: 'aic-keybox__status' });
+      const finish = (text: string, answer: string) => {
+        input.value = '';
+        input.remove();
+        row.remove();
+        status.setText(text);
+        card.addClass('is-done');
+        resolve(answer);
+      };
+      cancel.addEventListener('click', () => finish('Not saved.', `The person chose not to add the ${name} key now.`));
+      save.addEventListener('click', () => void (async () => {
+        const value = input.value;
+        input.value = '';
+        const failed = await store.add({ name, env, ...(hint ? { hint } : {}), bots: before ? store.botsOf(name) : this.botId ? [this.botId] : [], ...(this.botId ? { owner: this.botId } : {}) }, value);
+        if (failed) {
+          status.setText(failed);
+          return;
+        }
+        // Only when this chat will really have it: a key this chat's bot may use, on this app.
+        if (!(env in store.envFor(this.botId, this.provider))) {
+          finish(`Saved. ${who}.`, `The person saved the ${name} key, but this chat does not get it (${owner ? 'Codex chats get a key only when the person turns that on' : 'no bot may use it until the person chooses one'}). Tell the person, and do not ask for it again.`);
+          return;
+        }
+        this.keyPickup = { name, env };
+        finish(`Saved as $${env}. ${who}.`, `The person saved the ${name} key. It is set as $${env} once this chat's session starts again, which the chat does when your turn ends; it then tells you. End your turn now and carry on after that message. You never see the key: use it only as $${env}.`);
+        // The turn already over (the bot's call timed out while the person found the key): start again at once.
+        if (!this.isBusy) this.applyKeys();
+      })());
+      input.focus();
+      this.scrollToBottom();
+    });
   }
 
-  /** A message handed over from another chat: sent here, answered back. */
-  relay(text: string): Promise<string> {
-    return new Promise((resolve) => {
-      this.relayWaiters.push({ before: this.transcript.length, resolve });
+  /** A key was added, changed or taken from a bot (ICOR-81): a running session takes it when it is idle. */
+  refreshKeys(): void {
+    if (!this.session) return;
+    if (envSignature(this.plugin.keys.envFor(this.botId, this.provider)) === this.keySignature && !this.keyPickup) return;
+    if (!this.isBusy) this.applyKeys();
+  }
+
+  /** The session starts again with the keys it should have (the conversation kept), and a bot that asked for one is told. */
+  private applyKeys(): void {
+    const pickup = this.keyPickup;
+    const changed = envSignature(this.plugin.keys.envFor(this.botId, this.provider)) !== this.keySignature;
+    if (!changed && !pickup) return;
+    this.keyPickup = null;
+    const id = this.store.state.sessionId;
+    if (changed && this.session && id) {
+      this.session.dispose();
+      this.session = null;
+      this.resumeSessionId = id;
+    }
+    if (pickup) void this.submit(keyPickupText(pickup.name, pickup.env), [], { relayed: true });
+  }
+
+  /* ------------------------------------------------- the phone window */
+
+  /** On the phone, with a paired computer: this bot's chat follows the computer's from now on. */
+  private startMirror(): void {
+    if (Platform.isDesktopApp || this.mirror || !this.botId) return;
+    const client = this.plugin.phoneClient;
+    if (!client?.host()) return;
+    this.mirror = new PhoneMirror(client, this.botId, {
+      reset: () => {
+        this.resetConversation();
+        // The pane starts over as an empty chat does, with the bot's face, until the computer's events draw over it.
+        this.stream?.renderEmptyState();
+        this.renderBotIntro();
+        this.paintStarters();
+      },
+      apply: (event) => this.store.apply(event as ChatEvent),
+      linkChanged: (live, detail) => {
+        if (live === this.mirrorLive && detail === this.mirrorDetail) return;
+        this.mirrorLive = live;
+        this.mirrorDetail = detail;
+        this.refreshEngineStatus();
+      },
+    });
+    this.registerDomEvent(document, 'visibilitychange', () => {
+      if (document.visibilityState === 'visible') this.mirror?.poke();
+    });
+    // The computer chooses the runtime, mode, model and effort: the phone shows none of those pickers, nor the computer's usage readout.
+    this.composer?.setRuntimeControlsHidden(true);
+    this.contentEl.addClass('aic-is-mirror');
+    this.refreshEngineStatus();
+    this.mirror.begin();
+  }
+
+  /** The phone was paired or unpaired: follow the computer now, or stop following it. */
+  phoneLinkChanged(): void {
+    this.mirror?.dispose();
+    this.mirror = null;
+    this.mirrorLive = false;
+    this.mirrorDetail = null;
+    this.composer?.setRuntimeControlsHidden(this.engine === 'own-key');
+    this.contentEl.removeClass('aic-is-mirror');
+    this.startMirror();
+    this.refreshEngineStatus();
+  }
+
+  private mirrorLine(): string {
+    const client = this.plugin.phoneClient;
+    const name = client?.host()?.name ?? 'your computer';
+    if (this.mirrorLive) {
+      const via = client?.via === 'tailscale' ? 'through Tailscale' : 'on your home network';
+      return `${name} runs this bot on your own plan. Live ${via}.`;
+    }
+    return this.mirrorDetail ? `Connecting to ${name}: ${this.mirrorDetail}` : `Connecting to ${name}…`;
+  }
+
+  /** What a pane on the phone does with an event from the computer: draw it, nothing else. */
+  private onMirrorEvent(event: ChatEvent): void {
+    this.events.push(event);
+    this.routeSubagent(event);
+    if (event.kind === 'text-final' && event.stream === null && isShownReply(event.text)) {
+      this.transcript.push({ role: 'assistant', text: event.text, index: this.indexForBlock(event.blockId), at: Date.now() });
+    }
+    if (event.stream === null) this.stream?.apply(event);
+    if (event.kind === 'user-turn') {
+      this.mirrorSentAt = null;
+      this.composer?.setStreaming(true);
+      this.startTicking();
+    }
+    if (event.kind === 'turn-end' || event.kind === 'aborted' || event.kind === 'error') {
+      this.composer?.setStreaming(false);
+      this.stopTicking();
+    }
+    if (event.kind === 'session' && event.model) this.composer?.setModel(event.model);
+    this.statusline?.render(this.store.state);
+    // A message just sent: the view goes to it, wherever it was scrolled.
+    if (event.kind === 'user-turn') this.scrollToEnd();
+    else this.scrollToBottom();
+  }
+
+  /** The phone's send: to the computer, whose chat answers and comes back through the mirror. */
+  private async submitToComputer(text: string, attachments: Attachment[]): Promise<void> {
+    const mirror = this.mirror;
+    if (!mirror) return;
+    this.refreshContext();
+    const context = this.plugin.settings.contextAwareness && this.contextPinned ? this.context : null;
+    const images: TurnPicture[] = modelPictures(attachments);
+    const video = videoExtras(attachments);
+    images.push(...video.images);
+    if (video.note) text = `${text}\n\n${video.note}`;
+    this.composer?.setStreaming(true);
+    const sentAt = Date.now();
+    this.mirrorSentAt = sentAt;
+    try {
+      await mirror.send(text, images, context);
+      mirror.poke();
+      /* The computer took the message; its turn comes back as events. If none
+         arrives, the box must not stay on Queue for good: it frees itself and
+         says so, and the message stays in the computer's chat. */
+      window.setTimeout(() => {
+        if (this.mirrorSentAt !== sentAt || this.mirror !== mirror) return;
+        this.mirrorSentAt = null;
+        this.composer?.setStreaming(false);
+        new Notice('Your computer took the message, but no answer has come back to this phone yet. It is in the chat on your computer.');
+      }, 45_000);
+    } catch (error) {
+      this.mirrorSentAt = null;
+      this.composer?.setStreaming(false);
+      this.draft(text);
+      new Notice(`Not sent: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /** The phone's open note, only when that note is in this vault too. */
+  private phoneContext(raw: NoteContext | null): NoteContext | null {
+    if (!raw || typeof raw.path !== 'string') return null;
+    const file = this.app.vault.getAbstractFileByPath(normalizePath(raw.path));
+    if (!(file instanceof TFile)) return null;
+    return {
+      path: file.path,
+      basename: file.basename,
+      selection: typeof raw.selection === 'string' ? raw.selection.slice(0, 20_000) : null,
+      fromLine: typeof raw.fromLine === 'number' ? raw.fromLine : null,
+      toLine: typeof raw.toLine === 'number' ? raw.toLine : null,
+      ...(raw.kind === 'canvas' ? { kind: 'canvas' as const } : {}),
+    };
+  }
+
+  /* The computer's side, called by the phone window's hub (`phone/mirror.ts`). */
+
+  mirrorPage(gen: string, after: number): EventPage {
+    const from = gen === this.mirrorGen ? Math.max(0, Math.min(after, this.events.length)) : 0;
+    return { gen: this.mirrorGen, next: this.events.length, events: this.events.slice(from), streaming: this.store.state.status === 'streaming' };
+  }
+
+  onMirrorChange(fn: () => void): () => void {
+    this.mirrorListeners.add(fn);
+    return () => this.mirrorListeners.delete(fn);
+  }
+
+  sendFromPhone(text: string, images: TurnPicture[], context: unknown): void {
+    if (!text.trim() && !images.length) return;
+    const attachments: Attachment[] = images.map((i, n) => ({ id: `phone-${Date.now()}-${n}`, name: i.name, mediaType: i.mediaType, data: i.data, previewUrl: `data:${i.mediaType};base64,${i.data}` }));
+    void this.submit(text, attachments, { phone: { context: (context as NoteContext | null) ?? null } });
+  }
+
+  approveFromPhone(toolUseId: string, choice: string): void {
+    if (choice !== 'deny' && choice !== 'allow-once' && choice !== 'allow-always') return;
+    this.session?.answerApproval(toolUseId, choice);
+  }
+
+  answerFromPhone(toolUseId: string, answer: unknown): void {
+    const a = answer as { answers?: unknown } | null;
+    if (!a || typeof a.answers !== 'object' || a.answers === null) return;
+    this.session?.answerQuestion?.(toolUseId, answer as { answers: Record<string, string> });
+  }
+
+  /** A message handed over from another chat, or from another plugin (`via` names it): sent here, answered back. */
+  relay(text: string, via?: string): Promise<string> {
+    // A message from another bot (1.8.0-test.10): while it is answered here, this chat does not message on.
+    const delivered = parseDelivered(text);
+    const fromBot = delivered !== null;
+    /* A SIDE THREAD NEVER JOINS A RUNNING TURN (1.8.0-test.25, ICOR-74): the app would read it in the middle of the
+       person's turn and mix it into their answer. It waits until this chat is idle, then runs as a turn of its own. */
+    if (fromBot && this.store.state.status === 'streaming') {
+      return new Promise((resolve, reject) => {
+        this.heldTurns.push(() => {
+          this.relay(text, via).then(resolve, reject);
+        });
+      });
+    }
+    if (fromBot) this.answeringBot += 1;
+    // The person's next message is told this exchange was a side thread between bots, even one still being answered.
+    if (delivered) this.sideThreads.push(delivered.fromSessionName ? `${delivered.fromName} (${delivered.fromSessionName})` : delivered.fromName);
+    return new Promise((resolve, reject) => {
+      const done = (): void => {
+        if (fromBot) this.answeringBot = Math.max(0, this.answeringBot - 1);
+      };
+      this.relayWaiters.push({
+        before: this.transcript.length,
+        resolve: (answer) => {
+          done();
+          resolve(answer);
+        },
+        reject: (error) => {
+          done();
+          reject(error);
+        },
+      });
+      this.nextTurnVia = via ?? null;
       void this.submit(text, [], { relayed: true });
     });
+  }
+
+  /** Who hands over the next message (api.relay); taken by the turn it labels. */
+  private nextTurnVia: string | null = null;
+
+  private takeVia(): { via?: string } {
+    const via = this.nextTurnVia;
+    this.nextTurnVia = null;
+    return via ? { via } : {};
+  }
+
+  /* A handed-over message opens this tab in the background, so an OK or a
+     question asked here was never seen and the asking chat waited forever.
+     While a relay waits, the tab comes forward to ask. */
+  private showRelayAsk(): void {
+    if (!this.relayWaiters.length) return;
+    void this.app.workspace.revealLeaf(this.leaf);
+    new Notice(`${this.bot?.name ?? 'A bot'} needs your answer in its chat.`);
+  }
+
+  /** The handed-over message failed here: the asking chat hears why instead of waiting forever. */
+  private relayFailed(reason: string): void {
+    const w = this.relayWaiters.shift();
+    if (!w) return;
+    w.reject(new Error(reason));
   }
 
   private relayAnswered(): void {
@@ -3017,7 +4686,7 @@ export class ChatView extends ItemView {
     const bot = this.bot;
     if (!bot) return;
     /* The call: its bar (face, name, status, mute, hang up) and under it the
-       live transcript, both sides, each line as it is spoken (0.36.0, Tom:
+       live transcript, both sides, each line as it is spoken (0.36.0, feedback:
        "during a call I'd like to see the ongoing live transcript between me
        and the bot"). */
     const box = createDiv({ cls: 'aic-call' });
@@ -3224,6 +4893,9 @@ export class ChatView extends ItemView {
   /** A bot's chat opens on its face and name. */
   private renderBotIntro(): void {
     const bot = this.bot;
+    // The tab's header shows the bot whether or not the stream has its empty state to draw; the goal sits on top.
+    if (bot) this.paintTabHead();
+    this.paintGoal();
     if (!bot || !this.stream) return;
     this.stream.renderBotEmpty((head) => {
       this.botFace?.destroy();
@@ -3238,6 +4910,16 @@ export class ChatView extends ItemView {
       head.createDiv({ cls: 'aic-bot-head__name', text: bot.name });
       if (bot.description) head.createDiv({ cls: 'aic-bot-head__desc', text: bot.description });
       if (!bot.role) head.createDiv({ cls: 'aic-bot-head__hint', text: 'Say hello: it starts by asking what it should take off your plate.' });
+      /* THE RUNTIME CHECK, HERE (1.8.0-test.27, ICOR-77): what the New bot dialog said up front is said in the chat's
+         empty state, only while Claude Code is not known to be there. Not found at all is the setup card's to say. */
+      if (Platform.isDesktopApp && this.provider === 'claude' && this.engine !== 'own-key' && !this.setupStage()) {
+        const status = this.plugin.claudeStatus();
+        if (status.found !== true) {
+          const check = head.createDiv({ cls: 'aic-bot-head__check' });
+          setIcon(check.createSpan({ cls: 'aic-bot-head__check-icon' }), 'loader');
+          check.createSpan({ text: status.line });
+        }
+      }
       if (this.plugin.voice.state.enabled) {
         const callBtn = head.createEl('button', { cls: 'aic-bot-head__call' });
         setIcon(callBtn.createSpan(), 'phone');
@@ -3251,7 +4933,8 @@ export class ChatView extends ItemView {
     }
     (this.leaf as unknown as { updateHeader?: () => void }).updateHeader?.();
     // The view's own title row, which reads getDisplayText only when it is drawn.
-    (this as unknown as { titleEl?: HTMLElement }).titleEl?.setText(bot.name);
+    (this as unknown as { titleEl?: HTMLElement }).titleEl?.setText(this.getDisplayText());
+    this.paintTabHead();
   }
 
   /** Words typed into the composer, ready to send or edit (a request handed over by the Bots tab). */
@@ -3261,6 +4944,8 @@ export class ChatView extends ItemView {
   }
 
   private onBotsChanged(): void {
+    // A renamed session or bot: the tab's header follows.
+    if (this.tabHead) this.paintTabHead();
     this.paintMentionBots();
     if (!this.botId) return;
     this.renderBotIntro();
@@ -3290,41 +4975,120 @@ export class ChatView extends ItemView {
 
   /* --------------------------------------------------------- subagents */
 
-  /** Subagent traffic is tagged with the tool-use id that spawned it. */
+  /** Subagent traffic is tagged with the tool-use id that spawned it. The rules are `routeHelperEvent`'s (state/subagents.ts). */
   private routeSubagent(event: ChatEvent): void {
-    if (event.kind === 'subagent-start') {
-      this.plugin.subagents.open({
-        agentId: event.agentId,
-        agentType: event.agentType,
-        description: event.description,
-        task: event.task || this.taskPrompts.get(event.agentId) || '',
-        sessionId: this.store.state.sessionId,
-      });
-      this.renderChips();
-      return;
-    }
-    if (event.kind === 'subagent-end') {
-      this.plugin.subagents.close(event.agentId, event.ok);
-      this.renderChips();
-      return;
-    }
     if (event.kind === 'tool-call' && (event.name === 'Task' || event.name === 'Agent')) {
       const prompt = event.input.prompt;
       if (typeof prompt === 'string') this.taskPrompts.set(event.toolUseId, prompt);
     }
-    if (event.stream !== null) {
-      this.plugin.subagents.append(event.stream, event);
-      this.renderChips();
-    }
+    const { chips, show } = routeHelperEvent(this.plugin.subagents, event, {
+      owner: this.subagentOwner,
+      botId: this.botId,
+      sessionId: this.store.state.sessionId,
+      taskPrompt: (id) => this.taskPrompts.get(id) ?? '',
+    });
+    if (show) this.stream?.apply(show);
+    if (chips) this.renderChips();
   }
 
   private renderChips(): void {
+    this.renderRunning();
     if (!this.chipTray) return;
-    renderChipTray(this.chipTray, this.plugin.subagents.active(), (agentId) => {
-      this.plugin.subagents.markOpened(agentId);
+    /* The helpers' chips moved to the Running row at the top (1.8.0-test.17), with the background commands: one place
+       for what runs, never two. The tray under the composer stays empty. */
+    const chips: ReturnType<typeof this.plugin.subagents.activeFor> = [];
+    renderChipTray(this.chipTray, chips, (agentId) => {
+      // Step into its work in this panel (1.8.0-test.2); "Open in a tab" is there for whoever wants the tab.
+      this.helperView?.open(agentId);
       this.renderChips();
-      void this.plugin.openSubagent(agentId);
     });
+    /* A WORKING HELPER'S TIME RUNS (1.8.0-test.8). The tray was drawn only when the helper sent something, so a helper
+       thinking quietly (a continued one, minutes long) showed a time that stood still. */
+    if (this.chipTick !== null) window.clearTimeout(this.chipTick);
+    const tick = (): void => {
+      this.chipTick = null;
+      if (!this.chipTray || !tickChipTimes(this.chipTray, (id) => this.plugin.subagents.get(id))) return;
+      this.chipTick = window.setTimeout(tick, 1000);
+    };
+    this.chipTick = chips.some((t) => t.status === 'running') ? window.setTimeout(tick, 1000) : null;
+  }
+
+  private chipTick: number | null = null;
+
+  /* ------------------------------------------------------- running row */
+
+  /** This chat's background work before it knew its session key; filed under the key once it does. */
+  private scratchWork: BackgroundWork | null = null;
+  private watchedWork: BackgroundWork | null = null;
+  private runningTick: number | null = null;
+  private runningResize: ResizeObserver | null = null;
+  private runningWidth = 0;
+
+  /** This session's background work: the plugin keeps it (it outlives this view, a closed tab and a reload). */
+  private get work(): BackgroundWork {
+    const key = this.hostKey;
+    let work: BackgroundWork;
+    if (key) {
+      work = this.scratchWork ? this.plugin.background.adopt(key, this.scratchWork) : this.plugin.background.for(key);
+      this.scratchWork = null;
+    } else {
+      work = this.scratchWork ??= new BackgroundWork(this.plugin.background.loadId);
+    }
+    if (this.watchedWork !== work) {
+      this.watchedWork = work;
+      this.register(work.onChange(() => this.renderRunning()));
+    }
+    return work;
+  }
+
+  private watchRunningWidth(el: HTMLElement): void {
+    const RO = (el.win as Window & { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
+    if (!RO) return;
+    const observer = new RO(() => {
+      // Redrawn when the chips that fit change, never on every pixel.
+      const w = el.clientWidth;
+      if (Math.abs(w - this.runningWidth) < 40) return;
+      this.runningWidth = w;
+      this.renderRunning();
+    });
+    observer.observe(el.parentElement ?? el);
+    this.runningResize = observer;
+  }
+
+  private renderRunning(): void {
+    const el = this.runningEl;
+    if (!el || this.mirror) return;
+    const work = this.work;
+    const items = work.visible();
+    renderRunningRow(el, items, { onOpen: (item, chip) => this.openWork(item, chip) });
+    this.runningWidth = el.clientWidth;
+    if (this.runningTick !== null) window.clearTimeout(this.runningTick);
+    this.runningTick = null;
+    const live = items.some((i) => i.state === 'running' || i.state === 'waiting');
+    const next = work.nextRetire();
+    if (!live && next === null) return;
+    const tick = (): void => {
+      this.runningTick = null;
+      const now = Date.now();
+      // A finished chip whose time is up leaves: the row is drawn again without it.
+      if (next !== null && next <= now) {
+        work.prune(now);
+        this.renderRunning();
+        return;
+      }
+      const still = tickRunningRow(el, (id) => work.get(id), now);
+      if (still || next !== null) this.runningTick = window.setTimeout(tick, still ? 1000 : Math.max(250, next! - now));
+    };
+    this.runningTick = window.setTimeout(tick, live ? 1000 : Math.max(250, next! - Date.now()));
+  }
+
+  /** A chip clicked: a helper this chat watched opens its work here; anything else shows its card. */
+  private openWork(item: WorkItem, chip: HTMLElement): void {
+    if (item.kind === 'helper' && this.plugin.subagents.get(item.id) && this.helperView) {
+      this.helperView.open(item.id);
+      return;
+    }
+    openWorkCard(chip, item);
   }
 
   /* ----------------------------------------------------------- archive */
@@ -3340,10 +5104,11 @@ export class ChatView extends ItemView {
     if (!sessionId || !store) return { turns: [], events: [] };
     const { entries } = await store.read(sessionId, this.plugin.vaultPath, ARCHIVE_READ_CAP);
     if (entries.length === 0) {
-      const turns: LoggedTurn[] = this.transcript.map((t) => ({ role: t.role, text: t.text, at: t.at }));
+      const turns: LoggedTurn[] = this.transcript.map((t) => ({ role: t.role, text: t.text, at: t.at, ...(t.via ? { via: t.via } : {}) }));
       const last = [...turns].reverse().find((t) => t.role === 'assistant');
       const worked = this.workedOn(this.events);
-      if (last && worked.length) last.touched = worked;
+      if (last && worked.changed.length) last.changed = worked.changed;
+      if (last && worked.read.length) last.read = worked.read;
       return { turns, events: this.events };
     }
     // The session file keeps no times; the turns this tab saw carry theirs.
@@ -3356,25 +5121,28 @@ export class ChatView extends ItemView {
       let answer: LoggedTurn | null = null;
       for (const event of entry.events) {
         events.push(event);
-        if (event.kind === 'text-final' && event.stream === null && event.text.trim()) {
+        if (event.kind === 'text-final' && event.stream === null && isShownReply(event.text)) {
           answer = { role: 'assistant', text: event.text, at: at('assistant', event.text) };
           turns.push(answer);
         }
       }
       const worked = this.workedOn(entry.events);
       const target = answer ?? [...turns].reverse().find((t) => t.role === 'assistant');
-      if (target && worked.length) target.touched = [...new Set([...(target.touched ?? []), ...worked])];
+      if (target && worked.changed.length) target.changed = [...new Set([...(target.changed ?? []), ...worked.changed])];
+      if (target && worked.read.length) target.read = [...new Set([...(target.read ?? []), ...worked.read])];
     }
     return { turns, events };
   }
 
-  /** The vault notes a run of events read or changed, as link texts. */
-  private workedOn(events: readonly ChatEvent[]): string[] {
+  /** The vault notes a run of events changed, and the ones it only read, as link texts (1.4.3). */
+  private workedOn(events: readonly ChatEvent[], skip: readonly string[] = []): { changed: string[]; read: string[] } {
     const root = `${this.plugin.archiveFolder()}/`;
-    return touchedPaths(events, this.plugin.vaultPath)
+    const { changed, read } = workedFiles(events, this.plugin.vaultPath, skip);
+    const links = (paths: readonly string[]) => paths
       .filter((p) => !p.startsWith(root))
       .map((p) => this.plugin.bots.linkTo(p))
       .filter((l): l is string => !!l);
+    return { changed: links(changed), read: links(read) };
   }
 
   /** Where the archive writes notes: through Obsidian, so a saved chat is a note at once. */
@@ -3438,7 +5206,7 @@ export class ChatView extends ItemView {
         permissionMode: this.store.state.permissionMode,
         turns: record.turns,
         events: record.events,
-        subagents: this.plugin.subagents.all(),
+        subagents: this.plugin.subagents.all().filter((t) => t.owner === null || t.owner === this.subagentOwner),
         tokens: this.store.state.usage?.totalTokens ?? 0,
         ...(this.continuedFrom ? { continuedFrom: this.continuedFrom } : {}),
         pluginVersion: this.plugin.manifest.version,
@@ -3453,6 +5221,11 @@ export class ChatView extends ItemView {
   }
 
   /** Repaint rung 4 alone. The settings tab calls this when a switch flips. */
+  /** The Simple chip follows the setting (1.8.0-test.7); the steps themselves follow a class on the body. */
+  syncSimpleMode(): void {
+    this.composer?.setSimple(this.plugin.settings.simpleMode === true);
+  }
+
   repaintFacts(): void {
     this.statusline?.render(this.store.state);
   }
@@ -3486,7 +5259,35 @@ export class ChatView extends ItemView {
     if (nearBottom) window.requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
   }
 
+  /* THE CONVERSATION MOVES WITH THE BOX. When the pane gets shorter (a phone's
+     keyboard coming up, the box growing as you write), the bottom of the
+     conversation stays where it was on screen and the rest moves up, rather
+     than the newest messages slipping under the keyboard (an iPhone,
+     2026-12-01). It gets taller again the same way. */
+  private anchorToBottomOnResize(el: HTMLElement): void {
+    if (typeof ResizeObserver === 'undefined') return;
+    let last = el.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const now = el.clientHeight;
+      const delta = last - now;
+      last = now;
+      if (delta !== 0) el.scrollTop += delta;
+    });
+    observer.observe(el);
+    this.register(() => observer.disconnect());
+  }
+
   /** Land at the end of a resumed conversation: the newest turn is the point. */
+  /** The connectors as they are now, into this chat's running session (a signed-in app, a renewed access). */
+  async refreshConnectors(): Promise<void> {
+    if (this.session?.setConnectors) await this.session.setConnectors(this.plugin.connectors.serversFor(this.botId));
+  }
+
+  /** The newest message in view: after the tab shows this session (1.8.0-test.7). */
+  showLatest(): void {
+    this.scrollToEnd();
+  }
+
   private scrollToEnd(): void {
     const el = this.scroller;
     if (!el) return;
@@ -3530,4 +5331,34 @@ function playChime(): void {
   } catch {
     // A chime that cannot play is a chime that stays quiet.
   }
+}
+
+/* ------------------------------------------------------------ videos (1.8.0-test.9) */
+
+/** What the chat shows of a message's attachments: its pictures, and one still of each video that has one. */
+export function shownImages(attachments: readonly Attachment[]): TurnImage[] {
+  /* A video goes with a URL that plays it (1.8.0-test.18, feedback: a sent video no longer played): its still was all the
+     message kept, so the chat and the lightbox showed a picture of it. A video without a still still shows, as a player. */
+  return attachments
+    .filter((a) => (a.data && a.mediaType) || a.video?.src)
+    .map((a) => ({ name: a.name, mediaType: a.mediaType, data: a.data, ...(a.video?.src ? { video: a.video.src } : {}) }));
+}
+
+/** The pictures the model gets as they are: everything but the videos (theirs come from `videoExtras`). */
+function modelPictures(attachments: readonly Attachment[]): TurnImage[] {
+  return attachments.filter((a) => !a.video && a.data && a.mediaType).map((a) => ({ name: a.name, mediaType: a.mediaType, data: a.data }));
+}
+
+/** Each video's stills and contact sheet as pictures, and the words about it (its path, length, transcript). */
+export function videoExtras(attachments: readonly Attachment[]): { images: TurnImage[]; note: string } {
+  const images: TurnImage[] = [];
+  const notes: string[] = [];
+  for (const a of attachments) {
+    const v = a.video;
+    if (!v) continue;
+    const p = v.prepared;
+    for (const img of p?.images ?? []) images.push({ name: `${a.name}, ${img.name}`, mediaType: 'image/jpeg', data: img.data });
+    notes.push(videoNote({ name: a.name, path: v.temp ? '(pasted, not kept)' : v.path, durationSec: v.durationSec, frames: p?.frames ?? 0, interval: p?.interval ?? 0, sheet: p?.sheet ?? false, transcript: p?.transcript ?? null, ffmpeg: v.ffmpeg !== null }));
+  }
+  return { images, note: notes.join('\n\n') };
 }

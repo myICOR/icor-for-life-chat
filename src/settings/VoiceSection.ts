@@ -8,132 +8,143 @@
  * section it is its own class, outside `settingDefinitions()`, because what it
  * keeps is not a ChatSettings row (voice.json and the keychain). */
 
-import { Notice, Setting, setIcon } from 'obsidian';
+import { Notice, setIcon } from 'obsidian';
+import type { Setting } from 'obsidian';
+import { connectBlock, group, secretField, setRow, toggleRow } from '../icor-kit';
+import { COPY } from './copy';
 import type IcorChatPlugin from '../main';
 import { BotFace } from '../bots/faceView';
 import { GET_KEY_URL, VoiceSetupError } from '../voice/elevenlabs';
 
 export class VoiceSettingsSection {
-  private draft = '';
   private faces: BotFace[] = [];
   private audio: HTMLAudioElement | null = null;
+  private host: HTMLElement | null = null;
+  private seq = 0;
 
   constructor(private readonly plugin: IcorChatPlugin) {}
 
   discard(): void {
-    this.draft = '';
     this.audio?.pause();
     this.audio = null;
     for (const f of this.faces) f.destroy();
     this.faces = [];
   }
 
-  render(container: HTMLElement): void {
+  /** Draws "Voice calls" (the ElevenLabs connection block) into `into`, and again on every change. */
+  render(into: HTMLElement): void {
+    this.host = into;
+    this.paint();
+  }
+
+  private paint(): void {
+    const container = this.host;
+    if (!container) return;
     for (const f of this.faces) f.destroy();
     this.faces = [];
     container.empty();
+    this.seq += 1;
+    const seq = this.seq;
     const voice = this.plugin.voice;
     const state = voice.state;
 
-    new Setting(container)
-      .setName('Voice calls')
-      .setDesc('Call a bot and talk to it. The bot does the work in its chat, as if you had typed it; the call is kept in its conversation. Uses your own ElevenLabs account.')
-      .addToggle((t) =>
-        t.setValue(state.enabled).onChange(async (v) => {
-          state.enabled = v;
-          await voice.save();
-          this.plugin.refreshVoiceUi();
-          this.render(container);
-        }),
-      );
-    if (!state.enabled) return;
+    const g = group(container, { name: 'Voice calls', lede: 'Call a bot and talk to it; the call is kept in its chat.' });
+    g.body.remove();
+    const block = connectBlock(g.el, {
+      service: 'elevenlabs', name: 'ElevenLabs', logo: 'audio-lines', state: 'checking', status: 'Checking…', action: null,
+      token: {
+        steps: [{ text: 'Open API keys at ElevenLabs', href: GET_KEY_URL }, 'Create a key that may use Agents, Voices and Text to speech', 'Paste it here'],
+        label: 'ElevenLabs API key', placeholder: 'Paste your ElevenLabs key',
+        connect: async (v: string) => {
+          try {
+            await voice.writeKey(v);
+            state.enabled = true;
+            await voice.save();
+            this.plugin.refreshVoiceUi();
+            new Notice('ElevenLabs key saved.');
+          } catch (error) {
+            new Notice(error instanceof Error ? error.message : String(error));
+          }
+          this.paint();
+        },
+      },
+      foot: { manage: { label: 'Manage keys at ElevenLabs', href: GET_KEY_URL } },
+    });
 
-    new Setting(container).setName('Provider').setDesc('ElevenLabs agents. Others may follow.').addDropdown((d) => d.addOption('elevenlabs', 'ElevenLabs').setValue('elevenlabs').setDisabled(true));
-
-    const keyRow = new Setting(container)
-      .setName('ElevenLabs API key')
-      .setDesc(`Kept in ${voice.keyPlaceWords()}, never shown again. It needs access to Agents, Voices and Text to speech.`);
-    // A block body, never `(k) => keyRow.setDesc(...)`: every Obsidian Setting
-    // and component has a `then` method, so returning one from a promise
-    // callback makes the promise adopt it, forever. That froze Obsidian
-    // whenever this tab opened with voice calls on (0.22.1).
+    // A block body, never `(k) => block.setState(...)` returned: every Obsidian Setting has a `then` method, and a
+    // promise callback that returns one adopts it forever (it froze Obsidian once, 0.22.1).
     void voice.readKey().then((k) => {
-      keyRow.setDesc(`${k ? 'A key is saved' : 'No key yet'}; kept in ${voice.keyPlaceWords()}, never shown again. It needs access to Agents, Voices and Text to speech.`);
-    });
-    keyRow.addText((t) => {
-      t.inputEl.type = 'password';
-      t.setPlaceholder('Paste a new key').onChange((v) => (this.draft = v));
-    });
-    keyRow.addButton((b) =>
-      b.setButtonText('Save key').onClick(async () => {
-        if (!this.draft.trim()) return;
+      if (seq !== this.seq) return;
+      if (!k) {
+        block.setState({ state: 'off', status: 'Not connected · uses your own ElevenLabs account', action: null });
+        return;
+      }
+      const setUp = async (button: string): Promise<void> => {
+        block.setState({ state: 'checking', status: `${button}…`, action: null });
         try {
-          await voice.writeKey(this.draft);
-          this.draft = '';
+          await voice.refreshVoices();
+          await voice.ensureAgent();
+          new Notice('Voice calls are ready.');
+        } catch (error) {
+          new Notice(error instanceof VoiceSetupError ? error.message : `Couldn't set up voice calls: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        this.paint();
+      };
+      if (!state.agentId) block.setState({ state: 'partial', status: 'Key saved · set up the voice agent in your account', action: { label: 'Set up', run: () => void setUp('Setting up') } });
+      else block.setState({ state: 'on', status: `Ready · the voice agent is set up${state.enabled ? '' : ' · calls are off'}`, action: { label: 'Check again', run: () => void setUp('Checking') } });
+      this.renderBody(block.body);
+    });
+  }
+
+  /** While a key is saved: the switch, the key's Replace, and the voices. */
+  private renderBody(body: HTMLElement): void {
+    const voice = this.plugin.voice;
+    const state = voice.state;
+    toggleRow<Setting>(body, {
+      ...COPY.voiceOn,
+      value: state.enabled,
+      onChange: async (v) => {
+        state.enabled = v;
+        await voice.save();
+        this.plugin.refreshVoiceUi();
+        this.paint();
+      },
+    });
+    const keyRow = setRow<Setting>(body, { name: 'ElevenLabs key', sub: `Kept in ${voice.keyPlaceWords()}, never shown again.` });
+    secretField(keyRow, {
+      saved: true, label: 'ElevenLabs API key', placeholder: 'Paste a new key',
+      onSave: async (v) => {
+        try {
+          await voice.writeKey(v);
           new Notice('ElevenLabs key saved.');
-          this.render(container);
         } catch (error) {
           new Notice(error instanceof Error ? error.message : String(error));
         }
-      }),
-    );
-    this.renderGetKey(container);
-
-    const ready = state.agentId ? 'Ready: the voice agent is set up in your ElevenLabs account.' : 'Makes one agent in your ElevenLabs account that every bot speaks through.';
-    new Setting(container)
-      .setName('Set up')
-      .setDesc(ready)
-      .addButton((b) =>
-        b
-          .setButtonText(state.agentId ? 'Check again' : 'Set up')
-          .setCta()
-          .onClick(async () => {
-            b.setDisabled(true).setButtonText('Working…');
-            try {
-              await voice.refreshVoices();
-              await voice.ensureAgent();
-              new Notice('Voice calls are ready.');
-            } catch (error) {
-              new Notice(error instanceof VoiceSetupError ? error.message : `Could not set up voice calls: ${error instanceof Error ? error.message : String(error)}`);
-            }
-            this.render(container);
-          }),
-      );
-
-    this.renderVoices(container);
-  }
-
-  /** How to get a key, with the page one click away: the three steps ElevenLabs asks for. */
-  private renderGetKey(container: HTMLElement): void {
-    const box = container.createDiv({ cls: 'aic-voice-getkey' });
-    const steps = box.createEl('ol');
-    const first = steps.createEl('li');
-    first.appendText('Sign in to ElevenLabs, or make a free account, and open ');
-    const link = first.createEl('a', { text: 'API keys', href: GET_KEY_URL });
-    link.setAttr('target', '_blank');
-    link.setAttr('rel', 'noopener');
-    first.appendText(' in its dashboard.');
-    steps.createEl('li', { text: 'Create an API key with access to agents, voices and text to speech; the others can stay off.' });
-    steps.createEl('li', { text: 'Copy it, paste it above and save it. ElevenLabs shows a key only once.' });
+        this.paint();
+      },
+    });
+    if (state.enabled) this.renderVoices(body);
   }
 
   /** The voices as cards: name, a few traits, a preview, the bots that use it; the default marked. */
   private renderVoices(container: HTMLElement): void {
     const voice = this.plugin.voice;
     const state = voice.state;
-    new Setting(container)
-      .setName('Voices')
-      .setDesc(state.voices.length ? 'Click a card to make it the default voice. Each bot can have its own on its details page.' : 'Set up loads your voices.')
-      .addExtraButton((b) =>
-        b.setIcon('refresh-cw').setTooltip('Load the voices again').onClick(async () => {
-          try {
-            await voice.refreshVoices();
-          } catch (error) {
-            new Notice(error instanceof Error ? error.message : String(error));
-          }
-          this.render(container);
-        }),
-      );
+    setRow<Setting>(container, {
+      ...COPY.voiceDefault,
+      sub: state.voices.length ? COPY.voiceDefault.sub : 'Set up loads your voices.',
+      info: 'Each bot can have its own voice on its details page.',
+      stack: state.voices.length > 0,
+    }).addExtraButton((b) =>
+      b.setIcon('refresh-cw').setTooltip('Load the voices again').onClick(async () => {
+        try {
+          await voice.refreshVoices();
+        } catch (error) {
+          new Notice(error instanceof Error ? error.message : String(error));
+        }
+        this.paint();
+      }),
+    );
     if (!state.voices.length) return;
     const grid = container.createDiv({ cls: 'aic-voice-grid' });
     const bots = this.plugin.bots.bots;
@@ -155,8 +166,10 @@ export class VoiceSettingsSection {
         play.addEventListener('click', (e) => {
           e.stopPropagation();
           this.audio?.pause();
-          this.audio = new Audio(v.previewUrl ?? '');
-          void this.audio.play();
+          const audio = container.createEl('audio', { attr: { src: v.previewUrl ?? '' } });
+          audio.detach();
+          this.audio = audio;
+          void audio.play();
         });
       }
       card.createDiv({ cls: 'aic-voice-card__name', text: v.name });
@@ -166,7 +179,7 @@ export class VoiceSettingsSection {
         state.defaultVoiceId = v.id;
         state.defaultVoiceName = v.name;
         await voice.save();
-        this.render(container);
+        this.paint();
       };
       card.addEventListener('click', () => void choose());
       card.addEventListener('keydown', (e) => {

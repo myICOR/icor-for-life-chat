@@ -11,6 +11,7 @@ import esbuild from 'esbuild';
 // it was right: `builtinModules` is the same list, maintained by Node itself.
 import { builtinModules as builtins } from 'node:module';
 import process from 'node:process';
+import { readFileSync } from 'node:fs';
 
 const production = process.argv[2] === 'production';
 
@@ -35,7 +36,8 @@ const context = await esbuild.context({
   treeShaking: true,
   sourcemap: production ? false : 'inline',
   minify: production,
-  banner: { js: importMetaShim },
+  // tools/timer-shim.js: the SDK's .unref() on browser timers (see the file).
+  banner: { js: `${importMetaShim}\n${readFileSync(new URL('./tools/timer-shim.js', import.meta.url), 'utf8')}` },
   define: {
     'import.meta.url': '__icorImportMetaUrl',
     'import.meta.dirname': '__icorImportMetaDirname',

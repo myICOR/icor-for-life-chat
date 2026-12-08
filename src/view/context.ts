@@ -1,5 +1,5 @@
 /* What the model can see without being told: the note that is open, and the
- * text that is selected in it. Tom calls this a core function, so it is
+ * text that is selected in it. This is called a core function, so it is
  * tracked continuously and shown before it is sent - the tray is the consent
  * surface. Nothing is attached that the user cannot see in the composer.
  *
@@ -35,7 +35,7 @@ export function readContext(app: App, remembered?: MarkdownView | null, front?: 
      selection. Holista was told "PVS Niedersachsen" from an invoice while a
      board was in front, and could not say which card was selected. */
   const frontView = front?.view;
-  if (frontView && frontView.getViewType() === 'canvas' && frontView instanceof FileView && frontView.file) {
+  if (frontView instanceof FileView && frontView.file && (frontView.getViewType() === 'canvas' || frontView.file.extension === 'canvas')) {
     const file = frontView.file;
     let cards: string[] = [];
     let cardCount: number | undefined;
@@ -48,6 +48,12 @@ export function readContext(app: App, remembered?: MarkdownView | null, front?: 
       cards = [];
     }
     return { path: file.path, basename: file.basename, selection: null, fromLine: null, toLine: null, kind: 'canvas', cards, ...(cardCount !== undefined ? { cardCount } : {}) };
+  }
+  /* Any other file in front (a PDF, a picture, a base) is what the person is
+     looking at: it names the chip, not the last note they had open (1.5.2). */
+  if (frontView instanceof FileView && !(frontView instanceof MarkdownView) && frontView.file && !app.workspace.getActiveViewOfType(MarkdownView)) {
+    const file = frontView.file;
+    return { path: file.path, basename: file.basename, selection: null, fromLine: null, toLine: null };
   }
   const active =
     app.workspace.getActiveViewOfType(MarkdownView) ?? (frontView instanceof MarkdownView ? frontView : null) ?? remembered ?? firstMarkdownView(app);

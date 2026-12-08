@@ -62,6 +62,8 @@ export interface Pane {
    * owns `is-empty`; empty until `ChatView` has something measured to say.
    */
   engineStatus: HTMLElement;
+  /** What runs in the background for this session (1.8.0-test.17): above the pins, under the goal. `renderRunningRow` owns `is-empty`. */
+  running: HTMLElement;
   /** Rung 0. The pin tray above the stream; `renderPinTray` owns `is-empty`. */
   pins: HTMLElement;
   /** Rung 1. The scroll box; `.aic-column` is the width-capped child. */
@@ -94,6 +96,9 @@ export function buildPane(root: HTMLElement, opts: PaneOptions): Pane {
      the scroller rather than inside it because its whole job is to stay put
      while the stream moves: the prompt the conversation is about, always in
      sight. Empty until something is pinned, and zero height while empty. */
+  /* THE RUNNING ROW (1.8.0-test.17, ICOR-57): the session's helpers and background commands, always in sight while
+     they run, whatever the stream shows. The goal bar goes above it (ChatView.paintGoal). */
+  const running = root.createDiv({ cls: 'aic-running is-empty' });
   const pins = root.createDiv({ cls: 'aic-pins is-empty' });
 
   const scroller = root.createDiv({ cls: 'aic-stream' });
@@ -122,5 +127,5 @@ export function buildPane(root: HTMLElement, opts: PaneOptions): Pane {
   const facts = composer.factsEl;
   const statusline = opts.facts ? new Statusline(facts, opts.facts) : new Statusline(facts);
 
-  return { root, engineStatus, pins, scroller, column, dock, chipTray, composer, statusline, facts };
+  return { root, engineStatus, running, pins, scroller, column, dock, chipTray, composer, statusline, facts };
 }

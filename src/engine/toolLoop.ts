@@ -33,6 +33,19 @@ export interface OwnKeyEngineConfig {
   system: string;
   model: string;
   maxTokens: number;
+  /** Pictures sent with this turn's message; the model sees them before the words. */
+  images?: ReadonlyArray<{ mediaType: string; data: string }>;
+  /** Dollars this turn may still spend under the person's limits; null or absent for no limit. */
+  budgetUsd?: number | null;
+}
+
+/** What the model is told, and the history keeps, when a turn stops at the spending limit. */
+export const BUDGET_STOP_TEXT = 'Stopped here: this reply reached your spending limit.';
+
+/** The person's message as the model gets it: the words alone, or the pictures then the words. */
+export function userMessageContent(text: string, images: ReadonlyArray<{ mediaType: string; data: string }> = []): EngineMessage['content'] {
+  if (!images.length) return text;
+  return [...images.map((i): EngineContentPart => ({ type: 'image', mediaType: i.mediaType, data: i.data })), { type: 'text', text }];
 }
 
 export type OwnKeyHooks = Pick<SessionHooks, 'onEvent' | 'onApprovalRequest' | 'onApprovalSettled'>;
@@ -84,7 +97,7 @@ export async function runOwnKeyTurn(
   writeGate: WriteApprovalGate,
   signal: AbortSignal,
 ): Promise<TurnResult> {
-  const history: EngineMessage[] = [...priorHistory, { role: 'user', content: userText }];
+  const history: EngineMessage[] = [...priorHistory, { role: 'user', content: userMessageContent(userText, config.images) }];
   const broker = new OwnKeyApprovalBroker(hooks.onApprovalRequest, hooks.onApprovalSettled);
   const startedAt = Date.now();
 
@@ -217,6 +230,16 @@ export async function runOwnKeyTurn(
       history.push({ role: 'user', content: resultParts });
 
       if (round.stopReason !== 'tool_use') turnEnded = true;
+      /* THE LIMIT HOLDS INSIDE A TURN TOO: a reply that reads note after note
+         is many calls. Checked after the tools ran, so the history stays
+         whole (every tool call has its result) and ends on an assistant line
+         the next message can follow. */
+      if (!turnEnded && typeof config.budgetUsd === 'number' && (totalCostUsd ?? 0) >= config.budgetUsd) {
+        history.push({ role: 'assistant', content: BUDGET_STOP_TEXT });
+        erred = true;
+        turnEnded = true;
+        emit({ kind: 'error', message: `${BUDGET_STOP_TEXT} Raise it under Settings, AI engine on this device, to go on.`, stream: null });
+      }
     }
     if (!turnEnded) {
       // The `for` loop exhausted MAX_TOOL_ROUNDS without the model ever

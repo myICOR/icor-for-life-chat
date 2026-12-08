@@ -1,6 +1,6 @@
 /* The bots' faces: the geometry. Ported unchanged from AYNIC 2.0 (myICOR/aynic,
  * shared/agentFace.ts, "agents are faces, people are letters"; published here
- * with Tom's OK, 2026-11-29). Each shape is one closed line in a 100x100 box
+ * with the OK, 2026-11-29). Each shape is one closed line in a 100x100 box
  * with two eyes; the line thins as the face shrinks. Pure: faceView.ts draws
  * and moves it. */
 export type Pt = [number, number];
@@ -149,7 +149,7 @@ S.squiggle = () => [radial((t) => 0.8 + 0.11 * Math.sin(5 * t + 0.4) + 0.07 * Ma
 S.holista = holistaKnot;
 
 /* ---------- the bots' own shapes (0.27.0) ----------
- * Tom, 2026-11-30, on a four-lobed Holista drawn in the INKLINE
+ * Feedback, 2026-11-30, on a four-lobed Holista drawn in the INKLINE
  * work: "I like better than the venn diagram version. for all the others,
  * I'd like similar shapes". So a bot is a soft shape made of ICOR's circles
  * (since 0.32.0): few parts, round, no pictures. The pictures above (a crown, a megaphone) stay only for the moments
@@ -210,7 +210,7 @@ const SOFT: Record<string, () => ShapeDef> = {
 };
 Object.assign(S, SOFT);
 
-/* WORK SHAPES (0.35.0). Tom, 2026-11-30: "add 20 more shapes that represent
+/* WORK SHAPES (0.35.0). Feedback, 2026-11-30: "add 20 more shapes that represent
  * different work areas like the speech buble does". Each is one soft
  * silhouette you can read at a glance, with room for the eyes, and at most a
  * couple of faint detail lines (an envelope's flap, a calendar's header, a
@@ -269,11 +269,11 @@ const WORK: Record<string, () => ShapeDef> = {
 };
 Object.assign(S, WORK);
 /* Holista: four round lobes with soft notches between them (redrawn
- * 2026-11-30 from Tom's picture; the Venn knot was 0.25.0's). */
+ * 2026-11-30 from the reference picture; the Venn knot was 0.25.0's). */
 S.holista = () => [softUnion(ring(4, 0.56, 0.6, Math.PI / 4), 40), [0, 0, 0.58], 1.2];
 
 /* ---------- colour and pose (0.28.0) ----------
- * Tom, 2026-11-30: "let me also pick colors and switch from outline to
+ * Feedback, 2026-11-30: "let me also pick colors and switch from outline to
  * filled color, which would need different eye color, like black. And also
  * make the move in 3D in the directions the eyes are looking". A face is a
  * filled shape in its bot's colour with ink eyes. */
@@ -284,8 +284,19 @@ export const BOT_COLOURS: ReadonlyArray<readonly [string, string]> = [
   ['yellow', '#EEC04F'], ['brown', '#9A6B45'], ['slate', '#737985'], ['paper', '#F2EFE8'],
   ['marker', '#FF5A2D'],
 ];
-/** INKLINE's one accent: the lead bot's colour unless it chose another (Tom, 2026-11-30: "make default orchestrator bot INKLINE accent color"). */
+/** INKLINE's one accent: the lead bot's colour unless it chose another (feedback, 2026-11-30: "make default orchestrator bot INKLINE accent color"). */
 export const LEAD_COLOUR = '#FF5A2D';
+/**
+ * The colour a bot's NAME may take beside its face (1.8.0-test.11): its own, unless that is the marker. The marker is
+ * INKLINE's one accent and lands on one thing per view, so a bot in the marker shows only its face in it; its name
+ * then takes the muted text colour (null here).
+ */
+export function nameColour(color: string | null | undefined): string | null {
+  const c = (color ?? '').trim();
+  if (!c) return null;
+  const named = BOT_COLOURS.find(([n]) => n === c.toLowerCase())?.[1] ?? c;
+  return named.toUpperCase() === LEAD_COLOUR || c.toLowerCase() === 'marker' ? null : c;
+}
 /** A bot's colour: a hex it chose, a palette name, the marker for the lead, or one its name picks (Holista's lobes are paper). */
 export function botColour(name: string, color: string | null | undefined, shape?: string | null, lead = false): string {
   const c = (color ?? '').trim();
@@ -367,7 +378,10 @@ export function faceIconSvg(name: string, face: string | null | undefined, color
   }).join('');
   /* Both looks are in the icon: the body class for outline faces turns the
      fill off and the line on, in the colour the group carries. */
-  return `<g class="aic-ico${isPale(fill) ? ' is-pale' : ''}" color="${fill}" transform="rotate(${roll.toFixed(2)} 50 50)"><path class="aic-ico-shape" d="${d}" fill="${fill}" stroke="none"/>${detailEls}${eyeEls}</g>`;
+  /* `is-marker`: a face in INKLINE's marker (Holista, the lead). It yields its orange on a tab while ICOR Interface's App
+     navigation already shows the window's one marker (body.icor-an-has-marker, 1.8.0-test.20). */
+  const marker = fill.toUpperCase() === LEAD_COLOUR;
+  return `<g class="aic-ico${isPale(fill) ? ' is-pale' : ''}${marker ? ' is-marker' : ''}" color="${fill}" transform="rotate(${roll.toFixed(2)} 50 50)"><path class="aic-ico-shape" d="${d}" fill="${fill}" stroke="none"/>${detailEls}${eyeEls}</g>`;
 }
 
 /** The shapes a bot can wear, in the order the picker shows them (holista and squiggle are Holista's and Jev's). */
@@ -390,7 +404,7 @@ const LEGACY: Record<string, string> = {
 export function botShape(name: string, face: string | null | undefined, lead = false): string {
   /* The lead (the main bot, Holista in an ICOR for Life vault) wears the
      four-leaf clover unless it chose another shape; the crown was the lead's
-     picture before 0.27.0 (Tom, 2026-11-30). */
+     picture before 0.27.0 (feedback, 2026-11-30). */
   if (lead && (!face || face === 'crown')) return 'holista';
   if (face && (RESERVED.has(face) || BOT_SHAPES.includes(face))) return face;
   if (face && LEGACY[face]) return LEGACY[face];
@@ -432,7 +446,7 @@ export function figureGeometry(name: string, shape: string | null | undefined, p
   const sh = shape && S[shape] ? shape : 'rosette';
   const [raw, [ex, ey, gap], ef = 1, rawDetails = []] = S[sh]!();
   const r = rng(name || sh, 2);
-  /* Tall eyes for every bot unless it chose others (Tom, 2026-11-30:
+  /* Tall eyes for every bot unless it chose others (feedback, 2026-11-30:
      "vertical elipses"): two upright ellipses about twice as tall as wide,
      no pupils. */
   const style = (eyeStyle && (EYE_STYLES as readonly string[]).includes(eyeStyle) ? eyeStyle : sh === 'pixel' ? 'square' : 'tall') as EyeStyleName;
@@ -443,7 +457,7 @@ export function figureGeometry(name: string, shape: string | null | undefined, p
   const T = ([x, y]: Pt): Pt => [50 + (x - cx) * s, 50 + (y - cy) * s];
   const line = resample(raw.map(T), 192);
   const small = px < 40, er = Math.max(size, (1.1 * 100) / px);
-  // A bold outline, about 6.5% of the face (Tom's Holista picture, 2026-11-30); never thinner than 1.3px.
+  // A bold outline, about 6.5% of the face (the Holista reference picture, 2026-11-30); never thinner than 1.3px.
   const sw = Math.max(1.3, Math.round(px * 0.065 * 10) / 10);
   // Half the width and half the height of each eye, an ellipse.
   const [rx, ry] = style === 'tall' ? [er * 0.76, er * 1.52] : style === 'wide' ? [er * 1.35, er * 0.72] : style === 'small' ? [er * 0.78, er * 0.78] : [er, er];

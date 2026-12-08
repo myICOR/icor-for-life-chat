@@ -31,6 +31,11 @@
  * (parsing a skill, summarising the schema, writing the prompt) takes strings,
  * so it is tested without a vault. */
 
+import { LEGACY_SCHEMA_PATH, SCHEMA_PATHS, schemaSummary, schemaTypeCount } from '../schema';
+import { bashAllowRules, vaultSearchTools } from '../safety/readOnlyShell';
+import type { VaultSearchTools } from '../safety/readOnlyShell';
+export { SCHEMA_PATH, LEGACY_SCHEMA_PATH, SCHEMA_PATHS, schemaTypeCount, schemaFolders, schemaSummary, schemaMap } from '../schema';
+
 export const AGENTS_FILE = 'AGENTS.md';
 export const CLAUDE_FILE = 'CLAUDE.md';
 /** The person's own page: read into the prompt, never written (see isReadOnlyVaultFile). */
@@ -39,9 +44,6 @@ export const ABOUT_FILE = 'AboutMe.md';
  *  `_System/Skills` is where the skills lived before they moved into `09 AI` (2026-11-28). */
 export const SKILL_ROOTS = ['09 AI/Skills', '_System/Skills', '.agents/skills', '.claude/skills'] as const;
 /** The schema's home, and where vaults built before 2026-11-20 keep it. The first that parses wins. */
-export const SCHEMA_PATH = '_System/schema.json';
-export const LEGACY_SCHEMA_PATH = '.icor-for-life/schema.json';
-export const SCHEMA_PATHS = [SCHEMA_PATH, LEGACY_SCHEMA_PATH] as const;
 /** The hidden skill folders, which only the adapter can read. */
 const HIDDEN_SKILL_ROOTS = ['.agents/skills', '.claude/skills'] as const;
 
@@ -63,6 +65,8 @@ export interface VaultContext {
   skills: VaultSkill[];
   /** The schema's own text and its parsed type count, or null when absent or unreadable. */
   schema: { path: string; text: string; types: number } | null;
+  /** The vault's own search tools a bot may run without a card (1.5.10); absent before 1.5.10's read. */
+  searchTools?: VaultSearchTools;
 }
 
 export const EMPTY_VAULT_CONTEXT: VaultContext = { instructions: null, about: null, skills: [], schema: null };
@@ -104,125 +108,6 @@ export function parseSkill(source: string, path: string): VaultSkill {
     }
   }
   return { name, description, path };
-}
-
-interface SchemaType {
-  label?: unknown;
-  description?: unknown;
-  folder?: unknown;
-  path?: unknown;
-  required?: unknown;
-  fields?: unknown;
-  values?: unknown;
-  links?: unknown;
-}
-
-function strings(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
-}
-
-/** How many note types the schema declares, or null when it is not a schema. */
-export function schemaTypeCount(text: string): number | null {
-  try {
-    const parsed = JSON.parse(text) as { types?: unknown };
-    if (typeof parsed.types !== 'object' || parsed.types === null) return null;
-    return Object.keys(parsed.types).length;
-  } catch {
-    return null;
-  }
-}
-
-function record(value: unknown): Record<string, unknown> | null {
-  return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-}
-
-/**
- * The schema's top folders, name to one line. `folders` since ICOR for Life
- * 3.0; a schema written before it calls the same map `rooms`, which is read
- * the same way.
- */
-export function schemaFolders(parsed: { folders?: unknown; rooms?: unknown }): Record<string, unknown> | null {
-  return record(parsed.folders ?? parsed.rooms);
-}
-
-/**
- * The folders as lines: grouped under their stage when the schema has
- * `stages` (a stage with no folder says what it is instead), any folder no
- * stage names after them, and a flat list when there are no stages.
- */
-function folderLines(folders: Record<string, unknown> | null, stages: Record<string, unknown> | null): string[] {
-  const about = (name: string): string => {
-    const what = folders?.[name];
-    return `- ${name}: ${typeof what === 'string' ? what : ''}`.trimEnd();
-  };
-  if (!stages) return folders ? ['Folders:', ...Object.keys(folders).map(about)] : [];
-  const lines = ['Folders, grouped by stage:'];
-  const placed = new Set<string>();
-  for (const [id, raw] of Object.entries(stages)) {
-    const stage = record(raw) ?? {};
-    const label = typeof stage.label === 'string' && stage.label ? stage.label : id;
-    const own = strings(stage.folders);
-    if (!own.length) {
-      lines.push(`${label}: ${typeof stage.about === 'string' && stage.about ? stage.about : 'no folder'}`);
-      continue;
-    }
-    lines.push(`${label}:`);
-    for (const name of own) {
-      placed.add(name);
-      lines.push(about(name));
-    }
-  }
-  const rest = Object.keys(folders ?? {}).filter((name) => !placed.has(name));
-  if (rest.length) lines.push('Other folders:', ...rest.map(about));
-  return lines;
-}
-
-/**
- * The schema as a short list a model can work from: the folders by stage,
- * then one line per note type with its folder, then its required fields,
- * other fields, allowed values and link targets. Returns null for text that
- * is not a schema.
- */
-export function schemaSummary(text: string): string | null {
-  let parsed: { types?: unknown; folders?: unknown; rooms?: unknown; stages?: unknown; common?: unknown };
-  try {
-    parsed = JSON.parse(text) as typeof parsed;
-  } catch {
-    return null;
-  }
-  if (typeof parsed.types !== 'object' || parsed.types === null) return null;
-  const lines: string[] = [];
-  const common = strings(parsed.common);
-  if (common.length) lines.push(`Every note carries: ${common.join(', ')}.`);
-  lines.push(...folderLines(schemaFolders(parsed), record(parsed.stages)));
-  lines.push('Note types (type: folder):');
-  for (const [id, raw] of Object.entries(parsed.types as Record<string, SchemaType>)) {
-    const t = raw ?? {};
-    const folder = typeof t.folder === 'string' ? t.folder : '';
-    const path = typeof t.path === 'string' ? `/${t.path}` : '';
-    const desc = typeof t.description === 'string' ? ` ${t.description}` : '';
-    lines.push(`- ${id}: ${folder}${path}.${desc}`);
-    const required = strings(t.required);
-    const fields = strings(t.fields).filter((f) => !required.includes(f) && !common.includes(f));
-    if (required.length) lines.push(`  required: ${required.join(', ')}`);
-    if (fields.length) lines.push(`  fields: ${fields.join(', ')}`);
-    if (typeof t.values === 'object' && t.values !== null) {
-      for (const [field, allowed] of Object.entries(t.values as Record<string, unknown>)) {
-        const list = strings(allowed);
-        if (list.length) lines.push(`  ${field} is one of: ${list.join(', ')}`);
-      }
-    }
-    if (typeof t.links === 'object' && t.links !== null) {
-      const links: string[] = [];
-      for (const [field, link] of Object.entries(t.links as Record<string, unknown>)) {
-        const to = typeof link === 'object' && link !== null ? (link as { to?: unknown; many?: unknown }) : {};
-        if (typeof to.to !== 'string') continue;
-        links.push(`${field} -> ${to.to}${to.many === true ? ' (many)' : ''}`);
-      }
-      if (links.length) lines.push(`  links: ${links.join(', ')}`);
-    }
-  }
-  return lines.join('\n');
 }
 
 /** What the empty state says the chat found, in the order a reader looks for it. */
@@ -342,13 +227,18 @@ async function readSchema(adapter: AdapterLike): Promise<VaultContext['schema']>
 }
 
 export async function readVaultContext(adapter: AdapterLike): Promise<VaultContext> {
-  const [agents, claude, aboutText, skills, schema] = await Promise.all([
+  const [agents, claude, aboutText, skills, schema, settings, settingsLocal, hasSearch, hasEntity] = await Promise.all([
     readIfThere(adapter, AGENTS_FILE),
     readIfThere(adapter, CLAUDE_FILE),
     readIfThere(adapter, ABOUT_FILE),
     readSkills(adapter),
     readSchema(adapter),
+    readIfThere(adapter, '.claude/settings.json'),
+    readIfThere(adapter, '.claude/settings.local.json'),
+    adapter.exists('_System/Tools/in-obsidian.py').catch(() => false),
+    adapter.exists('_System/Tools/find-entity.py').catch(() => false),
   ]);
+  const searchTools = vaultSearchTools({ search: hasSearch, findEntity: hasEntity }, [...bashAllowRules(settings), ...bashAllowRules(settingsLocal)]);
   const instructions =
     agents !== null && agents.trim()
       ? { path: AGENTS_FILE, text: agents }
@@ -356,5 +246,5 @@ export async function readVaultContext(adapter: AdapterLike): Promise<VaultConte
         ? { path: CLAUDE_FILE, text: claude }
         : null;
   const about = aboutText !== null && aboutText.trim() ? { path: ABOUT_FILE, text: aboutText } : null;
-  return { instructions, about, skills, schema };
+  return { instructions, about, skills, schema, ...(searchTools.search || searchTools.findEntity ? { searchTools } : {}) };
 }

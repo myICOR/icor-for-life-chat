@@ -1,7 +1,7 @@
 /* THE PANE'S OWN ACTION SURFACE, painted whenever Obsidian hides `.view-header`.
  *
  * Obsidian hides the header entirely in a sidebar - `display: none`, height 0
- * (Tom, 2026-09-07, verified via CDP: the three `addAction` icons exist in the
+ * (feedback, 2026-09-07, verified via CDP: the three `addAction` icons exist in the
  * DOM, none disabled, none hidden by this plugin - the HOST hides their
  * container). Chats open in the right sidebar by default (`leafRoute.ts`), so
  * this is not an edge case: it is most members' every session, and the

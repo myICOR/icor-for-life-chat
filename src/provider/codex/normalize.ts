@@ -83,7 +83,7 @@
  *     request (which names the item before it starts) and the later item
  *     frames land on one row. */
 
-import type { ChatEvent, RateLimitFacts, TurnUsage } from '../../model/types';
+import type { ChatEvent, RateLimitFacts, StepItem, TurnUsage } from '../../model/types';
 import { relativeTo, resultOutput, toolPurpose } from '../tooling';
 import type { CodexMode } from './modes';
 
@@ -97,6 +97,11 @@ function str(v: unknown): string | null {
 
 function num(v: unknown): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+}
+
+/** A recorded time (ms) when there is one: Codex stamps an item's start and end (1.8.0-test.15). */
+export function itemMs(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null;
 }
 
 function firstLine(text: string): string {
@@ -166,11 +171,15 @@ export function codexToolInput(item: Record<string, unknown>, cwd: string): { na
     const tool = str(item.tool) ?? 'tool';
     const server = str(item.server);
     const args = isRecord(item.arguments) ? item.arguments : {};
+    /* Named as Claude Code names a connector's tool (1.8.0-test.7), so a Codex
+       row wears the app's logo and words too: "Asana · Get task", or the
+       Obsidian tool's own sentence. */
+    const name = server ? `mcp__${server}__${tool}` : tool;
     return {
-      name: tool,
+      name,
       input: args,
       target: server ? `${server}: ${tool}` : tool,
-      purpose: server ? `Used ${tool} on ${server}` : `Used ${tool}`,
+      purpose: server ? toolPurpose(name, args, cwd) : `Used ${tool}`,
     };
   }
   if (type === 'plan') {
@@ -266,6 +275,23 @@ export class CodexNormalizer {
   private lastAgentText = '';
   /** Item ids already shown as a tool row, so `item/completed` finds its call. */
   private readonly toolItems = new Set<string>();
+  /* CODEX'S OWN HELPERS (1.8.0-test.3). Codex spawns helper agents of its own
+     (its multi_agent feature: spawn_agent, addressed by paths such as
+     /root/subagent_demo), each in a thread of its own on the same connection.
+     The conversation's own thread is `mainThread`; a helper's thread is known
+     from the spawn call, and everything it does is routed to the helper's
+     transcript (stream = its thread id), never into the conversation. The
+     helper opens and ends like a Claude subagent, so it gets the same chip. */
+  private mainThread: string | null = null;
+  private readonly helpers = new Set<string>();
+  private readonly helpersEnded = new Set<string>();
+  /* A HELPER CONTINUED (1.8.0-test.8). Codex's multi-agent tools can write to a helper again (sendInput,
+     followupTask, resumeAgent; protocol of Codex 0.167). One that had finished takes a new turn on its own thread:
+     a new round of the same helper, ended by that turn's completion. */
+  private readonly helperDescription = new Map<string, string>();
+  /** The last call that wrote to each helper, so its new round names it. */
+  private readonly wroteTo = new Map<string, { via: string; prompt: string }>();
+  private readonly resumedVia = new Set<string>();
 
   constructor(private readonly cwd: string) {}
 
@@ -275,6 +301,7 @@ export class CodexNormalizer {
     const thread = isRecord(result.thread) ? result.thread : null;
     const threadId = thread ? str(thread.id) : null;
     if (!threadId) return [];
+    this.mainThread = threadId;
     return [{
       kind: 'session',
       sessionId: threadId,
@@ -300,6 +327,119 @@ export class CodexNormalizer {
   }
 
   private dispatch(method: string, p: Record<string, unknown>): ChatEvent[] {
+    /* A notification from a helper's thread belongs to the helper's transcript. Its end of turn is not the
+       conversation's: it would have stopped the chat's own turn. */
+    const tid = str(p.threadId);
+    if (tid && this.mainThread && tid !== this.mainThread) {
+      if (method === 'turn/completed') return this.helperEnded(tid, (isRecord(p.turn) ? str(p.turn.status) : null) !== 'failed');
+      // A finished helper's thread starting work again: it was continued.
+      const again = (method === 'turn/started' || method === 'item/started') && this.helpersEnded.has(tid) ? this.helperResumed(tid) : [];
+      if (!this.helpers.has(tid)) this.helpers.add(tid);
+      return [...again, ...this.dispatchMain(method, p).filter((e) => e.kind !== 'turn-end' && e.kind !== 'aborted' && e.kind !== 'rate-limit').map((e) => ({ ...e, stream: tid }))];
+    }
+    return this.dispatchMain(method, p);
+  }
+
+  /** A helper is done: once. */
+  private helperEnded(tid: string, ok: boolean): ChatEvent[] {
+    if (this.helpersEnded.has(tid)) return [];
+    this.helpersEnded.add(tid);
+    return [{ kind: 'subagent-end', agentId: tid, ok, stream: null }];
+  }
+
+  /** A finished helper works again: a new round, named for the call that wrote to it. Once per round. */
+  private helperResumed(tid: string): ChatEvent[] {
+    if (!this.helpersEnded.has(tid)) return [];
+    this.helpersEnded.delete(tid);
+    const wrote = this.wroteTo.get(tid);
+    this.wroteTo.delete(tid);
+    const via = wrote?.via ?? `${tid}:again:${Date.now()}`;
+    this.resumedVia.add(via);
+    return [{ kind: 'subagent-resume', agentId: tid, via, task: wrote?.prompt ?? '', description: this.helperDescription.get(tid) ?? '', stream: null }];
+  }
+
+  /** Codex's helper items: a spawn opens a helper (with a row that says what it was sent to do), its activity ends it. */
+  private collab(item: Record<string, unknown>, done: boolean): ChatEvent[] {
+    const out: ChatEvent[] = [];
+    if (item.type === 'subAgentActivity') {
+      const tid = str(item.agentThreadId);
+      const kind = str(item.kind);
+      if (!tid) return out;
+      /* Measured on Codex 0.167 (1.8.0-test.3): a spawn arrives as subAgentActivity "started", with the helper's
+         path (/root/shed_door_material) and its thread; the spawn call itself is not sent as an item. */
+      if ((kind === 'started' || kind === 'interacted') && !this.helpers.has(tid)) {
+        this.helpers.add(tid);
+        out.push(...this.openHelper(tid, helperName(str(item.agentPath)), ''));
+      }
+      /* Not a resume by itself: the completion of a "started" activity can arrive after a quick helper's end. A
+         continued helper opens again when its own thread starts a turn (see dispatch). */
+      if (kind === 'completed' || kind === 'interrupted') out.push(...this.helperEnded(tid, kind === 'completed'));
+      return out;
+    }
+    const tool = str(item.tool);
+    const ids = Array.isArray(item.receiverThreadIds) ? item.receiverThreadIds.filter((x): x is string => typeof x === 'string') : [];
+    if (tool === 'spawnAgent') {
+      const prompt = str(item.prompt) ?? '';
+      const first = prompt.split('\n').map((l) => l.trim()).find((l) => l) ?? '';
+      const description = first.length > 60 ? `${first.slice(0, 59)}…` : first || 'A helper at work';
+      for (const tid of ids) {
+        if (this.helpers.has(tid) && !done) continue;
+        if (!this.helpers.has(tid)) {
+          this.helpers.add(tid);
+          out.push(...this.openHelper(tid, description, prompt));
+        }
+        if (done) out.push({ kind: 'tool-result', toolUseId: tid, ok: str(item.status) !== 'failed', detail: '', output: '', stream: null });
+      }
+      return out;
+    }
+    /* Writing to a helper again: the call's row, and the words for its next round (a finished helper) or for it now
+       (one at work). A failed call writes nothing. */
+    if (tool === 'sendInput' || tool === 'followupTask' || tool === 'resumeAgent' || tool === 'sendMessage') {
+      const id = str(item.id);
+      const known = ids.filter((tid) => this.helpers.has(tid));
+      if (!id || known.length === 0) return out;
+      const prompt = str(item.prompt) ?? '';
+      if (!done) {
+        out.push({ kind: 'tool-call', toolUseId: id, name: 'SendMessage', target: '', purpose: 'Sent a message', input: { prompt }, stream: null });
+        for (const tid of known) this.wroteTo.set(tid, { via: id, prompt });
+        return out;
+      }
+      const ok = str(item.status) !== 'failed';
+      out.push({ kind: 'tool-result', toolUseId: id, ok, detail: '', output: '', stream: null });
+      for (const tid of known) {
+        if (!ok) { this.wroteTo.delete(tid); continue; }
+        if (this.resumedVia.has(id)) continue;
+        /* A finished helper opens again only when its own thread starts work (turn/started, its activity): the
+           call's success alone is not proof that it took a new turn. */
+        if (!this.helpersEnded.has(tid)) {
+          this.wroteTo.delete(tid);
+          out.push({ kind: 'subagent-message', agentId: tid, via: id, text: prompt, description: this.helperDescription.get(tid) ?? '', stream: null });
+        }
+      }
+      return out;
+    }
+    // wait, closeAgent and the rest: a helper the result names as finished is ended.
+    const states = isRecord(item.agentsStates) ? item.agentsStates : {};
+    for (const [tid, st] of Object.entries(states)) {
+      const status = isRecord(st) ? str(st.status) : null;
+      if (!this.helpers.has(tid)) continue;
+      if (status === 'completed' || status === 'shutdown') out.push(...this.helperEnded(tid, true));
+      else if (status === 'errored' || status === 'interrupted' || status === 'notFound') out.push(...this.helperEnded(tid, false));
+    }
+    return out;
+  }
+
+  /** A helper opens: a row that says what it was sent to do, and the chip. It works on after its spawn returns; its own end closes it. */
+  private openHelper(tid: string, description: string, prompt: string): ChatEvent[] {
+    this.helperDescription.set(tid, description);
+    return [
+      { kind: 'tool-call', toolUseId: tid, name: 'Agent', target: description, purpose: `Sent a helper: ${description}`, input: { description, prompt }, stream: null },
+      { kind: 'subagent-start', agentId: tid, agentType: 'helper', description, task: prompt, stream: null },
+      { kind: 'subagent-update', agentId: tid, background: true, stream: null },
+    ];
+  }
+
+  private dispatchMain(method: string, p: Record<string, unknown>): ChatEvent[] {
     switch (method) {
       case 'item/started':
         return this.itemStarted(isRecord(p.item) ? p.item : null);
@@ -331,6 +471,11 @@ export class CodexNormalizer {
       }
       case 'turn/completed':
         return this.turnCompleted(isRecord(p.turn) ? p.turn : null);
+      /* The bot's plan, as it stands now (1.8.0-test.9): the same step card as Claude's TodoWrite. */
+      case 'turn/plan/updated': {
+        const steps = stepsFromPlan(p.plan);
+        return steps ? [{ kind: 'steps', key: str(p.turnId) ?? 'plan', steps, stream: null }] : [];
+      }
       default:
         return [];
     }
@@ -340,6 +485,7 @@ export class CodexNormalizer {
     if (!item) return [];
     const id = str(item.id);
     if (!id) return [];
+    if (item.type === 'collabAgentToolCall' || item.type === 'subAgentActivity') return this.collab(item, false);
     switch (item.type) {
       case 'agentMessage':
         return [{ kind: 'text-open', blockId: id, stream: null }];
@@ -354,7 +500,9 @@ export class CodexNormalizer {
   private toolCall(id: string, item: Record<string, unknown>): ChatEvent {
     this.toolItems.add(id);
     const { name, input, target, purpose } = codexToolInput(item, this.cwd);
-    return { kind: 'tool-call', toolUseId: id, name, target, input, purpose, stream: null };
+    // The item's own start (Codex records it), so a replayed row shows its real time (1.8.0-test.15).
+    const at = itemMs(item.startedAtMs);
+    return { kind: 'tool-call', toolUseId: id, name, target, input, purpose, ...(at !== null ? { at } : {}), stream: null };
   }
 
   /** A completed item's events. Public because a stored thread replays through it. */
@@ -366,6 +514,7 @@ export class CodexNormalizer {
     if (!item) return [];
     const id = str(item.id);
     if (!id) return [];
+    if (item.type === 'collabAgentToolCall' || item.type === 'subAgentActivity') return this.collab(item, true);
     switch (item.type) {
       case 'agentMessage': {
         const text = str(item.text) ?? '';
@@ -386,7 +535,10 @@ export class CodexNormalizer {
         // that skipped item/started) still gets its row.
         if (!this.toolItems.has(id)) out.push(this.toolCall(id, item));
         const result = toolResultOf(item);
-        out.push({ kind: 'tool-result', toolUseId: id, ok: result.ok, detail: result.detail, output: result.output, stream: null });
+        const start = itemMs(item.startedAtMs);
+        const took = typeof item.durationMs === 'number' && Number.isFinite(item.durationMs) ? item.durationMs : null;
+        const end = itemMs(item.completedAtMs) ?? (start !== null && took !== null ? start + took : null);
+        out.push({ kind: 'tool-result', toolUseId: id, ok: result.ok, detail: result.detail, output: result.output, ...(end !== null ? { at: end } : {}), stream: null });
         return out;
       }
     }
@@ -403,10 +555,15 @@ export class CodexNormalizer {
     this.lastAgentText = '';
     this.toolItems.clear();
     if (status === 'interrupted') return [{ kind: 'aborted', stream: null }];
+    /* THE CONTEXT METER (1.8.0-test.4). Codex's `total` is every turn of the thread added up; what the conversation
+       holds now is its LAST turn's input (cached included) and output. The meter read the total and showed 910%. */
+    const last = this.tokenUsage && isRecord(this.tokenUsage.last) ? this.tokenUsage.last : null;
+    const contextTokens = last ? num(last.inputTokens) + num(last.outputTokens) : undefined;
     return [{
       kind: 'turn-end',
       usage,
       contextWindow,
+      ...(contextTokens !== undefined ? { contextTokens } : {}),
       durationMs: num(turn.durationMs),
       isError: status === 'failed',
       text,
@@ -452,3 +609,22 @@ export function replayFromThread(thread: unknown, cwd: string): Array<{ spoken: 
   return out;
 }
 
+/** A Codex helper's path (/root/shed_door_material) in a person's words: "Shed door material". */
+export function helperName(path: string | null): string {
+  const last = (path ?? '').split('/').filter(Boolean).pop() ?? '';
+  const words = last.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return words ? `${words.charAt(0).toUpperCase()}${words.slice(1)}` : 'A helper at work';
+}
+
+/** Codex's plan steps as the step list (1.8.0-test.9). Codex has no words for a step while it runs: its own. */
+export function stepsFromPlan(plan: unknown): StepItem[] | null {
+  if (!Array.isArray(plan)) return null;
+  const steps: StepItem[] = [];
+  for (const s of plan) {
+    if (!isRecord(s)) continue;
+    const text = (str(s.step) ?? '').trim();
+    if (!text) continue;
+    steps.push({ text, active: text, status: s.status === 'completed' ? 'done' : s.status === 'inProgress' ? 'active' : 'pending' });
+  }
+  return steps;
+}

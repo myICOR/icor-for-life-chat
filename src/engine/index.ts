@@ -18,7 +18,7 @@ export { resolveTransports, StreamHttpError } from './transport';
 
 export {
   OWN_KEY_STORAGE_KEY, DEFAULT_OWN_KEY_SETTINGS,
-  loadOwnKeySettings, saveOwnKeySettings,
+  loadOwnKeySettings, saveOwnKeySettings, effectiveEngine,
 } from './credentials';
 export type { EngineChoice, OwnKeySettings, LocalStorageHost } from './credentials';
 
@@ -36,7 +36,7 @@ export type { EnvFileHost } from './envFile';
 export { testProviderKey } from './testKey';
 export type { TestKeyResult } from './testKey';
 
-export { runOwnKeyTurn } from './toolLoop';
+export { BUDGET_STOP_TEXT, runOwnKeyTurn, userMessageContent } from './toolLoop';
 export type { OwnKeyEngineConfig, OwnKeyHooks, TurnCost, TurnResult } from './toolLoop';
 export { OwnKeyApprovalBroker, WriteApprovalGate } from './approval';
 export type { ApprovalChoice, PendingApproval } from './approval';

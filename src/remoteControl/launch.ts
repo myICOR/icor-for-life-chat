@@ -21,7 +21,7 @@ import { quoteWindows } from './command';
 export type LaunchRoute = 'terminal-plugin' | 'os-terminal' | 'clipboard';
 
 export interface TerminalPluginPort {
-  /** `icor-for-life-terminal`'s public `newTerminalWithText`: types the line into a
+  /** ICOR Terminal's `api.newTerminal`, adapted (adapters.ts): types the line into a
    * new pane, cwd second, never presses Enter. Resolves false on any failure. */
   newTerminalWithText: (text: string, cwd?: string) => Promise<boolean>;
 }

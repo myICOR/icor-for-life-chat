@@ -2,6 +2,16 @@
 
 All notable changes to ICOR AI Chat. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.0.0] - 2026-12-08
+
+The ICOR for Life 3.0 launch version, and the first under the new name: ICOR Holista AI is now **ICOR Agents**, with Holista still leading your bots. Your settings, keys, bots and conversations carry over untouched.
+
+- **Keys for your bots**: API keys kept in Obsidian's keychain, each reaching only the bots you allow, and hidden wherever a chat shows output.
+- **Files from `.work/`**: pictures, films, sounds and documents from a Workbench folder's hidden `.work/` show and open in the chat.
+- **A security review**: keys stay in the keychain, a failed command's output is hidden too, files open only through the right app, and no bot writes the vault's hooks or servers.
+- **Closing a running chat works again**: turning the plugin off or reloading it while Claude Code runs ends the process cleanly.
+- **ICOR kit 1.14.0**: the folder's descriptions name ICOR Agents too.
+
 ## [1.0.2] - 2026-11-30
 
 ### Changed

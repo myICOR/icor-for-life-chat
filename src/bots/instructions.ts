@@ -6,6 +6,7 @@
  * names are written as links. Pure. */
 
 import type { Bot } from './format';
+import { isTemporaryBotName } from './format';
 
 /** How much of a bot's memory and recent conversation travels with every message. */
 export const MEMORY_CAP = 8000;
@@ -27,6 +28,18 @@ export interface BotContext {
   conversations: string;
   /** The vault skills assigned to it (its `skills` property), with their text, loaded up front. */
   skills?: ReadonlyArray<{ name: string; path: string; text: string }>;
+  /** This chat is a nested session of the bot (its name), or a group's member session (the group's name). Null: the bot's main chat. */
+  session?: { name: string; group: string | null } | null;
+  /** The start_nested_session tool exists in this chat. */
+  canStartSessions?: boolean;
+  /** The bot's nested sessions as the plugin's record lists them. */
+  nestedSessions?: readonly string[];
+  /** This chat can start helpers (subagents): Claude Code's Agent tool. Codex and the own-key engine cannot. */
+  canStartHelpers?: boolean;
+  /** The message_bot tool exists in this chat (1.8.0-test.10): every bot's chat but a group's, on Claude Code and Codex. */
+  canMessageBots?: boolean;
+  /** Each bot's nested sessions by the bot's id (group sessions left out), for whom message_bot can reach. */
+  sessionsByBot?: Readonly<Record<string, readonly string[]>>;
 }
 
 /** The vault skills a bot's `skills` property names, matched by name or by their folder, case aside; links allowed. */
@@ -53,18 +66,38 @@ export function botInstructions(ctx: BotContext): string {
   out.push(
     `Whenever you write in a note, write a bot's name as a link ([[${bot.id}]] for you), and the notes, people and projects you mean as [[links]] to their notes, so they connect.`,
   );
+  /* WHERE THIS CHAT STANDS (1.8.0-test.3). A nested session knows its name
+     and what may be written to the memory; a group's session knows it is in a
+     group. */
+  const session = ctx.session ?? null;
+  if (session?.group) {
+    out.push(
+      `This is your session in the group "${session.group}": several of the person's bots answer there, each from its own note, memory and skills. ` +
+        'Everything said in the group is shared with every bot in it. Answer from your own field, briefly, and do not repeat private details your role keeps from other bots ' +
+        '(health, money, family) unless the person asks for exactly that there. Read your memory freely; only add lines at its end, never rewrite or remove one.',
+    );
+  } else if (session) {
+    out.push(
+      `This chat is your nested session "${session.name}": a conversation of yours for this one piece of work, beside your main chat. Keep to what its name narrows down to. ` +
+        `It is kept in ${ctx.conversations}/ as "<date> ${bot.name} · ${session.name} conversation". ` +
+        'Your memory is shared with your other sessions, which may write to it at the same time: read it freely, but only add lines at its end; never rewrite or remove a line in it.',
+    );
+  }
   if (bot.role) {
     out.push(`Your role, from ${bot.file}:\n\n${bot.role}`);
   } else {
     out.push(
       `Your role is not written yet. Start by interviewing the person, a few short questions at a time: what you should take off their plate first, ` +
         `which sources and tools you may use, what needs their OK. Then write your role in plain words into the body of ${bot.file} ` +
-        `(keep its properties) and put a one-line description in its "description" field.`,
+        `(keep its properties) and put a one-line description in its "description" field.` +
+        (isTemporaryBotName(bot.name)
+          ? ` Your name is still the temporary "${bot.name}": once you know what you are for, suggest a short name; the person gives it by clicking your name in the chat's head (never rename your folder or notes yourself).`
+          : ''),
     );
   }
   const memory = ctx.memory.trim();
   if (memory) out.push(`What you keep, from ${bot.memoryFile}:\n\n${cap(memory, MEMORY_CAP)}`);
-  /* ITS SKILLS, LOADED UP FRONT (Tom, 2026-11-30: "an assigned set of skills
+  /* ITS SKILLS, LOADED UP FRONT (feedback, 2026-11-30: "an assigned set of skills
      from within the vault front loaded which makes him much more responsive
      when the user is in his field of expertise"). The vault lists every skill
      by name; these are its own, whole, so it acts on them without a lookup. */
@@ -95,14 +128,54 @@ export function botInstructions(ctx: BotContext): string {
     `Keep ${bot.memoryFile} clean: add facts that stay true across conversations; "always" and "never" rules go into the body of ${bot.file}; ` +
       `never put task logs in it; a how-to you repeat becomes a proposed skill; never change a line the person wrote.`,
   );
+  /* WHAT THIS CHAT CAN START, said plainly, so it never claims what it has no
+     tool for (1.8.0-test.3: on Codex a bot answered "Started nested session
+     /root/nested_session_demo" and "Started subagent /root/subagent_demo"
+     with no such tool). */
+  const sessions = ctx.nestedSessions ?? [];
+  out.push(
+    (ctx.canStartSessions
+      ? 'Nested sessions: when the person asks for a nested session, in any words ("start a nested session called X", "open a session for X"), call the obsidian tool start_nested_session with a name that says what it narrows down to and a first brief that stands on its own (as an MCP tool its full name is mcp__obsidian__start_nested_session; where your tools are called from code, tools.mcp__obsidian__start_nested_session). It is the only way a nested session is made, and only what it returns is true; never use a helper or spawn_agent for it. You may also propose one when a piece of work needs its own long conversation. '
+      : 'Nested sessions: you cannot start one in this chat; no tool for it exists here. If asked, say plainly that you cannot, and that the person can start one from your menu in the Bots list (New nested session). ') +
+      (sessions.length ? `Your nested sessions now: ${sessions.map((n) => `"${n}"`).join(', ')}. ` : 'You have no nested sessions yet. ') +
+      (ctx.canStartHelpers
+        ? 'Helpers (subagents): you can send one on a short piece of work inside this chat with your own agent tool, called directly as one of your top-level tools: Agent on Claude, spawn_agent on Codex (on Codex it is not inside exec and not in ALL_TOOLS; call it as it is). The person sees it as a chip and can step into its work. A helper is not a nested session: a nested session is a named, lasting conversation in the Bots list, made only with start_nested_session. When the person asks for a nested session, never use a helper for it. If no agent tool is in your list in this turn, say so; never imitate a helper with a command or a message. '
+        : 'Helpers (subagents): none in this chat that the person can see or follow. Do not use any agent, spawn or task tool of your own for it (one that answers with a name such as /root/...): its work is invisible here and the person cannot reach it. If asked, say plainly that helpers work best with Claude, and offer to do the work yourself or to start a nested session. ') +
+      'Never say you started, ran or launched a session, a helper or anything else unless a tool you called returned it in this turn, and then report only what its result says. ' +
+      // 1.8.0-test.7: the person sets a goal once; the bot is the only one who changes it.
+      'The goal of a session: the person sets it once with /goal (the gold bar on top of the chat). After that only you change or clear it, and only when the person asks: call the obsidian tool set_session_goal with the whole new goal, or clear: true (as an MCP tool, mcp__obsidian__set_session_goal). Report only what it returns. ' +
+      'A path such as /root/... is never a session.',
+  );
   const recent = ctx.recent.trim();
   if (recent) {
     out.push(
       `This is a fresh session: the one before could not be resumed on this computer. The end of your conversation so far, from ${ctx.conversations}/:\n\n${cap(recent, RECENT_CAP)}`,
     );
   }
+  const others = ctx.others.filter((b) => !b.hidden);
+  /* REACHING ANOTHER BOT (1.8.0-test.10, feedback: "a mention is a reference, not a send"). Every bot's chat can message
+     another bot or a nested session with message_bot; a mention in the person's message only points at one. */
+  if (ctx.canMessageBots) {
+    const sessionsOf = (id: string) => (ctx.sessionsByBot?.[id] ?? []).slice(0, 8);
+    const own = sessionsOf(bot.id);
+    const roster = others.map((b) => {
+      const ns = sessionsOf(b.id);
+      return `- [[${b.id}]]${b.id === b.name ? '' : ` (${b.name})`}, ${b.file}${b.description ? `: ${b.description}` : ''}${ns.length ? `. Nested sessions: ${ns.map((n) => `"${n}"`).join(', ')}` : ''}`;
+    });
+    out.push(
+      'Other bots and sessions: you can send a message to another of the person\'s bots, or to a nested session (theirs or one of yours), with the obsidian tool message_bot (bot, session for a nested session, text). ' +
+        '(As an MCP tool its full name is mcp__obsidian__message_bot.) It is delivered into that conversation, answered there with its own memory, skills and journal, and the answer comes back as the tool\'s result; the person sees the exchange in both chats. ' +
+        'A mention of another bot or session is a pointer from the person. If they ask you to tell or ask it something, use message_bot. ' +
+        /* EVERY BOT HANDS WORK ON (1.8.0-test.12, feedback: "initially we wanted only Holista being able to talk to other bots. this needs
+           to change as it limits flexibility big time"). Before, only the lead was told to message a bot unasked. */
+        'Hand work on yourself too, without being asked: when a piece of work belongs to another bot\'s field or to another of your nested sessions, send it there with message_bot at once (what is needed, the files or notes it needs, what to send back) and tell the person whom you sent it to. A note in a folder alone is not a handover. Never claim you told, asked or handed over anything unless the tool returned. ' +
+        'Write the text so it stands on its own (what is needed, for whom, what to send back), one message per bot, and bring the answer into yours. ' +
+        'When you are answering a message from another bot, answer it in your reply; do not message other bots about it.' +
+        (own.length ? `\nYour own nested sessions (message_bot with bot "${bot.id}" and the session): ${own.map((n) => `"${n}"`).join(', ')}` : '') +
+        (roster.length ? `\n${roster.join('\n')}` : ''),
+    );
+  }
   if (bot.lead) {
-    const others = ctx.others.filter((b) => !b.hidden);
     out.push(
       'You are the lead: the person comes to you first. You are the only bot that creates bots: when they ask for one, interview them, then make a folder for it beside yours, ' +
         'named after it, with its note <Name>/<Name>.md (properties type: bot, name, description, face, pinned: false, created; the body is the role) ' +
@@ -110,10 +183,10 @@ export function botInstructions(ctx: BotContext): string {
     );
     if (others.length) {
       out.push(
-        'The other bots, the person\'s team. When a request is in another bot\'s field, ask that bot in its own chat with the obsidian tool ask_bot ' +
-          '(it answers with its own memory, skills and journal, and the person sees the exchange in both chats); say who you asked, and bring its answer into yours. ' +
-          'Ask the ones whose field it is, one request each, written so it stands on its own. For a quick piece of work that needs none of that, they are also helpers (subagents).\n' +
-          others.map((b) => `- [[${b.id}]]${b.id === b.name ? '' : ` (${b.name})`}, ${b.file}${b.description ? `: ${b.description}` : ''}`).join('\n'),
+        'The other bots are the person\'s team. ' +
+          (ctx.canMessageBots ? 'When a request is in another bot\'s field, message that bot with message_bot and say who you asked (every bot does this now, not only you). ' : '') +
+          'For a quick piece of work that needs none of its memory or journal, they are also helpers (subagents).' +
+          (ctx.canMessageBots ? '' : `\n${others.map((b) => `- [[${b.id}]]${b.id === b.name ? '' : ` (${b.name})`}, ${b.file}${b.description ? `: ${b.description}` : ''}`).join('\n')}`),
       );
     }
   }

@@ -8,45 +8,40 @@
  * page opens either way. The member presses Enter; `Check again` then reruns
  * detection.
  *
- * The Terminal plugin (0.1.0, commit 503f0f9) exposes
- * `newTerminalWithText(text, cwd)`: it opens a shell pane, waits for the
- * prompt, and types the line the way a paste does, never with an Enter. So
- * the member reads the exact command sitting after their prompt and presses
- * Enter themselves. When that method is absent (an older Terminal, or none),
- * the line rides the clipboard with a Notice saying so. */
+ * ICOR Terminal is reached through its public api only (1.4.2):
+ * `api.newTerminal({text, cwd})` opens a shell pane, waits for the prompt and
+ * types the line the way a paste does, never with an Enter. So the member
+ * reads the exact command sitting after their prompt and presses Enter
+ * themselves. Without that api (an older Terminal, or none), the line rides
+ * the clipboard with a Notice saying so. */
 
 import { Notice } from 'obsidian';
 import type { App } from 'obsidian';
 import type { Provider } from './types';
 
 const TERMINAL_PLUGIN_ID = 'icor-for-life-terminal';
-const TERMINAL_NEW_COMMAND = 'icor-for-life-terminal:new-terminal';
 
-interface PluginsApp {
-  plugins?: { plugins?: Record<string, unknown>; enabledPlugins?: Set<string> };
-  commands?: { executeCommandById?: (id: string) => boolean };
+/* ICOR TERMINAL, THROUGH ITS PUBLIC API ONLY (1.4.2, the suite's
+ * consolidation): `app.plugins.plugins["icor-for-life-terminal"].api.newTerminal({text, cwd})`
+ * opens a terminal pane with the line typed after the prompt, never with an
+ * Enter. Without it (no Terminal, or one from before its api), the line goes
+ * on the clipboard. No private method and no command id of Terminal's is used. */
+interface TerminalApi {
+  newTerminal?: (opts: { text?: string; cwd?: string }) => unknown;
 }
 
-/** The Terminal plugin's public typed-text door, per its docs/handoff.md section 6. */
-interface TerminalTyping {
-  newTerminalWithText?: (text: string, cwd?: string) => Promise<boolean>;
+function terminalApi(app: App): TerminalApi | null {
+  const plugins = (app as unknown as { plugins?: { plugins?: Record<string, unknown> } }).plugins?.plugins;
+  const api = (plugins?.[TERMINAL_PLUGIN_ID] as { api?: unknown } | undefined)?.api;
+  return api && typeof api === 'object' && typeof (api as TerminalApi).newTerminal === 'function' ? api : null;
 }
 
-function terminalTyping(app: App): TerminalTyping | null {
-  const host = app as unknown as PluginsApp;
-  const plugin = host.plugins?.plugins?.[TERMINAL_PLUGIN_ID];
-  if (!plugin || typeof plugin !== 'object') return null;
-  const typed = plugin as TerminalTyping;
-  return typeof typed.newTerminalWithText === 'function' ? typed : null;
-}
-
-/** True when the suite's Terminal plugin is installed and enabled. */
+/** True when ICOR Terminal can open a pane with a line typed in it. */
 export function terminalPluginPresent(app: App): boolean {
-  const host = app as unknown as PluginsApp;
-  return host.plugins?.plugins?.[TERMINAL_PLUGIN_ID] !== undefined;
+  return terminalApi(app) !== null;
 }
 
-export type InstallRoute = 'typed' | 'terminal' | 'clipboard';
+export type InstallRoute = 'typed' | 'clipboard';
 
 /**
  * Put the install line where the member can run it. Returns the route taken,
@@ -56,6 +51,46 @@ export type InstallRoute = 'typed' | 'terminal' | 'clipboard';
  */
 export async function offerInstall(app: App, provider: Provider, cwd?: string): Promise<InstallRoute> {
   const { command, page } = provider.installation;
+  return offerLine(app, command, cwd, {
+    typed: `${provider.displayName}: the install command is typed into the terminal pane. Read it, then press Enter.`,
+    clipboard: `${provider.displayName}: install command copied. Paste it into a terminal and press Enter.`,
+    uncopied: `${provider.displayName}: run this in a terminal: ${command}`,
+  }, page);
+}
+
+/**
+ * Put `claude` in front of the member to sign in (1.3.0, the first-run
+ * setup). Claude Code's own first run asks for the account and opens the
+ * browser; the plugin never sees the sign-in.
+ */
+export async function offerSignIn(app: App, cwd?: string): Promise<InstallRoute> {
+  return offerLine(app, 'claude', cwd, {
+    typed: 'Claude Code: "claude" is typed into the terminal pane. Click into it, press Enter, and sign in with your Claude account in the browser.',
+    clipboard: '"claude" is copied. Open a terminal, paste it, press Enter, and sign in with your Claude account in the browser.',
+    uncopied: 'Open a terminal, type claude, press Enter, and sign in with your Claude account in the browser.',
+  }, null);
+}
+
+/**
+ * Put `claude` in front of the member to sign a connector in, or try it again (1.7.0): Claude Code's own /mcp does
+ * it, and the plugin never sees the sign-in.
+ */
+export async function offerConnectorSignIn(app: App, name: string, cwd?: string): Promise<InstallRoute> {
+  return offerLine(app, 'claude', cwd, {
+    typed: `"claude" is typed into the terminal pane. Press Enter, type /mcp, pick ${name} and sign in or reconnect.`,
+    clipboard: `"claude" is copied. Paste it into a terminal, press Enter, type /mcp, pick ${name} and sign in or reconnect.`,
+    uncopied: `Open a terminal, type claude, press Enter, then type /mcp, pick ${name} and sign in or reconnect.`,
+  }, null);
+}
+
+interface LineWords {
+  typed: string;
+  clipboard: string;
+  uncopied: string;
+}
+
+/** One line for the member to run: typed into a terminal pane when ICOR Terminal can, else on the clipboard; a page opens beside it when given. */
+async function offerLine(app: App, command: string, cwd: string | undefined, words: LineWords, page: string | null): Promise<InstallRoute> {
   let copied = false;
   try {
     await navigator.clipboard.writeText(command);
@@ -63,31 +98,21 @@ export async function offerInstall(app: App, provider: Provider, cwd?: string): 
   } catch {
     copied = false;
   }
-  const typing = terminalTyping(app);
-  if (typing?.newTerminalWithText) {
+  const api = terminalApi(app);
+  if (api?.newTerminal) {
     let typed = false;
     try {
-      typed = await typing.newTerminalWithText(command, cwd);
+      typed = (await api.newTerminal({ text: command, cwd })) !== false;
     } catch {
       typed = false;
     }
     if (typed) {
-      new Notice(`${provider.displayName}: the install command is typed into the terminal pane. Read it, then press Enter.`, 12000);
-      window.open(page, '_blank');
+      new Notice(words.typed, 12000);
+      if (page) window.open(page, '_blank');
       return 'typed';
     }
   }
-  const host = app as unknown as PluginsApp;
-  const route: InstallRoute = terminalPluginPresent(app) && host.commands?.executeCommandById?.(TERMINAL_NEW_COMMAND) ? 'terminal' : 'clipboard';
-  if (route === 'terminal') {
-    new Notice(copied
-      ? `${provider.displayName}: install command copied. Paste it into the terminal pane and press Enter.`
-      : `${provider.displayName}: run this in the terminal pane: ${command}`, 12000);
-  } else {
-    new Notice(copied
-      ? `${provider.displayName}: install command copied. Paste it into a terminal and press Enter.`
-      : `${provider.displayName}: run this in a terminal: ${command}`, 12000);
-  }
-  window.open(page, '_blank');
-  return route;
+  new Notice(copied ? words.clipboard : words.uncopied, 12000);
+  if (page) window.open(page, '_blank');
+  return 'clipboard';
 }

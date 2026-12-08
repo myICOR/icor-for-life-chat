@@ -1,6 +1,6 @@
 /* A CANVAS AS DATA: what a bot is told about a board, and the edits it makes
- * to one (0.24.0). Holista, after a brainstorm call on 29 November 2026: "Tom
- * asked me which card he had selected on a canvas, and I could not tell him."
+ * to one (0.24.0). Holista, after a brainstorm call on 29 November 2026: "I was
+ * asked which card was selected on a canvas, and I could not tell."
  *
  * Pure: the shape is Obsidian's JSON Canvas (nodes and edges), read from the
  * open canvas view and written back to it by src/obsidian/bridge.ts, so the

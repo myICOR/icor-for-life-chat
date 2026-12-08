@@ -1,7 +1,7 @@
 /* WHERE A CHAT OPENS, decided once, with no Obsidian import so the decision is
  * assertable headless.
  *
- * Tom's directive, before his video: "a new ICOR chat session should open as a
+ * The directive, before his video: "a new ICOR chat session should open as a
  * new tab in the right sidepanel, not in the center main area." So the chat
  * lands beside the planner tray, and the centre stays the editor's.
  *
@@ -55,7 +55,7 @@ export function routeChatLeaf<T>(
  * WHETHER THE REVEALED PANE MUST TAKE THE REQUESTED RUNTIME. Only a fresh
  * pane rode its runtime in the view state; a reused one kept whatever it had,
  * so "Start new session with Codex" revealed the empty Claude pane and left
- * it on Claude (Tom, 2026-09-06, with a screenshot). A pane being resumed
+ * it on Claude (feedback, 2026-09-06, with a screenshot). A pane being resumed
  * into must adopt before the resume, since the id belongs to the runtime
  * that minted it. A reveal during a resume returns a pane that already holds
  * the thread, and a thread is never moved.

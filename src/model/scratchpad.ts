@@ -1,62 +1,28 @@
 /* WHERE A REPLY SAVED AS ITS OWN NOTE GOES, and its name, with no vault under it.
  *
  * The folder is the vault's Daily notes folder: Obsidian's own Daily notes
- * setting (`.obsidian/daily-notes.json`) when it names one, else
- * `00 Daily Notes` when the vault has it (ICOR for Life 3.0), else the vault
- * root. A vault from 2.x calls the folder `00 Daily Scratchpad`; it keeps
- * working while that folder exists, and a setting still naming it moves to
- * `00 Daily Notes` once only the new folder is there. Folders are matched by
- * their full name, never by the number in front.
+ * setting (`.obsidian/daily-notes.json`) when it names one, else the ICOR for
+ * Life Daily Notes folder the vault has. Its name moved with the folder order
+ * (feedback, 2026-12-02: inbox first, then daily notes, then journal): `01 Daily
+ * Notes` now, `00 Daily Notes` in a 3.0 vault from before the move, `00 Daily
+ * Scratchpad` in a 2.x vault. The newest that exists wins, and a setting that
+ * still names an older one moves to the newest once only that is there.
+ * Folders are matched by their full name, never by the number in front.
  *
  * The folder is date-nested, and a note in it is named by the minute it was
  * made, never by its subject: a quick capture is
- * `00 Daily Notes/YYYY/MM/YYYYMMDDHHmm.md`, in the machine's own day, with
+ * `<Daily Notes>/YYYY/MM/YYYYMMDDHHmm.md`, in the machine's own day, with
  * ` 2`, ` 3` after the stamp on a same-minute collision (GL-1004, the name
  * the ICOR for Life Scratchpad plugin writes). A given moment has one right
  * answer for the folders and the name, so both are asserted in
  * test/scratchpad-capture.test.mjs without a vault. */
 
 import { localDate } from './format';
-
-/** The Daily notes folder of an ICOR for Life 3.0 vault. */
-export const DAILY_NOTES_FOLDER = '00 Daily Notes';
-/** Its 2.x name. Read only: a vault migrated from 2.x may still have it. */
-export const LEGACY_DAILY_NOTES_FOLDER = '00 Daily Scratchpad';
+import { DAILY_NOTES_FOLDER } from '../schema';
+export { DAILY_NOTES_FOLDER, EARLIER_DAILY_NOTES_FOLDERS, dailyNotesFolderOf, schemaDailyFolder, scratchFolder } from '../schema';
 
 function two(n: number): string {
   return String(n).padStart(2, '0');
-}
-
-function bareFolder(path: string): string {
-  return path.trim().replace(/^\/+|\/+$/g, '');
-}
-
-/** The folder Obsidian's Daily notes setting names, from the text of `daily-notes.json`; '' when unset or unreadable. */
-export function dailyNotesFolderOf(json: string | null): string {
-  if (!json) return '';
-  try {
-    const parsed = JSON.parse(json) as { folder?: unknown };
-    return typeof parsed.folder === 'string' ? bareFolder(parsed.folder) : '';
-  } catch {
-    return '';
-  }
-}
-
-/**
- * The folder a saved reply goes into, or null for the vault root.
- * `setting` is Obsidian's Daily notes folder ('' when unset); a folder it
- * names is used, and created when missing, except the 2.x name when only the
- * 3.0 folder exists.
- */
-export function scratchFolder(setting: string, isFolder: (path: string) => boolean): string | null {
-  const saved = bareFolder(setting);
-  if (saved === LEGACY_DAILY_NOTES_FOLDER && !isFolder(LEGACY_DAILY_NOTES_FOLDER) && isFolder(DAILY_NOTES_FOLDER)) {
-    return DAILY_NOTES_FOLDER;
-  }
-  if (saved) return saved;
-  if (isFolder(DAILY_NOTES_FOLDER)) return DAILY_NOTES_FOLDER;
-  if (isFolder(LEGACY_DAILY_NOTES_FOLDER)) return LEGACY_DAILY_NOTES_FOLDER;
-  return null;
 }
 
 /** The folder, its year and its month, in that order, so a caller can create each that is missing. */

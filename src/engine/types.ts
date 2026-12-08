@@ -1,6 +1,6 @@
 /* THE OWN-KEY ENGINE'S OWN VOCABULARY. Pure: no Obsidian import, no vendor
  * SDK import. `chat-mobile-engine-spec-v1.md` sections 1 and 2 (Larry,
- * 2026-09-06, Tom decision m3a) name the shape directly: one provider
+ * 2026-09-06, decision m3a) name the shape directly: one provider
  * interface, `send({messages, tools, system, model, maxTokens, onDelta,
  * signal})`, with two adapters behind it (Anthropic direct, OpenRouter). This
  * file is that interface plus the neutral message/tool/delta shapes the two
@@ -20,7 +20,9 @@
 export type EngineContentPart =
   | { type: 'text'; text: string }
   | { type: 'tool_use'; id: string; name: string; input: Record<string, unknown> }
-  | { type: 'tool_result'; toolUseId: string; content: string; isError: boolean };
+  | { type: 'tool_result'; toolUseId: string; content: string; isError: boolean }
+  /** A picture the person attached, base64 without the data: prefix. Only in a user message. */
+  | { type: 'image'; mediaType: string; data: string };
 
 export interface EngineMessage {
   role: 'user' | 'assistant';

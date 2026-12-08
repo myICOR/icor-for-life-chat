@@ -40,7 +40,7 @@ export function reduce(prev: ChatState, e: ChatEvent): ChatState {
         agentType: e.agentType,
         description: e.description,
         status: 'running',
-        startedAt: now,
+        startedAt: e.at ?? now,
         endedAt: null,
       };
       return { ...prev, subagents: { ...prev.subagents, [e.agentId]: sub }, lastUpdatedAt: now };
@@ -52,10 +52,15 @@ export function reduce(prev: ChatState, e: ChatEvent): ChatState {
         ...prev,
         subagents: {
           ...prev.subagents,
-          [e.agentId]: { ...existing, status: e.ok ? 'done' : 'failed', endedAt: now },
+          [e.agentId]: { ...existing, status: e.ok ? 'done' : 'failed', endedAt: e.at ?? now },
         },
         lastUpdatedAt: now,
       };
+    }
+    case 'subagent-update': {
+      const existing = prev.subagents[e.agentId];
+      if (!existing || e.background !== true || existing.background) return prev;
+      return { ...prev, subagents: { ...prev.subagents, [e.agentId]: { ...existing, background: true } } };
     }
     case 'rate-limit':
       return {
@@ -69,7 +74,7 @@ export function reduce(prev: ChatState, e: ChatEvent): ChatState {
     case 'turn-end': {
       // The SDK's result totals are running totals for the session, not per-turn
       // deltas: read the latest, never sum across results.
-      const contextTokens = e.usage.inputTokens + e.usage.cacheReadTokens + e.usage.outputTokens;
+      const contextTokens = e.contextTokens ?? e.usage.inputTokens + e.usage.cacheReadTokens + e.usage.outputTokens;
       return {
         ...prev,
         status: e.isError ? 'error' : 'idle',
@@ -90,12 +95,13 @@ export function reduce(prev: ChatState, e: ChatEvent): ChatState {
   }
 }
 
-/** A subagent still running when the turn closed never completed. Marked, not spinning. */
+/** A subagent still running when the turn closed never completed. Marked, not spinning.
+ *  One that runs in the background outlives the turn: it ends with its own notification (1.8.0). */
 function markOrphans(subs: Record<string, SubagentState>): Record<string, SubagentState> {
   let touched = false;
   const next: Record<string, SubagentState> = {};
   for (const [id, s] of Object.entries(subs)) {
-    if (s.status === 'running') {
+    if (s.status === 'running' && !s.background) {
       next[id] = { ...s, status: 'orphaned', endedAt: Date.now() };
       touched = true;
     } else {

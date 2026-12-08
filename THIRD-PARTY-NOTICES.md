@@ -1,6 +1,6 @@
 # Third-party notices
 
-The built `main.js` bundles one third-party component.
+The built `main.js` bundles two third-party components, and the path data of eight app marks (Simple Icons, below).
 
 ## @anthropic-ai/claude-agent-sdk
 
@@ -19,6 +19,14 @@ The built `main.js` bundles one third-party component.
 The plugin does not bundle the Claude Code CLI itself. It talks to the copy
 already installed on the machine and never handles, stores, or transmits any
 credential: authentication is whatever the local CLI is already using.
+
+## qrcode-generator
+
+- Version: 2.0.4
+- Copyright (c) 2009 Kazuhiko Arase
+- License: MIT (https://opensource.org/licenses/MIT)
+- Used for: drawing the pairing code under Settings, Use from your phone.
+- The word "QR Code" is a registered trademark of DENSO WAVE INCORPORATED.
 
 ## Spawned, never bundled
 
@@ -40,3 +48,9 @@ specification; no code is inherited from any other repository.
 
 Lucide icon names are resolved through Obsidian's own `setIcon` API at
 runtime. No icon assets are bundled.
+
+## Simple Icons (path data of eight app marks)
+
+- Version: 16.39.0 (path data copied into `src/connectors/bundledLogos.ts`)
+- License: CC0 1.0 Universal (https://github.com/simple-icons/simple-icons/blob/develop/LICENSE.md)
+- Used for: the monochrome marks of Asana, Notion, Todoist, ClickUp, Google, GitHub, Linear and ElevenLabs on tool rows and in Connect an app. The marks remain the trademarks of their owners and are used only to name the app. The Slack and Granola marks in the same file are plain drawings of our own, not those companies' logos.

@@ -6,7 +6,12 @@
  * with a static faint dot - a record is not a completion event, and never
  * wears the green one. */
 
-import { ItemView, setIcon } from 'obsidian';
+import { botFaceIn } from '../bots/faceIn';
+import { HELPER_WORD, helperTitle, workedFor } from './SubagentInline';
+import { chipTime } from './chipTimes';
+
+export { chipTime, tickChipTimes } from './chipTimes';
+import { ItemView, Menu, setIcon, setTooltip } from 'obsidian';
 import type { WorkspaceLeaf } from 'obsidian';
 import { INK_PLUGIN_ATTR, INK_PLUGIN_NAME, VIEW_TYPE_SUBAGENT } from '../constants';
 import { StreamRenderer } from './stream/StreamRenderer';
@@ -47,7 +52,7 @@ export class SubagentView extends ItemView {
 
   override getDisplayText(): string {
     const transcript = this.plugin.subagents.get(this.agentId);
-    return transcript ? transcript.agentType : 'Subagent';
+    return transcript ? helperTitle(transcript) : 'Helper';
   }
 
   override getIcon(): string {
@@ -85,15 +90,14 @@ export class SubagentView extends ItemView {
     const transcript = this.plugin.subagents.get(this.agentId);
 
     const header = root.createDiv({ cls: 'aic-sub-header' });
-    /* NO BACK BUTTON, and its removal is the fix (Tom, 2026-09-01). The tab
+    /* NO BACK BUTTON, and its removal is the fix (feedback, 2026-09-01). The tab
        IS the wayfinding - the header comment above has said so from the start -
        and the chevron's "reveal the chat" behaved as "open another chat" from
        a workspace where the reveal resolved to a fresh leaf. A control that is
        redundant when it works and wrong when it does not has no case left. */
     const kickerRow = header.createDiv({ cls: 'aic-sub-kicker' });
-    kickerRow.createSpan({ cls: 'aic-kicker aic-kicker-wide', text: 'SUBAGENT' });
-    kickerRow.createSpan({ cls: 'aic-middot', text: '·' });
-    kickerRow.createSpan({ cls: 'aic-kicker aic-sub-type', text: transcript?.agentType ?? 'AGENT' });
+    // A helper's work, never its type: "fork" or "general-purpose" says nothing to a person (1.8.0-test.2).
+    kickerRow.createSpan({ cls: 'aic-kicker aic-kicker-wide', text: 'HELPER' });
     kickerRow.createSpan({ cls: 'aic-middot', text: '·' });
     this.statusEl = kickerRow.createSpan({ cls: 'aic-sub-status' });
 
@@ -114,6 +118,11 @@ export class SubagentView extends ItemView {
 
     this.stream = new StreamRenderer(this.app, this, column, '', {
       onApproval: () => undefined,
+      // A subagent's rows wear the face of the bot it is nested under.
+      face: (wrap, size, state, still) => {
+        const bot = this.plugin.bots.byId(this.plugin.subagents.get(this.agentId)?.botId ?? null);
+        return bot ? botFaceIn(this.app, wrap, bot, size, state, still) : null;
+      },
       renderHost: this.plugin.renderHostFor(),
     });
 
@@ -181,19 +190,35 @@ export function renderChipTray(
 ): void {
   el.empty();
   el.toggleClass('is-empty', transcripts.length === 0);
-  for (const transcript of transcripts) {
+  /* NEVER A GROWING STRIP (1.8.0-test.4): the working ones each have a chip; of the finished ones the newest two do,
+     and the rest fold into one chip that lists them. */
+  const running = transcripts.filter((t) => t.status === 'running');
+  const finished = transcripts.filter((t) => t.status !== 'running');
+  const folded = finished.length > 2 ? finished.slice(0, finished.length - 2) : [];
+  if (folded.length) {
+    const more = el.createEl('button', { cls: 'aic-agent-chip ik-chip aic-agent-chip--more', type: 'button' });
+    more.createSpan({ cls: 'aic-agent-name', text: `${folded.length} more ${folded.length === 1 ? 'helper' : 'helpers'}, done` });
+    more.setAttr('aria-label', `${folded.length} more helpers, done: choose one to see its work`);
+    more.addEventListener('click', (ev) => {
+      const menu = new Menu();
+      for (const t of folded) menu.addItem((i) => i.setTitle(`${helperTitle(t)} · ${HELPER_WORD[t.status].toLowerCase()} · ${workedFor((t.endedAt ?? Date.now()) - t.startedAt)}`).onClick(() => onOpen(t.agentId)));
+      menu.showAtMouseEvent(ev);
+    });
+  }
+  for (const transcript of [...running, ...finished.slice(folded.length)]) {
     const chip = el.createEl('button', { cls: 'aic-agent-chip ik-chip', type: 'button' });
+    chip.dataset.agentId = transcript.agentId;
     const dot = chip.createSpan({ cls: `aic-dot aic-dot-${STATUS_TONE[transcript.status]}` });
     if (transcript.status !== 'running') dot.addClass('aic-dot-static');
-    chip.createSpan({ cls: 'aic-agent-name', text: transcript.agentType });
-    if (transcript.status === 'running') {
-      chip.createSpan({
-        cls: 'aic-agent-time',
-        text: shortDuration(Date.now() - transcript.startedAt),
-      });
-    }
-    chip.setAttr('aria-label', `Open the ${transcript.agentType} transcript, ${STATUS_WORD[transcript.status].toLowerCase()}`);
+    // What it was sent to do, in the parent's few words (1.8.0); its type when it gave none. Its type stays in the tooltip.
+    const what = helperTitle(transcript);
+    chip.createSpan({ cls: 'aic-agent-name', text: what });
+    // Its state and how long, in a person's words; never its type (feedback, 1.8.0-test.2: "'fork' makes no sense to a P1 user").
+    chip.createSpan({ cls: 'aic-agent-time', text: chipTime(transcript) });
+    setTooltip(chip, `${what}: see its work`);
+    chip.setAttr('aria-label', `See the work of ${what}, ${HELPER_WORD[transcript.status].toLowerCase()}`);
     chip.addEventListener('click', () => onOpen(transcript.agentId));
     void setIcon;
   }
 }
+

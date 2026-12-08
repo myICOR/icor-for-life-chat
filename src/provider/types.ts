@@ -1,7 +1,7 @@
 /* THE PROVIDER SEAM. The one interface the view talks to, and the one every
  * agent runtime implements.
  *
- * Why it exists (Axon's study, 2026-09-04, Tom decision c0x): the plugin's
+ * Why it exists (Axon's study, 2026-09-04, decision c0x): the plugin's
  * event vocabulary in `model/types.ts` never knew a wire format, and the
  * Claude normaliser was already the only translator - three quarters of a
  * provider abstraction by accident. The missing quarter was that the view
@@ -27,7 +27,7 @@ import type { ChatEvent, EffortName, ModelChoice, PermissionModeName, ToolQuesti
  * Claude Code, the one the plugin was built on, and Codex, measured against
  * a real signed-in recording and offered as Alpha. The four Agent Client
  * Protocol runtimes (Gemini CLI, Copilot CLI, OpenCode, Qwen Code) joined on
- * 2026-09-04 and left on 2026-09-06 (Tom, on Axon's audit): three of them had
+ * 2026-09-04 and left on 2026-09-06 (feedback, on Axon's audit): three of them had
  * never been measured against their agent, and a runtime nobody can test is
  * a runtime nobody can maintain. A manifest or a note written on one of them
  * still names it, and the reader keeps the name as a string so the session
@@ -203,6 +203,22 @@ export interface SessionConfig {
   obsidian?: ObsidianBridge;
   /** The plugin's own connectors, keys filled in (src/connectors/): every bot gets them, beside the person's own. */
   connectors?: Record<string, ConnectorConfig>;
+  /** Claude in Chrome (1.8.0-test.12): the session starts with the Chrome extension's tools, so a bot can open,
+   *  read and click pages in the person's own Chrome, with Chrome's own site permissions. Claude Code only. */
+  chrome?: boolean;
+  /** A browser for a chat whose app has none it can use here (1.8.0-test.15, ICOR-35): Codex gets Playwright's MCP
+   *  server in a Chrome window of its own (an empty profile), behind the plugin's endpoint that asks before each step
+   *  and hides secrets. Off by default. Codex only; Claude Code has Claude in Chrome (`chrome`). */
+  browser?: boolean;
+  /** Computer use where the app offers it (1.8.0-test.15, ICOR-35): Codex's Computer Use app, every tool asking
+   *  first. Off by default. Claude Code does not offer its computer use to apps like this one, so it is ignored there. */
+  computerUse?: boolean;
+  /** The API keys this chat's bot may use (Settings → Keys, 1.8.0-test.34, ICOR-81), by variable: added to the
+   *  environment of this chat's own runtime process only, never to a prompt, a helper or the shared Codex service. */
+  keyEnv?: Record<string, string>;
+  /** The name other Claude sessions on this computer see this one by ("Holista · Main", "Scout · Shed window
+   *  install"), for ListAgents and SendMessage (1.8.0-test.13, ICOR-37). Claude Code only. */
+  sessionName?: string;
 }
 
 /** Obsidian as it is right now, for a runtime that runs beside it (src/obsidian/bridge.ts). */
@@ -230,16 +246,43 @@ export interface ObsidianBridge {
   /** Closes the tabs showing a file; the file stays. */
   closeTab(path: string): string;
   /**
-   * The lead only (0.30.0): sends a request into another bot's own chat (its
-   * session, memory, skills and journal) and gives back its answer.
+   * Every bot's chat but a group's (1.8.0-test.10; the lead's ask_bot before): sends a message into another bot's
+   * chat or a nested session (its session, memory, skills and journal) and gives back its answer.
    */
-  askBot?(bot: string, request: string): Promise<string>;
+  messageBot?(bot: string, session: string | null, text: string): Promise<string>;
+  /**
+   * A bot starts a named nested session of its own (1.8.0-test.3): the plugin
+   * makes the record, opens the session in the background with the brief as
+   * its first message, and gives back what it made. The only way a session
+   * comes to exist.
+   */
+  startNestedSession?(name: string, brief: string): Promise<string>;
+  /**
+   * The session's goal, changed or cleared by the bot when the person asks
+   * (1.8.0-test.7). The person sets it once with /goal; after that only the bot
+   * changes it. Null clears it. Gives back what the goal is now.
+   */
+  setSessionGoal?(goal: string | null): Promise<string>;
   /**
    * Every bot (0.42.0): asks the person for a new connector's key with a box
    * in the chat, keeps it in Obsidian's keychain and gives back only whether
    * it was saved, never the key.
    */
   addConnector?(spec: ConnectorRequest): Promise<string>;
+  /**
+   * Every chat (1.8.0-test.34, ICOR-81): asks the person for an API key with a box in the chat, keeps it in Obsidian's
+   * keychain for this bot and gives back only whether it was saved, its name and its variable, never the key.
+   */
+  addKey?(spec: KeyRequest): Promise<string>;
+}
+
+/** What a bot knows about an API key it wants the person to add: never the key itself. */
+export interface KeyRequest {
+  name: string;
+  /** The environment variable it goes in ("HIGGSFIELD_API_KEY"). */
+  env: string;
+  /** Where the person gets the key, in a line. */
+  hint?: string;
 }
 
 /** What a bot knows about a connector it wants the person to add: never the key itself. */
@@ -279,7 +322,8 @@ export interface SessionHooks {
 /** One live conversation with one runtime process behind it. */
 export interface ProviderSession {
   start(): void;
-  send(text: string, images?: SessionImage[]): void;
+  /** `opts.key`: the message's well, named again in the `user-delivered` event when the AI takes it (1.8.0-test.7). */
+  send(text: string, images?: SessionImage[], opts?: { key?: string }): void;
   interrupt(): Promise<void>;
   answerApproval(toolUseId: string, choice: ApprovalChoice): void;
   /* Answer a question card. Absent on a runtime with no question surface -
@@ -290,6 +334,8 @@ export interface ProviderSession {
   setPermissionMode(mode: PermissionModeName): Promise<boolean>;
   /** The plugin's connectors into the running session (a connector just added); a problem in words, or null. */
   setConnectors?(servers: Record<string, ConnectorConfig>): Promise<string | null>;
+  /** How one MCP server of the running session stands and its tools' names (1.8.0-test.13, ICOR-2); null when unknown. */
+  connectorStatus?(server: string): Promise<{ status: string; tools: string[]; error?: string } | null>;
   setModel(model: string): Promise<void>;
   /** The provider's own catalogue, or an empty list. Never assembled locally. */
   supportedModels(): Promise<ModelChoice[]>;
@@ -335,6 +381,8 @@ export interface ReplayEntry {
    * provider whose store carries no ids, and the view then forks whole.
    */
   messageId?: string | null;
+  /** When the message was written (ms), when the store keeps it: a replay shows "19 minutes ago" under it. */
+  at?: number | null;
 }
 
 export interface SessionReplay {

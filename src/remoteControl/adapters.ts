@@ -18,19 +18,21 @@ import type { ClipboardPort, LaunchPorts, NoticePort, SpawnPort, TerminalPluginP
 
 const TERMINAL_PLUGIN_ID = 'icor-for-life-terminal';
 
-interface TerminalPluginInstance {
-  newTerminalWithText?: (text: string, cwd?: string) => Promise<boolean>;
+interface TerminalApi {
+  newTerminal?: (opts: { text?: string; cwd?: string }) => unknown;
 }
 
-/** The Terminal plugin's public typed-text door, when it is installed, enabled, and current
- * enough to expose it. Mirrors `provider/install.ts`'s own narrow read of the same instance. */
+/** ICOR Terminal's public api (1.4.2, the suite's consolidation): a pane with the
+ * line typed after the prompt, through `api.newTerminal({text, cwd})` and nothing
+ * private. Null without Terminal, or with one from before its api. */
 export function terminalPluginPort(app: App): TerminalPluginPort | null {
   const plugins = (app as unknown as { plugins?: { plugins?: Record<string, unknown> } }).plugins?.plugins;
-  const found = plugins?.[TERMINAL_PLUGIN_ID];
-  if (!found || typeof found !== 'object') return null;
-  const typed = (found as TerminalPluginInstance).newTerminalWithText;
-  if (typeof typed !== 'function') return null;
-  return { newTerminalWithText: (text, cwd) => typed.call(found, text, cwd) };
+  const api = (plugins?.[TERMINAL_PLUGIN_ID] as { api?: unknown } | undefined)?.api as TerminalApi | undefined;
+  const open = api && typeof api === 'object' ? api.newTerminal : undefined;
+  if (typeof open !== 'function') return null;
+  return {
+    newTerminalWithText: async (text, cwd) => (await open.call(api, { text, cwd })) !== false,
+  };
 }
 
 /** Detached, ignored stdio: the plugin never waits on or reads this process.

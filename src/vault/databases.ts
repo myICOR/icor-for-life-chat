@@ -1,7 +1,7 @@
 /* IS THIS AN ICOR FOR LIFE VAULT, and where is its Databases room.
  *
  * Asked for one reason: where a saved conversation goes when the settings
- * name no folder (Tom, 2026-11-26: "if ICOR for Life scaffold is installed,
+ * name no folder (feedback, 2026-11-26: "if ICOR for Life scaffold is installed,
  * it should be placed in the /databases folder as default").
  *
  * The marker is `_System/schema.json`, the file every ICOR for Life 3.0 vault

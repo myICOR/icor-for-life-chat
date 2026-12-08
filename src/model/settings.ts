@@ -46,9 +46,9 @@ export interface ChatSettings {
      for is the one thing a plugin should never ship on. */
   finishBadge: boolean;
   finishChime: boolean;
-  /** Where a bot's chat opens from the Bots tab: a tab in the main window, or the right sidebar (Tom, 2026-11-29). */
+  /** Where a bot's chat opens from the Bots tab: a tab in the main window, or the right sidebar (feedback, 2026-11-29). */
   botsOpenIn: 'main' | 'sidebar';
-  /** How the bots' faces are drawn: a filled shape with ink eyes, or a line in the bot's colour (Tom, 2026-11-30). */
+  /** How the bots' faces are drawn: a filled shape with ink eyes, or a line in the bot's colour (feedback, 2026-11-30). */
   botFaceLook: 'filled' | 'outline';
   /** A filled face lit from above: soft light at the top left, shade at the bottom right, a shine (0.34.0). */
   botFaceLight: boolean;
@@ -56,8 +56,23 @@ export interface ChatSettings {
   botFaceShadow: boolean;
   /** Where a web link in a chat reply opens: the system browser, Obsidian's Web viewer, or Chrome (0.44.0). A choice that cannot open falls back to the system browser. */
   webBrowser: WebBrowser;
+  /** Claude in Chrome in Claude Code chats (1.8.0-test.12). Off until the person turns it on (1.8.0-test.12.1): it drives
+   *  their own browser with their sign-ins, so it is asked for, never assumed. */
+  chromeInChats: boolean;
+  /** A browser in Codex chats (1.8.0-test.15, ICOR-35): a Chrome window of its own with an empty profile (Playwright),
+   *  each step asked first, secrets hidden. Off until the person turns it on. */
+  browserInCodex: boolean;
+  /** Computer use where the app offers it (1.8.0-test.15, ICOR-35): Codex's Computer Use app, each step asked first.
+   *  Off until the person turns it on: it works in their own apps. */
+  computerUse: boolean;
   /** During a call, a small island at the top of the screen (round the notch on a Mac) with the bot, the words and the controls (0.36.0). */
   callIsland: boolean;
+  /** The composer's details: which AI and model answer, how long it thinks, and the usage readouts. Off for a new member, one click away (1.3.0, the release check's F8). */
+  showComposerDetails: boolean;
+  /** The Bots tab's look (1.8.0-test.24, feedback 5 Dec): comfortable (the big faces of test.16, the lead a row like the others) or compact (the dense rows of test.18). */
+  botListStyle: 'comfortable' | 'compact';
+  /** Simple mode (1.8.0-test.7): the AI's working steps (tools, commands, code it runs) are hidden, never dropped. Answers, approvals, helper chips and errors always show. */
+  simpleMode: boolean;
 }
 
 export const DEFAULT_SETTINGS: ChatSettings = {
@@ -67,7 +82,10 @@ export const DEFAULT_SETTINGS: ChatSettings = {
   model: '',
   effort: 'medium',
   defaultPermissionMode: 'default',
-  /* OFF until the member turns it on (Tom, 2026-11-26): a conversation is
+  showComposerDetails: false,
+  botListStyle: 'comfortable',
+  simpleMode: false,
+  /* OFF until the member turns it on (feedback, 2026-11-26): a conversation is
      written into the vault only when they asked for that. */
   archiveEnabled: false,
   archiveFolder: '',
@@ -84,6 +102,9 @@ export const DEFAULT_SETTINGS: ChatSettings = {
   botFaceShadow: true,
   callIsland: true,
   webBrowser: 'system',
+  chromeInChats: false,
+  browserInCodex: false,
+  computerUse: false,
 };
 
 /* THE STATUSLINE'S READOUTS, fixed (0.17.0; they were eight switches before).
@@ -123,7 +144,7 @@ export function archiveRoot(
   const named = settings.archiveFolder.trim().replace(/^\/+|\/+$/g, '');
   if (named) return named;
   if (legacyDetected) return ARCHIVE_FOLDER_LEGACY;
-  /* ICOR for Life keeps every conversation with the AI's record (Tom,
+  /* ICOR for Life keeps every conversation with the AI's record (feedback,
      2026-11-29): `<AI folder>/Conversations`, beside the bots and the Log. A
      vault that already saved into `<Databases>/AI Sessions` keeps it. */
   if (databasesFolder && databasesArchiveExists) return `${databasesFolder}/${ARCHIVE_SUBFOLDER_DATABASES}`;
@@ -151,6 +172,12 @@ export function settingsFrom(stored: unknown): ChatSettings {
   if (merged.botsOpenIn !== 'main' && merged.botsOpenIn !== 'sidebar') merged.botsOpenIn = DEFAULT_SETTINGS.botsOpenIn;
   if (merged.botFaceLook !== 'filled' && merged.botFaceLook !== 'outline') merged.botFaceLook = DEFAULT_SETTINGS.botFaceLook;
   if (!isWebBrowser(merged.webBrowser)) merged.webBrowser = DEFAULT_SETTINGS.webBrowser;
+  if (typeof merged.chromeInChats !== 'boolean') merged.chromeInChats = DEFAULT_SETTINGS.chromeInChats;
+  if (typeof merged.browserInCodex !== 'boolean') merged.browserInCodex = DEFAULT_SETTINGS.browserInCodex;
+  if (typeof merged.computerUse !== 'boolean') merged.computerUse = DEFAULT_SETTINGS.computerUse;
+  // test.24: the old "Compact bot list" switch becomes the Bots list look; someone who had chosen compact keeps it.
+  if (merged.botListStyle !== 'comfortable' && merged.botListStyle !== 'compact') merged.botListStyle = DEFAULT_SETTINGS.botListStyle;
+  if (!('botListStyle' in partial) && partial.compactBotList === true) merged.botListStyle = 'compact';
   return merged;
 }
 

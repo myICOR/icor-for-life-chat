@@ -17,6 +17,7 @@
  * Memory.md and the conversation lived in the bot's folder; the registry moves
  * those on first start (legacyBotFields flattens the old fields). */
 
+import type { PhoneBot } from '../phone/protocol';
 import { VOICE_LANGUAGES, botVoiceFrom } from '../voice/protocol';
 import type { BotVoice } from '../voice/protocol';
 
@@ -231,6 +232,19 @@ export function botFolderName(name: string, taken: readonly string[]): string {
   for (let i = 2; ; i++) if (!lower.has(`${base} ${i}`.toLowerCase())) return `${base} ${i}`;
 }
 
+/* NO DIALOG FIRST (1.8.0-test.27, ICOR-77). Feedback, 5 Dec 2026: "creating new notes or journal entries and probably also
+   other content should never show an upfront panel like those. it blocks quick capture start." A new bot is made at
+   once as "New bot" ("New bot 2" when that is taken, Obsidian's count) and named in place in its chat's head. */
+export const NEW_BOT_NAME = 'New bot';
+
+/** The temporary name of a bot made at once: "New bot", else "New bot 2", "New bot 3"… (case does not count). */
+export function newBotName(taken: readonly string[]): string {
+  return botFolderName(NEW_BOT_NAME, taken);
+}
+
+/** Whether a bot still has its temporary name: such a name is never kept in `aliases` when the bot is named. */
+export const isTemporaryBotName = (name: string): boolean => /^New bot(?: \d+)?$/i.test(name.trim());
+
 const yamlString = (s: string): string => JSON.stringify(s);
 
 /** A new bot's note. The role stays empty until the interview writes it. */
@@ -246,7 +260,7 @@ export function newBotFile(input: { name: string; description: string; face: str
   return lines.join('\n');
 }
 
-/* THE LEAD EVERY VAULT STARTS WITH (Tom, 2026-11-29: "a main bot should be
+/* THE LEAD EVERY VAULT STARTS WITH (feedback, 2026-11-29: "a main bot should be
    there out of the box"; named Holista since 2026-11-30: "in the demo vault
    it's still called Larry instead of Holista. update it so it's the latest
    defaults"). The ICOR for Life folder ships the same files in
@@ -366,6 +380,17 @@ export function reorderSections(sections: readonly string[], moved: string, befo
   return without;
 }
 
+/**
+ * A section made in place (1.8.0-test.27): the row's name as it was left. An empty name removes the row (null); a name
+ * that is there already only moves the bot into it; a new one goes at the end of the order.
+ */
+export function newSectionOutcome(raw: string, sections: readonly string[]): { name: string; sections: string[] } | null {
+  const name = raw.replace(/\s+/g, ' ').trim();
+  if (!name) return null;
+  const have = sections.find((s) => s.toLowerCase() === name.toLowerCase());
+  return have ? { name: have, sections: [...sections] } : { name, sections: [...sections, name] };
+}
+
 /* ------------------------------------------------------------------- face */
 
 /* A shape that says the role, from words in the name or description. A first
@@ -404,4 +429,18 @@ const FACE_WORDS: Array<[RegExp, string]> = [
 export function suggestFace(text: string): string | null {
   for (const [re, shape] of FACE_WORDS) if (re.test(text)) return shape;
   return null;
+}
+
+/**
+ * The computer's bots, as this phone lists them. A computer from 1.2.7 on
+ * sends each bot whole; an older one sends its id, name and lead, and the
+ * rest comes from this device's note when there is one. Bots only on this
+ * device are left out: the computer can't run them.
+ */
+export function botsFromComputer(list: readonly PhoneBot[], local: readonly Bot[], root: string): Bot[] {
+  return list.map((p) => {
+    if (p.bot && typeof p.bot.id === 'string') return { ...p.bot, lead: p.lead };
+    const mine = local.find((b) => b.id === p.id) ?? botFrom(p.id, `${root}/${p.id}`, null, '');
+    return { ...mine, name: p.name, lead: p.lead };
+  });
 }
