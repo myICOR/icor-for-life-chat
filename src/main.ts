@@ -24,7 +24,7 @@ import { sessionStateOf, statusCounts } from './state/sessionState';
 import { PhoneHost } from './phone/host';
 import { PhoneClient } from './phone/client';
 import { PAIR_ACTION, offerFromParams } from './phone/protocol';
-import type { WorkspaceLeaf } from 'obsidian';
+import type { WorkspaceLeaf, WorkspaceParent } from 'obsidian';
 import { keyLabel } from './view/stream/quotes';
 /* `node:os` is NOT imported at module scope on purpose (2026-09-06, mobile
  * hardening): this file is the plugin's entry point, loaded on every
@@ -117,9 +117,6 @@ export interface SuiteCapabilities {
 
 /** Where the Codex model last picked in the plugin is kept on this computer. */
 const CODEX_MODEL_KEY = 'icor-chat-codex-model';
-
-/** 1.8.0-test.29: set once a Bots tab beside the app navigation was moved to the right sidebar. */
-const BOTS_MOVED_KEY = 'icor-chat-bots-moved-right';
 
 /** The breaking changes of Holista AI's updates, newest last (ICOR kit 1.12.3's update guard). None yet. */
 export const BREAKING_CHANGES: BreakingChange[] = [];
@@ -1655,6 +1652,7 @@ export default class IcorChatPlugin extends Plugin {
     const hasFolder = this.app.vault.getAbstractFileByPath(this.bots.root) !== null;
     if ((this.bots.bots.length || hasFolder) && this.app.workspace.getLeavesOfType(VIEW_TYPE_BOTS).length === 0) {
       await this.newBotsLeaf().setViewState({ type: VIEW_TYPE_BOTS, active: false });
+      this.keepNavInFront();
     }
   }
 
@@ -1669,24 +1667,14 @@ export default class IcorChatPlugin extends Plugin {
   }
 
   /**
-   * THE BOTS TAB (1.8.0-test.29): a Bots tab already open anywhere (where the member put it) is shown; otherwise
-   * a NEW tab in the right sidebar opens it. Never the left sidebar: there a new tab became the left group's
-   * active tab, which put ICOR Interface's app navigation (`icor-app-nav`) out of sight and brought Obsidian's
-   * old ribbon back. This path never touches the ribbon.
+   * THE BOTS TAB (2.0.1): a Bots tab already open anywhere (where the member put it) is shown; otherwise a new tab
+   * opens in the left sidebar, beside ICOR Interface's app navigation (Tom, 8 Dec 2026: the bots belong on the left).
+   * The 1.8.0-test.29 move to the right sidebar is gone: a Bots tab on the left stays there. This path never touches
+   * the ribbon.
    */
   async revealBots(): Promise<void> {
     const ws = this.app.workspace;
     let leaf = ws.getLeavesOfType(VIEW_TYPE_BOTS)[0] ?? null;
-    /* A Bots tab an earlier version put in the left sidebar, in the same tab group as ICOR Interface's app navigation,
-       moves to the right sidebar once (a flag in this vault's local storage), when it is asked for: showing it there
-       would put the navigation out of sight again. A Bots tab the member put anywhere else, or moved back after, stays. */
-    const nav = ws.getLeavesOfType('icor-app-nav').find((l) => l.getRoot() === ws.leftSplit);
-    const moved = this.app.loadLocalStorage(BOTS_MOVED_KEY) === '1';
-    if (leaf && !moved && nav && leaf.getRoot() === ws.leftSplit && (leaf as unknown as { parent?: unknown }).parent === (nav as unknown as { parent?: unknown }).parent) {
-      this.app.saveLocalStorage(BOTS_MOVED_KEY, '1');
-      leaf.detach();
-      leaf = null;
-    }
     if (!leaf) {
       leaf = this.newBotsLeaf();
       await leaf.setViewState({ type: VIEW_TYPE_BOTS, active: true });
@@ -1695,14 +1683,31 @@ export default class IcorChatPlugin extends Plugin {
   }
 
   /**
-   * A new, empty leaf for the Bots list: a new tab in the right sidebar. `getRightLeaf(false)` makes a new tab
-   * there; should it ever hand back a leaf that already holds a view (another plugin's, a note), that leaf is
-   * left alone and the list opens in a new main-area tab instead, so no other view is ever replaced.
+   * A new, empty leaf for the Bots list: a new tab in the left sidebar, after the app navigation's tab group's last
+   * tab when ICOR Interface's navigation is there, else Obsidian's own new left tab. Should it ever hand back a leaf
+   * that already holds a view (another plugin's, a note), that leaf is left alone and the list opens in a new
+   * main-area tab instead, so no other view is ever replaced.
    */
   private newBotsLeaf(): WorkspaceLeaf {
-    const side = this.app.workspace.getRightLeaf(false);
+    const ws = this.app.workspace;
+    const nav = ws.getLeavesOfType('icor-app-nav').find((l) => l.getRoot() === ws.leftSplit);
+    const group = (nav as unknown as { parent?: WorkspaceParent & { children?: unknown[] } } | undefined)?.parent;
+    let side: WorkspaceLeaf | null = null;
+    if (group && Array.isArray(group.children)) side = ws.createLeafInParent(group, group.children.length);
+    else side = ws.getLeftLeaf(false);
     if (side && side.view.getViewType() === 'empty') return side;
-    return this.app.workspace.getLeaf('tab');
+    return ws.getLeaf('tab');
+  }
+
+  /**
+   * The app navigation stays the tab in front of the left sidebar when the Bots tab is made there without being
+   * asked for (a vault's first start): a new tab in a tab group becomes its shown tab.
+   */
+  private keepNavInFront(): void {
+    const ws = this.app.workspace;
+    const nav = ws.getLeavesOfType('icor-app-nav').find((l) => l.getRoot() === ws.leftSplit);
+    const group = (nav as unknown as { parent?: { selectTab?: (leaf: WorkspaceLeaf) => void } } | undefined)?.parent;
+    if (nav && group && typeof group.selectTab === 'function') group.selectTab(nav);
   }
 
   /**
