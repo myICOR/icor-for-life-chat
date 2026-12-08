@@ -2,6 +2,17 @@
 
 All notable changes to ICOR AI Chat. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.0.2] - 2026-12-08
+
+- ICOR kit 1.15.0: clean for the directory's source and CSS scan (Obsidian's createEl, no unnecessary type assertions, no text-decoration-color, clip-path, column-gap or :has in the settings look); nothing behaves differently
+- Node's modules (files, programs, the local ports) load only on a computer, once, when the plugin starts; on a phone or tablet they are never loaded
+- Timers, elements and tooltips go through Obsidian's own helpers, so they work in a popped-out window too
+- "Quote the selected words" has no default hotkey any more; set one in Settings → Hotkeys
+- A voice call needs the browser's audio worklet; where it cannot load, the call says so and hangs up instead of falling back to an outdated audio path
+- Updated dependencies: no known advisories in what the plugin ships
+- README "What it touches" names every program, file outside the vault, system fact and local port it uses on a computer
+- Links in answers are underlined by a thin line in their own colour; nothing else looks different
+
 ## [2.0.1] - 2026-12-08
 
 - **The Bots tab is in the left sidebar again**, as a tab beside ICOR Interface's navigation, where members keep their bots. A new vault gets it there with the navigation still in front, and a Bots tab you moved somewhere else stays where you put it. 2.0.0 opened it in the right sidebar and moved a left Bots tab to the right the first time you opened it; neither happens any more.

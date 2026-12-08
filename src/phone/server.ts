@@ -8,10 +8,10 @@
  * only: a request that does not open under a paired phone's key, or that
  * was seen before, or whose time is off, is refused.
  *
- * Desktop only: `node:http` and `node:os` are required inside the functions,
- * never at the top of the file, so the plugin still loads on a phone. */
+ * Desktop only: `node:http` and `node:os` come from desktop/node.ts inside the
+ * functions, never at the top of the file, so the plugin still loads on a phone. */
 
-import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import { nodeModules } from '../desktop/node';
 import {
   ReplayGuard,
   routesFor,
@@ -24,6 +24,11 @@ import {
   type Route,
 } from './protocol';
 import { seal, unseal } from './seal';
+
+// Types only: `node:http` itself comes from desktop/node.ts, loaded on the computer.
+type IncomingMessage = import('node:http').IncomingMessage;
+type Server = import('node:http').Server;
+type ServerResponse = import('node:http').ServerResponse;
 
 /** A request body can carry pictures; anything larger than this is refused. */
 const MAX_BODY_BYTES = 30 * 1024 * 1024;
@@ -41,7 +46,7 @@ export interface HostPorts {
 
 /** This computer's IPv4 addresses on its network interfaces, loopback left out. */
 export function localAddresses(): string[] {
-  const os = require('node:os') as typeof import('node:os');
+  const { os } = nodeModules();
   const out: string[] = [];
   for (const list of Object.values(os.networkInterfaces())) {
     for (const a of list ?? []) {
@@ -58,7 +63,7 @@ export function currentRoutes(port: number, tailscaleOn: boolean): Route[] {
 
 /** The computer's name as people say it. */
 export function computerName(): string {
-  const os = require('node:os') as typeof import('node:os');
+  const { os } = nodeModules();
   // Only the machine's own name: "My-MacBook.fritz.box" or ".local" becomes "My MacBook".
   const raw = os.hostname().split('.')[0]!.replace(/[-_]+/g, ' ').trim();
   return raw || 'My computer';
@@ -81,8 +86,7 @@ export class PhoneServer {
   /** Start listening on all interfaces; each connection is checked against the address it arrived on. */
   start(): Promise<void> {
     if (this.server) return Promise.resolve();
-    const http = require('node:http') as typeof import('node:http');
-    const server = http.createServer((req, res) => void this.serve(req, res));
+    const server = nodeModules().http.createServer((req, res) => void this.serve(req, res));
     server.keepAliveTimeout = 30_000;
     server.requestTimeout = 60_000;
     this.server = server;

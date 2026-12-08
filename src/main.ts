@@ -26,12 +26,12 @@ import { PhoneClient } from './phone/client';
 import { PAIR_ACTION, offerFromParams } from './phone/protocol';
 import type { WorkspaceLeaf, WorkspaceParent } from 'obsidian';
 import { keyLabel } from './view/stream/quotes';
-/* `node:os` is NOT imported at module scope on purpose (2026-09-06, mobile
- * hardening): this file is the plugin's entry point, loaded on every
- * platform including Obsidian mobile, which has no Node runtime at all. A
- * top-of-file `import` would `require('node:os')` the instant the plugin
- * loads; the `get homeDir()` getter below defers that call and never makes
- * it off the desktop, where `Platform.isDesktopApp` guards it. */
+/* No Node module is imported at module scope on purpose (2026-09-06, mobile
+ * hardening; 2.0.2): this file is the plugin's entry point, loaded on every
+ * platform including Obsidian mobile, which has no Node runtime at all.
+ * `onload()` loads them first thing on the computer (desktop/node.ts), and the
+ * Claude Code and Codex runtimes after them (provider/registry.ts). */
+import { loadNode, nodeModules, nodeOrNull } from './desktop/node';
 import { UsageLog } from './usage/store';
 import { ConnectorStore } from './connectors/store';
 import { ApiKeyStore } from './keys/store';
@@ -59,12 +59,12 @@ import { BackgroundRegistry } from './state/background';
 import { ReplyActionRegistry } from './view/actions';
 import type { RenderHost } from './view/stream/StreamRenderer';
 
-import { availableProviders, missingProviderMessage, providerFor, providerMaturity } from './provider/registry';
+import { availableProviders, loadRuntimes, missingProviderMessage, providerFor, providerMaturity } from './provider/registry';
 import { catalogFor, parseCatalogCache, settingsCatalog, withCatalog } from './model/catalogCache';
 import type { CatalogCache } from './model/catalogCache';
 import { needsAdoption } from './view/leafRoute';
 import { providerFromFrontmatter, resumableSessionId } from './archive/resume';
-import { plainAge } from './view/dom';
+import { plainAge, winOf } from './view/dom';
 import { recentWithin } from './model/recentSessions';
 import type { RecentRow } from './model/recentSessions';
 import { ConnectAppModal } from './view/ConnectAppModal';
@@ -183,9 +183,9 @@ export default class IcorChatPlugin extends Plugin {
     },
     write: (text) => this.app.vault.adapter.write(this.backgroundFile, text),
     writeSync: (text) => {
-      if (!Platform.isDesktopApp) throw new Error('no sync write here');
-      const fs = require('node:fs') as typeof import('node:fs');
-      const path = require('node:path') as typeof import('node:path');
+      const node = nodeOrNull();
+      if (!node) throw new Error('no sync write here');
+      const { fs, path } = node;
       fs.writeFileSync(path.join(this.vaultPath, this.backgroundFile), text);
     },
     later: (fn, ms) => {
@@ -343,6 +343,9 @@ export default class IcorChatPlugin extends Plugin {
        that ran. A breaking update waits for the person's OK, with a backup first; no change is listed yet. */
     this.guard = updateGuard(this, { changes: BREAKING_CHANGES, views: [VIEW_TYPE_CHAT, VIEW_TYPE_GROUP, VIEW_TYPE_BOTS, VIEW_TYPE_BOT_DETAILS] });
     await this.guard.check();
+    /* Node's modules and the two runtimes (Claude Code, Codex), on the computer only, before anything reaches for
+       them; on a phone or tablet both answer with nothing and the own-key engine is what there is (2.0.2). */
+    if (await loadNode()) await loadRuntimes();
     // A call window an earlier copy of AI Chat left on screen goes first.
     CallIsland.sweep();
     // Before the layout comes back: a bot's tab that is not loaded yet draws its face from these.
@@ -365,7 +368,7 @@ export default class IcorChatPlugin extends Plugin {
      * runtime at all (2026-09-06, mobile hardening; registry.ts carries the
      * lazy-load side of this same fix). `refreshDetections()` carries the
      * same guard so a later re-trigger (settings "Check again") is safe too. */
-    if (Platform.isDesktopApp) {
+    if (Platform.isDesktopApp && nodeOrNull()) {
       // Each runtime prepares the host once, before anything can launch a
       // query (the Claude provider installs the renderer AbortSignal shim here).
       for (const provider of availableProviders()) provider.install?.();
@@ -476,12 +479,12 @@ export default class IcorChatPlugin extends Plugin {
     });
 
     /* QUOTE THE SELECTED WORDS (1.8.0-test.11): words selected in a bot's answer go to the top of the message box as
-       a quote. A command, so it can be rebound in Obsidian's Hotkeys; its default is a key Obsidian and macOS leave
-       free (⌥⌘Q; ⌘⇧Q is the Mac's own Log Out). Offered only while words in an answer are selected. */
+       a quote. A command with no default key (the directory's rule: a default can clash with a key the person or
+       another plugin already uses); the person sets one in Obsidian's Hotkeys, and the bar's tooltip then names it.
+       Offered only while words in an answer are selected. */
     this.addCommand({
       id: 'quote-selection',
       name: 'Quote the selected words in your message',
-      hotkeys: [{ modifiers: ['Mod', 'Alt'], key: 'Q' }],
       checkCallback: (checking) => {
         const view = this.quotableChat();
         if (!view) return false;
@@ -1362,7 +1365,7 @@ export default class IcorChatPlugin extends Plugin {
     // at the top of this file.
     if (!Platform.isDesktopApp) return '';
     try {
-      return (require('node:os') as typeof import('node:os')).homedir();
+      return nodeModules().os.homedir();
     } catch {
       return '';
     }
@@ -1596,9 +1599,7 @@ export default class IcorChatPlugin extends Plugin {
     if (r.status >= 400) return null;
     const bytes = r.arrayBuffer;
     if (!bytes || bytes.byteLength > 20 * 1024 * 1024) return null;
-    const os = require('node:os') as typeof import('node:os');
-    const path = require('node:path') as typeof import('node:path');
-    const fs = require('node:fs') as typeof import('node:fs');
+    const { os, path, fs } = nodeModules();
     const dir = path.join(os.tmpdir(), 'icor-holista-linear', folder.replace(/[^A-Za-z0-9_-]/g, '-'));
     await fs.promises.mkdir(dir, { recursive: true });
     const out = path.join(dir, name);
@@ -2138,7 +2139,7 @@ export default class IcorChatPlugin extends Plugin {
       onGone?.();
       return;
     }
-    const frag = activeDocument.createDocumentFragment();
+    const frag = winOf(activeDocument).createFragment();
     const row = frag.createDiv({ cls: 'aic-undo-notice' });
     row.createSpan({ text });
     const undo = row.createEl('button', { cls: 'ik-btn ik-btn--sm', text: 'Undo' });

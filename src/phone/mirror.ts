@@ -41,15 +41,15 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 function waitForChange(source: MirrorSource, ms: number): Promise<void> {
   return new Promise((resolve) => {
     let off: () => void = () => undefined;
-    const timer = setTimeout(() => {
+    const timer = window.setTimeout(() => {
       off();
       resolve();
     }, ms);
     off = source.onMirrorChange(() => {
-      clearTimeout(timer);
+      window.clearTimeout(timer);
       off();
       // A short beat, so a burst of deltas travels as one page.
-      setTimeout(resolve, 60);
+      window.setTimeout(resolve, 60);
     });
   });
 }
@@ -170,9 +170,9 @@ export class PhoneMirror {
 
   private sleep(ms: number): Promise<void> {
     return new Promise((resolve) => {
-      const timer = setTimeout(done, ms);
+      const timer = window.setTimeout(done, ms);
       function done(): void {
-        clearTimeout(timer);
+        window.clearTimeout(timer);
         resolve();
       }
       this.wake = () => {

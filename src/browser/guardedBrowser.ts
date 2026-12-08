@@ -14,8 +14,7 @@
  *  - what the browser sends back has secrets hidden before Codex reads it.
  * Off by default (Settings → Conversations → Browser in Codex chats). */
 
-import { spawn } from 'node:child_process';
-import type { ChildProcessWithoutNullStreams } from 'node:child_process';
+import { nodeModules } from '../desktop/node';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import { redactToolResult, secretInputRefusal } from '../safety/browserSecrets';
 
@@ -132,7 +131,7 @@ export interface GuardedBrowserLaunch {
 /** Starts the browser server for one Codex chat behind the guarded endpoint: its address, and how to stop both. */
 export async function serveGuardedBrowser(launch: GuardedBrowserLaunch): Promise<{ url: string; close: () => Promise<void> }> {
   const { serveMcpHandler } = await import('../provider/codex/toolServer');
-  const child: ChildProcessWithoutNullStreams = spawn(launch.npx, browserLaunchArgs(), { cwd: launch.cwd, env: launch.env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+  const child: import('node:child_process').ChildProcessWithoutNullStreams = nodeModules().childProcess.spawn(launch.npx, browserLaunchArgs(), { cwd: launch.cwd, env: launch.env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
   const relay = new BrowserRelay({ write: (msg) => { if (!child.killed && child.stdin.writable) child.stdin.write(`${JSON.stringify(msg)}\n`); } }, launch.ask);
   let buf = '';
   child.stdout.on('data', (d: Buffer) => {

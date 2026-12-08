@@ -3,6 +3,19 @@
 
 import { setIcon, setTooltip } from 'obsidian';
 
+/** The window a node lives in, with Obsidian's DOM helpers (`createDiv`, `createSpan`, `createFragment`): a popout
+ * has its own, so an element made for a popout's view is made by that popout's window, never the main one's. */
+export function winOf(node: Node): Window & DomHelpers {
+  return node.win as Window & DomHelpers;
+}
+
+interface DomHelpers {
+  createEl: typeof createEl;
+  createDiv: typeof createDiv;
+  createSpan: typeof createSpan;
+  createFragment: typeof createFragment;
+}
+
 export function kicker(parent: HTMLElement, text: string, cls = ''): HTMLElement {
   return parent.createDiv({ cls: `aic-kicker ${cls}`.trim(), text });
 }

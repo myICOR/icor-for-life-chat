@@ -38,6 +38,10 @@ const context = await esbuild.context({
   minify: production,
   // tools/timer-shim.js: the SDK's .unref() on browser timers (see the file).
   banner: { js: `${importMetaShim}\n${readFileSync(new URL('./tools/timer-shim.js', import.meta.url), 'utf8')}` },
+  /* A dynamic `import()` becomes a `require()` inside the function that asks (2.0.2): Node's modules load from
+     src/desktop/node.ts behind `Platform.isDesktop`, and Obsidian's window cannot `import()` a Node module itself,
+     while its `require()` can. The runtimes in provider/registry.ts load the same way. */
+  supported: { 'dynamic-import': false },
   define: {
     'import.meta.url': '__icorImportMetaUrl',
     'import.meta.dirname': '__icorImportMetaDirname',

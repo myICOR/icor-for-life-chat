@@ -13,9 +13,7 @@
  * identity variable for the child, and ships no binary. */
 
 import { reflectOnCodex } from './reflect';
-import { readFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
-import { join } from 'node:path';
+import { nodeModules } from '../../desktop/node';
 import { CodexSession, modelChoicesOf } from './session';
 import { codexStore } from './store';
 import { codexModeLabel } from './modes';
@@ -40,7 +38,7 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 /** `codex --version` prints `codex-cli X.Y.Z`; the number alone is the fact. */
 function versionOf(cliPath: string, env: Record<string, string>): string | null {
   try {
-    const run = spawnSync(cliPath, ['--version'], { env, encoding: 'utf8', timeout: 4000 });
+    const run = nodeModules().childProcess.spawnSync(cliPath, ['--version'], { env, encoding: 'utf8', timeout: 4000 });
     const line = (run.stdout ?? '').split('\n', 1)[0]?.trim() ?? '';
     const match = /(\d+\.\d+\.\d+)/.exec(line);
     return match?.[1] ?? null;
@@ -57,7 +55,7 @@ function versionOf(cliPath: string, env: Record<string, string>): string | null 
  */
 export function defaultModelFromConfig(home: string, read: (path: string) => string | null = readIfThere): string | null {
   if (!home) return null;
-  const text = read(join(home, '.codex', 'config.toml'));
+  const text = read(nodeModules().path.join(home, '.codex', 'config.toml'));
   if (!text) return null;
   for (const line of text.split('\n')) {
     const trimmed = line.trim();
@@ -70,7 +68,7 @@ export function defaultModelFromConfig(home: string, read: (path: string) => str
 
 function readIfThere(path: string): string | null {
   try {
-    return readFileSync(path, 'utf8');
+    return nodeModules().fs.readFileSync(path, 'utf8');
   } catch {
     return null;
   }
@@ -142,7 +140,7 @@ export const codexProvider: Provider = {
   async defaultModel(): Promise<string | null> {
     let home = '';
     try {
-      home = (await import('node:os')).homedir();
+      home = nodeModules().os.homedir();
     } catch {
       home = '';
     }

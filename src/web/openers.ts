@@ -3,17 +3,17 @@
  * page. `browser.ts` and `artifact.ts` decide (pure, measured headless); this
  * file only carries the decision out.
  *
- * `node:fs` and `node:os` are reached with a plain `require()` inside the
- * function that runs, on the desktop only, never as a top-of-file import:
- * `manifest.json` declares `isDesktopOnly: false`, so this file is evaluated
- * on Obsidian mobile too, which has no Node runtime (see the exemption in
- * eslint.config.mjs and test/mobile-load.test.mjs, the same shape as
- * remoteControl/adapters.ts). The Chrome link goes through that file's
+ * `node:fs` and `node:os` come from desktop/node.ts inside the function that
+ * runs, on the desktop only, never as a top-of-file import: `manifest.json`
+ * declares `isDesktopOnly: false`, so this file is evaluated on Obsidian
+ * mobile too, which has no Node runtime (test/mobile-load.test.mjs, the same
+ * shape as remoteControl/adapters.ts). The Chrome link goes through that file's
  * `nodeSpawnPort`, so there is one place that starts a process. */
 
 import { Notice, Platform } from 'obsidian';
 import type { App } from 'obsidian';
 import { nodeSpawnPort } from '../remoteControl/adapters';
+import { nodeModules } from '../desktop/node';
 import { detectChromeHelper, routeWebLink, webUrl, webViewerState } from './browser';
 import type { BrowserFindings, Platform as OsName, WebBrowser } from './browser';
 
@@ -40,8 +40,7 @@ export function browserFindings(app: App): BrowserFindings {
   const webViewer = webViewerState((app as unknown as { internalPlugins?: unknown }).internalPlugins);
   if (!Platform.isDesktopApp) return { webViewer, chrome: { state: 'unknown' }, platform };
   try {
-    const { existsSync } = require('node:fs') as typeof import('node:fs');
-    const { homedir } = require('node:os') as typeof import('node:os');
+    const { fs: { existsSync }, os: { homedir } } = nodeModules();
     return { webViewer, chrome: detectChromeHelper(platform, homedir(), (p) => existsSync(p)), platform };
   } catch {
     return { webViewer, chrome: { state: 'unknown' }, platform };

@@ -9,6 +9,7 @@
  * any app is. */
 
 import { addressKind } from './protocol';
+import { nodeModules } from '../desktop/node';
 
 export const TAILSCALE_LINKS = {
   appStore: 'https://apps.apple.com/app/tailscale/id1475387142',
@@ -42,7 +43,7 @@ export function tailscaleStatus(addresses: readonly string[]): TailscaleStatus {
   let installed = address !== null;
   if (!installed) {
     try {
-      const { existsSync } = require('node:fs') as typeof import('node:fs');
+      const { existsSync } = nodeModules().fs;
       installed = (INSTALL_PATHS[process.platform] ?? []).some((p) => existsSync(p));
     } catch {
       installed = false;

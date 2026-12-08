@@ -9,6 +9,7 @@ import { menuActionOfKey, sessionMenu } from '../bots/sessionList';
 import type { SessionAction } from '../bots/sessionList';
 import { parseKey } from '../bots/sessions';
 import type IcorChatPlugin from '../main';
+import { winOf } from './dom';
 
 export interface SessionMenuAt { x: number; y: number }
 
@@ -33,7 +34,7 @@ export function showSessionMenu(plugin: IcorChatPlugin, key: string, at: Session
     menu.addItem((i) => {
       if (native) i.setTitle(it.title);
       else {
-        const title = doc.createDocumentFragment();
+        const title = winOf(doc).createFragment();
         const row = title.createSpan({ cls: 'aic-menu-row' });
         row.createSpan({ cls: 'aic-menu-row__title', text: it.title });
         row.createSpan({ cls: 'aic-menu-row__key ik-key', text: it.key });

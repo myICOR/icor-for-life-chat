@@ -5,8 +5,9 @@
  *
  * Plain browser APIs only (WebSocket, getUserMedia, Web Audio), so the call
  * needs no library and works wherever Obsidian runs them. The microphone is
- * read through an AudioWorklet loaded from a small blob, with the older
- * ScriptProcessor as the fallback, resampled to the agent's rate and sent in
+ * read through an AudioWorklet loaded from a small blob (every Obsidian this
+ * plugin supports has one; the deprecated ScriptProcessor fallback left in
+ * 2.0.2), resampled to the agent's rate and sent in
  * quarter-second chunks; the voice is queued as it arrives and cut off at
  * once when the person talks over it. */
 
@@ -125,7 +126,7 @@ export class VoiceCall {
         this.inputRate = sampleRateOf(e.inputFormat);
         this.outputRate = sampleRateOf(e.outputFormat);
         await this.startAudio();
-        this.on.phase('listening');
+        if (!this.over) this.on.phase('listening');
         return;
       case 'audio':
         if (e.eventId <= this.lastInterruption) return;
@@ -229,12 +230,9 @@ export class VoiceCall {
       source.connect(node);
       this.nodes.push(node);
     } catch {
-      // No AudioWorklet here: the older processor does the same job.
-      const node = ctx.createScriptProcessor(4096, 1, 1);
-      node.onaudioprocess = (ev: AudioProcessingEvent) => onFrame(new Float32Array(ev.inputBuffer.getChannelData(0)));
-      source.connect(node);
-      node.connect(ctx.destination);
-      this.nodes.push(node);
+      // Every Obsidian from the plugin's floor (1.8.7) has AudioWorklet; if it still cannot load, say so and end.
+      this.on.error('The microphone could not be read here, so the call cannot hear you. Try again, or restart Obsidian.');
+      this.hangUp();
     }
   }
 

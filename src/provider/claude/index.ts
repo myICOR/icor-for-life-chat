@@ -9,7 +9,7 @@
  * pre-seam code is only the door: where the executable is found, and how a
  * neutral `SessionConfig` becomes a Claude launch. */
 
-import { spawnSync } from 'node:child_process';
+import { nodeModules } from '../../desktop/node';
 import { installRendererCompat } from './renderer-compat';
 import { ChatSession } from './session';
 import { reflectOnce } from './reflect';
@@ -27,7 +27,7 @@ function pathEnvironment(env: DetectEnvironment): PathEnvironment {
 /** `claude --version` prints `X.Y.Z (Claude Code)`; the number alone is the fact. */
 function versionOf(cliPath: string, env: Record<string, string>): string | null {
   try {
-    const run = spawnSync(cliPath, ['--version'], { env, encoding: 'utf8', timeout: 4000 });
+    const run = nodeModules().childProcess.spawnSync(cliPath, ['--version'], { env, encoding: 'utf8', timeout: 4000 });
     const line = (run.stdout ?? '').split('\n', 1)[0]?.trim() ?? '';
     const match = /(\d+\.\d+\.\d+)/.exec(line);
     return match?.[1] ?? null;

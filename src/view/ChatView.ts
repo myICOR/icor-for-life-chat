@@ -39,7 +39,7 @@ import { handoffActionPaint, paneHeaderTarget, remoteControlActionPaint } from '
 import type { ActionPaint, RemoteControlPaintState } from './paneActions';
 import { SessionSwitcher } from './SessionSwitcher';
 import { showSessionMenu } from './sessionMenu';
-import { iconButton } from './dom';
+import { iconButton, winOf } from './dom';
 import { isSessionId } from '../model/sessionId';
 import { ChatStore } from '../state/store';
 import { StreamRenderer } from './stream/StreamRenderer';
@@ -683,8 +683,7 @@ export class ChatView extends ItemView implements MirrorSource {
     const header = this.containerEl.querySelector<HTMLElement>(':scope > .view-header');
     if (!bot || !header) return;
     if (!this.tabHead) {
-      const el = this.containerEl.ownerDocument.createElement('div');
-      el.className = 'aic-tabhead';
+      const el = winOf(this.containerEl).createDiv({ cls: 'aic-tabhead' });
       el.setAttr(INK_PLUGIN_ATTR, INK_PLUGIN_NAME);
       header.addClass('has-aic-tabhead');
       const faceWrap = el.createDiv({ cls: 'aic-tabhead__face' });
@@ -1836,7 +1835,7 @@ export class ChatView extends ItemView implements MirrorSource {
    * instead of guessing at a binary name). Linux only - darwin and win32
    * spawn a fixed, always-present system binary (`osascript`, `cmd`). */
   private linuxTerminalPath(): string | null {
-    // First statement: `cliModule()` is a `require()` of `node:fs`, and a
+    // First statement: `cliModule()` needs Node (loaded on the computer only), and a
     // phone has neither a PATH to search nor a terminal to open.
     if (!Platform.isDesktopApp) return null;
     try {
@@ -3556,8 +3555,7 @@ export class ChatView extends ItemView implements MirrorSource {
       this.goalEl = null;
     } else {
       if (!this.goalEl) {
-        this.goalEl = root.ownerDocument.createElement('div');
-        this.goalEl.className = 'aic-goal';
+        this.goalEl = winOf(root).createDiv({ cls: 'aic-goal' });
         // Above the Running row (1.8.0-test.17), which is above the pins.
         const pins = root.querySelector(':scope > .aic-running') ?? root.querySelector(':scope > .aic-pins');
         if (pins) pins.before(this.goalEl);
