@@ -17,9 +17,12 @@
 
 import { Notice } from 'obsidian';
 import type IcorChatPlugin from '../main';
-import { cardAnswerText, cardAsk, personCardTitle, deliveredText, forYouLines, newExchangeId, sessionLabel, threadGist } from './botMessages';
+import { cardAnswerText, cardAsk, personCardTitle, sameParty, deliveredText, forYouLines, newExchangeId, sessionLabel, threadGist } from './botMessages';
 import type { CardKind, DeliveredKind, Exchange, ExchangeKind, Party, PersonCard } from './botMessages';
 import { isNoOpReply } from '../state/background';
+import { sessionStateOf } from '../state/sessionState';
+import { sessionRowLine } from '../state/steps';
+import type { RowLine } from '../state/steps';
 import { nudgeText, overtime, toResume, watch } from './promises';
 import type { Pledge } from './promises';
 import type { Bot } from './format';
@@ -316,6 +319,31 @@ export class BotPost {
       if (!this.target(pl.by)) continue;
       void this.nudge(pl, 'reload');
     }
+  }
+
+  /**
+   * A session's second line in the Bots list and the switcher (2.1.4): its last finished step with a live mark while it
+   * works, or that it needs the person, waits on another session, went quiet, or what it finished.
+   */
+  rowLineFor(key: string, fallback: string, now = Date.now()): RowLine {
+    const registry = this.registry;
+    const a = registry.activity.get(key);
+    const p = this.partyOfKey(key);
+    const busyJob = this.plugin.background.running().some((r) => r.key === key);
+    let state = sessionStateOf(a);
+    if (state === 'done' && busyJob) state = 'working';
+    let waitingOn: string | null = null;
+    let stale = false;
+    let owes = false;
+    if (p) {
+      const mine = registry.exchangeData.exchanges.filter((e) => sameParty(e.from, p) && (e.state === 'waiting' || (e.kind === 'handover' && e.state === 'open')));
+      const last = mine[mine.length - 1];
+      waitingOn = last ? this.nameOf(last.to) : null;
+      const open = registry.openPledgesBy(p);
+      owes = open.length > 0;
+      stale = open.some((x) => x.staleCarded);
+    }
+    return sessionRowLine({ state, reason: a?.reason ?? null, step: registry.lastSteps.get(key) ?? null, now, waitingOn, owes, stale, fallback });
   }
 
   /** Retry on a failed message: the same message, same id, same thread. */

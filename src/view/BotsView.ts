@@ -21,7 +21,8 @@ import type { Bot } from '../bots/format';
 import { BotFace } from '../bots/faceView';
 import { nestedKey } from '../bots/sessions';
 import { showSessionMenu } from './sessionMenu';
-import { markerKey, sessionStateOf, stateWords } from '../state/sessionState';
+import { markerKey, sessionStateOf } from '../state/sessionState';
+import { paintRowLine } from './rowLine';
 import type { SessionState } from '../state/sessionState';
 
 const DRAG_BOT = 'application/x-icor-bot';
@@ -90,8 +91,8 @@ export class BotsView extends ItemView {
     }));
     // "Working · 2 min" keeps counting (1.8.0-test.18).
     this.registerInterval(window.setInterval(() => {
-      for (const [key, r] of this.rows) if (r.el.dataset.state === 'working') this.paintActivity(key);
-    }, 30000));
+      for (const [key, r] of this.rows) if (r.el.dataset.state === 'working' || r.sub.dataset.line) this.paintActivity(key);
+    }, 15000));
     this.render();
   }
 
@@ -672,8 +673,17 @@ export class BotsView extends ItemView {
     const onCall = registry.onCall.has(id);
     row.el.toggleClass('is-on-call', onCall);
     if (row.nested) {
-      // A session row says its state in words, or who started it and when (1.8.0-test.18).
-      row.sub.setText(onCall ? 'On a call' : stateWords(session, { since: activity?.since ?? null }) ?? line);
+      /* A SESSION ROW SAYS WHAT IT LAST GOT DONE (2.1.4, Tom: "instead of working, it might be better to see what was
+         last completed and a smaller working indicator next to it"): its last finished step, a live mark and the time
+         since while it works; waiting for you, waiting on another session, went quiet, or what it finished. */
+      if (onCall) row.sub.setText('On a call');
+      else paintRowLine(row.sub, this.plugin.post.rowLineFor(id, line));
+    } else if (!onCall && state !== 'need' && (session === 'working' || this.plugin.bots.lastSteps.has(id)) && session !== 'failed') {
+      // A bot's main chat at work, or with a finished step to show: the same line as a session's.
+      const quiet = row.lead && !this.comfortable && !/\blead\b/i.test(line) ? `Lead · ${line}` : line;
+      const rl = this.plugin.post.rowLineFor(id, quiet);
+      if (rl.state === 'done' && !this.comfortable) row.sub.setText(quiet);
+      else paintRowLine(row.sub, rl);
     } else {
       // "Lead · …", unless its own line already says lead ("Your lead: runs your day").
       const quiet = row.lead && !this.comfortable && !/\blead\b/i.test(line) ? `Lead · ${line}` : line;

@@ -2,6 +2,12 @@
 
 All notable changes to ICOR AI Chat. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.1.4] - 2026-12-09
+
+- **See what a session last got done.** In the Bots list and the session switcher, a working session's second line shows its last finished step in a few words ("Tests 1184/1184 passed", "Pushed fix/2.1.3", "Edited Planner.ts") instead of "Working", with a small breathing mark and the time since that step. A session with no new step for 15 minutes reads "no new step" with a dashed mark, so one that stopped moving is seen at once.
+- **Each state looks different:** working (a breathing dot), waiting for you (a solid dot and what it needs), waiting on another session (a ring and its name), went quiet with a report owed (a dashed ring), done (a green dot and what it finished). The mark explains itself on hover; with reduced motion it stays still.
+- A finished session shows what it finished, not who started it and when.
+
 ## [2.1.3] - 2026-12-09
 
 - **A card says what it is.** Every card from the bots starts with one line: Question, Decision, Result, Warning or Note, with its icon explained on hover.

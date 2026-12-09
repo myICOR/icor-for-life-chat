@@ -25,6 +25,7 @@ import { RECENT_JOURNAL_CHARS, journalFolder, journalHeadings, journalNoteHead, 
 import type { JournalEntry } from './journal';
 import { byDay, conversationNoteHead, conversationNotePath, dayOf, linkMentions, renderTurns } from './conversation';
 import { CARD_CAP, EXCHANGE_CAP, budgetLeft, sameParty, sameQuestion, cardsFor, exchangesBetween, newCardId, openJobsFor, raiseBudget, readExchanges, threadMessages, threadRoot } from './botMessages';
+import type { Step } from '../state/steps';
 import { PLEDGE_CAP, newPledgeId, openPledgesBy } from './promises';
 import type { Pledge } from './promises';
 import type { CardKind, Exchange, ExchangeState, ExchangeStore, Party, PersonCard } from './botMessages';
@@ -74,6 +75,8 @@ export class BotRegistry extends Events {
   readonly lastActive = new Map<string, number>();
   /** Replies the person has not seen, by bot id: kept across restarts in bot-state.json (0.37.0). */
   private unreadCounts: Record<string, number> = {};
+  /** Each session's last finished step (2.1.4): the Bots list shows it under a working or finished session. Kept across restarts. */
+  readonly lastSteps = new Map<string, Step>();
   /** When the person last saw each bot's chat. */
   private seenAt: Record<string, number> = {};
   /** The count a chat had when it was marked read, for the chat to place its "new" line once. */
@@ -711,6 +714,21 @@ export class BotRegistry extends Events {
     this.trigger('activity', id);
   }
 
+  /** A session finished a step (2.1.4): its row shows it. Saved now and then, not on every step. */
+  setLastStep(id: string, step: Step): void {
+    this.lastSteps.set(id, step);
+    this.lastActive.set(id, step.at);
+    this.trigger('activity', id);
+    if (this.stepSave === null) {
+      this.stepSave = window.setTimeout(() => {
+        this.stepSave = null;
+        void this.saveState();
+      }, 5000);
+    }
+  }
+
+  private stepSave: number | null = null;
+
   /** How many replies of this bot the person has not seen. */
   unreadCount(id: string): number {
     return this.unreadCounts[id] ?? 0;
@@ -770,7 +788,7 @@ export class BotRegistry extends Events {
     try {
       const adapter = this.app.vault.adapter;
       if (!(await adapter.exists(this.statePath))) return;
-      const raw = JSON.parse(await adapter.read(this.statePath)) as { unread?: unknown; seenAt?: unknown };
+      const raw = JSON.parse(await adapter.read(this.statePath)) as { unread?: unknown; seenAt?: unknown; steps?: unknown };
       const nums = (v: unknown): Record<string, number> => {
         const out: Record<string, number> = {};
         if (v && typeof v === 'object') for (const [k, n] of Object.entries(v as Record<string, unknown>)) if (typeof n === 'number' && n > 0) out[k] = n;
@@ -778,6 +796,12 @@ export class BotRegistry extends Events {
       };
       this.unreadCounts = nums(raw.unread);
       this.seenAt = nums(raw.seenAt);
+      if (raw.steps && typeof raw.steps === 'object') {
+        for (const [k, v] of Object.entries(raw.steps as Record<string, unknown>)) {
+          const st = v as { text?: unknown; at?: unknown; ok?: unknown };
+          if (st && typeof st.text === 'string' && typeof st.at === 'number') this.lastSteps.set(k, { text: st.text, at: st.at, ok: st.ok !== false });
+        }
+      }
     } catch {
       this.unreadCounts = {};
       this.seenAt = {};
@@ -786,7 +810,7 @@ export class BotRegistry extends Events {
 
   private async saveState(): Promise<void> {
     try {
-      await this.app.vault.adapter.write(this.statePath, JSON.stringify({ unread: this.unreadCounts, seenAt: this.seenAt }));
+      await this.app.vault.adapter.write(this.statePath, JSON.stringify({ unread: this.unreadCounts, seenAt: this.seenAt, steps: Object.fromEntries(this.lastSteps) }));
     } catch {
       // Kept for this run.
     }

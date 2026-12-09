@@ -127,6 +127,7 @@ import { obsidianBridge } from '../obsidian/bridge';
 import { inTabArea } from '../obsidian/windows';
 import { ASK_BOT_WAIT_MS, clampSpeed, renderCall, spokenPart, spokenRequest, voiceReply } from '../voice/protocol';
 import { peerSessionName } from '../bots/sessions';
+import { stepWords } from '../state/steps';
 import { answersGoBack, cardAsk, cardKindWord, completionProblems, personCardTitle, kindOf, mentionNote, mentionTargets, openJobsNote, parseDelivered, pinnedText, refFor, replyText, resolveTarget, sameParty, sessionLabel, sideThreadNote, threadCallout, threadGist } from '../bots/botMessages';
 import type { DeliveredMessage, MentionTarget, Party } from '../bots/botMessages';
 import { BotTalkView } from './BotTalkView';
@@ -4073,6 +4074,9 @@ export class ChatView extends ItemView implements MirrorSource {
     this.botPreambleOwed = false;
   }
 
+  /** Tool calls not finished yet, for the step their result completes (2.1.4). */
+  private readonly openSteps = new Map<string, { name: string; input: Record<string, unknown>; purpose: string }>();
+
   /** What the bot is doing, for the Bots tab and its face here; its words, into its notes. */
   private trackBot(event: ChatEvent): void {
     const id = this.activityKey;
@@ -4090,7 +4094,17 @@ export class ChatView extends ItemView implements MirrorSource {
       case 'tool-call':
         // The face becomes what it works on: a book while it reads, a magnifier while it searches.
         registry.setActivity(id, { state: 'work', subject: shapeOfTool(event.name, event.target) });
+        this.openSteps.set(event.toolUseId, { name: event.name, input: event.input, purpose: event.purpose });
         break;
+      case 'tool-result': {
+        // What it got done, in a few words, for its row in the Bots list (2.1.4).
+        const call = this.openSteps.get(event.toolUseId);
+        if (call) {
+          this.openSteps.delete(event.toolUseId);
+          registry.setLastStep(id, { text: stepWords(call.name, call.input, call.purpose, event.output, event.ok), at: Date.now(), ok: event.ok });
+        }
+        break;
+      }
       case 'tool-approval-resolved':
         registry.setActivity(id, { state: 'work', subject: registry.activity.get(id)?.subject ?? null });
         break;

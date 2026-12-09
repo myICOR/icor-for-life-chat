@@ -5996,3 +5996,21 @@ body.aic-simple .aic-root .aic-activity .aic-toolgroup, body.aic-simple .aic-roo
 .aic-root.aic-root .aic-pcard__input { flex: 1 1 auto; min-width: 0; height: 28px; padding: 0 var(--size-4-2, 8px); border: 0; border-radius: var(--ik-r-row, 8px); background: var(--aic-wash); box-shadow: inset 0 0 0 1px var(--aic-hairline-subtle); color: var(--aic-paper); font-family: var(--aic-body); font-size: var(--ik-t-ui, 13.5px); }
 .aic-root.aic-root .aic-pcard__input:focus-visible { outline: var(--ik-focus-w, 1.5px) solid var(--aic-focus-edge); outline-offset: 1px; }
 .aic-pcard__answer button:disabled, .aic-pcard__answer input:disabled { opacity: 0.5; }
+/* 2.1.4: a session's line says what it last got done; a small mark says its state by shape. */
+.aic-rowline { display: flex; align-items: center; gap: var(--size-2-3, 6px); min-width: 0; }
+.aic-rowline__mark { flex: none; box-sizing: border-box; width: 7px; height: 7px; border-radius: 50%; background: var(--aic-faint, var(--text-faint)); }
+.aic-rowline__mark.is-working { background: var(--aic-paper, var(--text-normal)); }
+.aic-rowline__mark.is-live { animation: aic-pulse-dot 1.6s ease-in-out infinite; }
+.aic-rowline__mark.is-needs-you { width: 8px; height: 8px; background: var(--aic-paper, var(--text-normal)); box-shadow: 0 0 0 2px var(--aic-hairline-subtle, var(--background-modifier-border)); }
+.aic-rowline__mark.is-waiting { background: none; border: 1.5px solid var(--aic-dim, var(--text-muted)); }
+.aic-rowline__mark.is-stuck, .aic-rowline__mark.is-stale { background: none; border: 1.5px dashed var(--aic-paper, var(--text-normal)); }
+.aic-rowline__mark.is-done { background: var(--ik-positive, var(--color-green)); }
+.aic-rowline__mark.is-failed, .aic-rowline__mark.is-stopped { border-radius: 0; background: var(--aic-faint, var(--text-faint)); }
+.aic-rowline__text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aic-rowline[data-line="stuck"] .aic-rowline__text, .aic-rowline[data-line="stale"] .aic-rowline__text, .aic-rowline[data-line="needs-you"] .aic-rowline__text { color: var(--aic-paper, var(--text-normal)); }
+.aic-rowline__ago { flex: none; color: var(--aic-faint, var(--text-faint)); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.aic-rowline__ago::before { content: "·"; margin-right: var(--size-2-3, 6px); }
+@media (prefers-reduced-motion: reduce) { .aic-rowline__mark.is-live { animation: none; } }
+/* The row line lays itself out inside a Bots row and a switcher row too (their own rules set block and ellipsis). */
+.aic-bots:not(.is-compact) .aic-bot-row .aic-bot-row__sub.aic-rowline.aic-rowline, .aic-switcher .aic-switcher__row:not(.is-highlighted) .aic-switcher__meta.aic-rowline.aic-rowline { display: flex; align-items: center; gap: var(--size-2-3, 6px); min-width: 0; overflow: hidden; }
+.aic-rowline .aic-rowline__mark { display: inline-block; }

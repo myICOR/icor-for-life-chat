@@ -6,6 +6,7 @@
  * in the bot's one tab. Right-click a row (or its dots) for the session menu. It floats, so it is the one thing here
  * with a shadow (INKLINERL). */
 
+import { paintRowLine } from './rowLine';
 import { setIcon } from 'obsidian';
 import { INK_PLUGIN_ATTR, INK_PLUGIN_NAME } from '../constants';
 import { filterRows, moveHighlight } from '../bots/sessionList';
@@ -138,7 +139,10 @@ export class SessionSwitcher {
         pin.setAttr('aria-hidden', 'true');
       }
       const words = r.state === 'needs-you' ? 'Needs you' : r.state === 'working' ? 'Working' : r.state === 'stopped' ? 'Stopped' : '';
-      el.createSpan({ cls: 'aic-switcher__meta', text: r.current ? 'Here' : words || rowDay(r.updatedAt) });
+      // What it last got done, with a live mark while it works (2.1.4); "Here" for the session this tab shows.
+      const meta = el.createSpan({ cls: 'aic-switcher__meta' });
+      if (r.current) meta.setText('Here');
+      else paintRowLine(meta, this.plugin.post.rowLineFor(r.key, rowDay(r.updatedAt)));
       el.setAttr('aria-label', `${r.name}${r.pinned ? ', pinned' : ''}${words ? `, ${words.toLowerCase()}` : ''}${r.current ? ', shown here' : ''}`);
       const more = el.createEl('button', { cls: 'clickable-icon aic-switcher__more', attr: { type: 'button', 'aria-label': `Options for ${r.name}`, tabindex: '-1' } });
       setIcon(more, 'more-horizontal');
