@@ -12,6 +12,7 @@ const TIPS: Record<RowLine['state'], string> = {
   stale: 'Owes a report and went quiet',
   done: 'Done: its last finished step',
   ended: 'Ended: its last step did not succeed',
+  idle: 'Nothing running',
   failed: 'Stopped with an error',
   stopped: 'Stopped',
 };

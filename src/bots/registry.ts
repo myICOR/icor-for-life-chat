@@ -24,7 +24,7 @@ import type { PhoneBot } from '../phone/protocol';
 import { RECENT_JOURNAL_CHARS, journalFolder, journalHeadings, journalNoteHead, journalPath, renderJournalEntries } from './journal';
 import type { JournalEntry } from './journal';
 import { byDay, conversationNoteHead, conversationNotePath, dayOf, linkMentions, renderTurns } from './conversation';
-import { CARD_CAP, EXCHANGE_CAP, budgetLeft, sameParty, sameQuestion, cardsFor, exchangesBetween, newCardId, openJobsFor, raiseBudget, readExchanges, threadMessages, threadRoot } from './botMessages';
+import { CARD_CAP, EXCHANGE_CAP, budgetLeft, sameCardContent, sameParty, cardsFor, exchangesBetween, newCardId, openJobsFor, raiseBudget, readExchanges, threadMessages, threadRoot } from './botMessages';
 import type { Step } from '../state/steps';
 import { PLEDGE_CAP, newPledgeId, openPledgesBy } from './promises';
 import type { Pledge } from './promises';
@@ -1306,10 +1306,17 @@ export class BotRegistry extends Events {
     // The same words from the same bot, not settled yet: one card, not two (a bot asking its question again).
     const gist = (t: string) => t.replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 80);
     if (cards.some((x) => !x.settled && x.kind === c.kind && sameParty(x.from, c.from) && sameParty(x.to, c.to) && gist(x.text) === gist(c.text))) return null;
-    /* One question, one card (2.1.3): a bot passing on a question that is already an open card (in the same chat or the
-       same thread) joins that card instead of making a second one. */
-    if (c.kind === 'for-you') {
-      const open = cards.find((x) => !x.settled && x.kind === 'for-you' && (sameParty(x.to, c.to) || x.thread === c.thread) && sameQuestion(x.text, c.text));
+    /* One question, one card (2.1.3), and one piece of news, one card (2.1.6): a bot passing on a question or news
+       that is already an open card joins that card instead of making another one. In the same chat or thread by most
+       of their words; in another chat only when it names the same thing and is from the last six hours. */
+    if (c.kind === 'for-you' || c.kind === 'finished') {
+      const now = Date.now();
+      const open = cards.find((x) => {
+        if (x.settled || (x.kind !== 'for-you' && x.kind !== 'finished')) return false;
+        const near = sameParty(x.to, c.to) || x.thread === c.thread;
+        if (!near && now - x.at > 6 * 60 * 60 * 1000) return false;
+        return sameCardContent(x, c, near);
+      });
       if (open) {
         if (!sameParty(open.from, c.from) && !(open.alsoFrom ?? []).some((p) => sameParty(p, c.from))) {
           open.alsoFrom = [...(open.alsoFrom ?? []), c.from];

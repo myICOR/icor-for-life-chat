@@ -2,6 +2,11 @@
 
 All notable changes to ICOR AI Chat. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.1.6] - 2026-12-09
+
+- **One piece of news, one card.** When another bot passes on news you already have as an open card (a note or a result about the same thing), it joins that card ("Also passed on by Channela") instead of making a new one. In the same chat or thread a card joins when most of its words match; from another chat only when it names the same thing and is recent. A question never swallows news, and warnings stay cards of their own.
+- A session with nothing finished on record no longer wears the green "done" mark in the Bots list; its mark is neutral.
+
 ## [2.1.5] - 2026-12-09
 
 - **The quote bar goes the moment you click away.** It hides with the selection: a click outside it, an empty selection, or another window in front. A click that leaves the selection as it was (on a button, beside the text) no longer brings it back.

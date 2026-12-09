@@ -66,7 +66,7 @@ export function agoWords(ms: number): string {
 /** A step this old with something still owed makes a working session look stuck. */
 export const STALE_STEP_MS = 15 * 60 * 1000;
 
-export type RowState = 'working' | 'stuck' | 'needs-you' | 'waiting' | 'stale' | 'done' | 'ended' | 'failed' | 'stopped';
+export type RowState = 'working' | 'stuck' | 'needs-you' | 'waiting' | 'stale' | 'done' | 'ended' | 'idle' | 'failed' | 'stopped';
 
 export interface RowLine {
   state: RowState;
@@ -119,6 +119,8 @@ export function sessionRowLine(i: RowInput): RowLine {
       if (i.waitingOn) return { state: 'waiting', text: `Waiting on ${i.waitingOn}`, ago: '', live: false };
       // A finished session says what it finished; one whose last step failed says that, without the green of done.
       if (last && !i.step!.ok) return { state: 'ended', text: `Last step: ${last}`, ago, live: false };
-      return { state: 'done', text: last ? `Done: ${last}` : i.fallback, ago: last ? ago : '', live: false };
+      // Nothing finished is known (a session not used since this build): its words, a neutral mark, never the green of done.
+      if (!last) return { state: 'idle', text: i.fallback, ago: '', live: false };
+      return { state: 'done', text: `Done: ${last}`, ago, live: false };
   }
 }
