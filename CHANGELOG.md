@@ -2,6 +2,14 @@
 
 All notable changes to ICOR AI Chat. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.0.10] - 2026-12-09
+
+- **Open artifact opens the page inside Obsidian.** A web page (`.html`) opens in its own tab through ICOR Interface, and a Markdown dashboard (`.md`) opens as the note. If the page is already open in a tab, in any window, that tab comes to the front instead of a second one.
+- **Your browser only when Obsidian can't show the page.** With ICOR Interface off (or its "Open HTML files in Obsidian" off), the page opens in your browser and a notice says: "Opened in your browser: turn on ICOR Interface to open pages inside Obsidian."
+- **An artifact without an entry still opens.** It looks for `<note name>.html` beside the note, then `index.html` (artifacts made before today), then shows the note itself when it has something written in it.
+- **Bots open pages the same way.** When a bot opens an `.html` file with open_note, it opens in Obsidian through ICOR Interface; with Interface off it goes to your browser with the same notice, and no empty tab is left behind.
+- The entry is still checked first: it must be a page or a note in the artifact's own folder, and only a web page ever goes to the browser.
+
 ## [2.0.9] - 2026-12-09
 
 - **Quote and reply, one way, and they stack.** "Quote and reply" (in a message's menu, on the bar over selected words, and the command) adds the words to your message box as a row with its own reply field open. Write what you say to that quote, quote the next one, and so on; the box below stays for a general message. Send sends it all in one message, each quote followed by your reply, in order, then the general message, and the chat shows it the same way. Reply no longer sends at once.

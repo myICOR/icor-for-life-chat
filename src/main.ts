@@ -92,8 +92,8 @@ import type { ModelChoice } from './model/types';
 import type { AuthSource, DetectEnvironment, Detection, Provider, ProviderId } from './provider/types';
 import { isProviderId } from './provider/types';
 import { splitExtraPath } from './provider/extraPath';
-import { artifactEntryPath } from './web/artifact';
 import { openPageInBrowser, openWebLink } from './web/openers';
+import { openArtifact } from './obsidian/bridge';
 import { handoverText } from './archive/handover';
 import { parseHeldSessions } from './remoteControl/held';
 import { OWN_KEY_STORAGE_KEY, effectiveBackend, effectiveEngine, loadOwnKeySettings, migratePlaintextKeys, secretStorageOf } from './engine';
@@ -1306,29 +1306,13 @@ export default class IcorChatPlugin extends Plugin {
     return openWebLink(this.app, url, this.settings.webBrowser);
   }
 
-  /** Opens the page of an artifact note (`type: artifact`) in the system browser: the note's folder plus its `entry`. */
+  /** "Open artifact" (2.0.10): the artifact note's page inside Obsidian, the system browser only when no view shows .html (obsidian/bridge.ts). */
   async openArtifact(): Promise<void> {
-    const file = this.app.workspace.getActiveFile();
-    const fm = file ? this.app.metadataCache.getFileCache(file)?.frontmatter : undefined;
-    if (!file || fm?.type !== 'artifact') {
-      new Notice('Open an artifact note first (a note with type: artifact).');
-      return;
-    }
-    const entry = artifactEntryPath(file.path, fm.entry);
-    if (!entry.ok) {
-      new Notice(entry.reason);
-      return;
-    }
-    if (!(await this.app.vault.adapter.exists(entry.path))) {
-      new Notice(`The page ${entry.path} is not there.`);
-      return;
-    }
-    if (!this.vaultPath) {
-      new Notice('Open artifact needs the desktop app.');
-      return;
-    }
-    await openPageInBrowser(`${this.vaultPath}/${entry.path}`);
+    await openArtifact(this.app, this.app.workspace.getActiveFile(), { browser: this.pageBrowser });
   }
+
+  /** A web page of the vault (its vault path) in the system browser: the fallback when no view in Obsidian shows .html. Desktop only. */
+  readonly pageBrowser = async (path: string): Promise<boolean> => (this.vaultPath ? openPageInBrowser(`${this.vaultPath}/${path}`) : false);
 
   async openPath(path: string): Promise<void> {
     const vault = this.vaultPath;
