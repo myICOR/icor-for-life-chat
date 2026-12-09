@@ -348,6 +348,37 @@ export class StreamRenderer {
   /** Open/closed survives every repaint; a box that shut itself is unreadable. */
   private thinkingOpen = false;
 
+  /* SELECTING WHILE AN ANSWER IS WRITTEN (2.1.5, feedback 9 Dec 2026): the growing paragraph is drawn again with every
+     piece, and the finished answer is swapped in once more at its end, which took the person's selection (and the quote
+     bar with it). While words in it are selected, or the mouse is pressed in it, that redraw waits; it happens as soon as
+     the selection is gone. */
+  private held: Array<{ el: HTMLElement; run: () => void }> = [];
+  private pressIn: Node | null = null;
+  private unlisten: (() => void) | null = null;
+
+  /** Whether the person is selecting in this element: words selected that touch it, or the mouse pressed inside it. */
+  selectionIn(el: HTMLElement): boolean {
+    if (this.pressIn && el.contains(this.pressIn)) return true;
+    const sel = el.ownerDocument.getSelection();
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return false;
+    try { return sel.getRangeAt(0).intersectsNode(el); } catch { return false; }
+  }
+
+  /** Run this once the person no longer selects in the element; false (and nothing held) when they do not now. */
+  private holdWhileSelected(el: HTMLElement, run: () => void): boolean {
+    if (!this.selectionIn(el)) return false;
+    if (!this.held.some((h) => h.el === el)) this.held.push({ el, run });
+    return true;
+  }
+
+  private releaseHeld(): void {
+    if (!this.held.length) return;
+    const ready = this.held.filter((h) => !this.selectionIn(h.el));
+    if (!ready.length) return;
+    this.held = this.held.filter((h) => !ready.includes(h));
+    for (const h of ready) h.run();
+  }
+
   constructor(
     private readonly app: App,
     private readonly owner: Component,
@@ -358,6 +389,18 @@ export class StreamRenderer {
     // Any element in the right document will do; the Lightbox mounts on that
     // document's body so a popout window gets its own overlay.
     this.lightbox = new Lightbox(this.column);
+    const doc = this.column.ownerDocument;
+    const onPress = (ev: PointerEvent): void => { this.pressIn = ev.target instanceof Node ? ev.target : null; };
+    const onLetGo = (): void => { this.pressIn = null; this.releaseHeld(); };
+    const onSelect = (): void => this.releaseHeld();
+    doc.addEventListener('pointerdown', onPress, true);
+    doc.addEventListener('pointerup', onLetGo, true);
+    doc.addEventListener('selectionchange', onSelect);
+    this.unlisten = () => {
+      doc.removeEventListener('pointerdown', onPress, true);
+      doc.removeEventListener('pointerup', onLetGo, true);
+      doc.removeEventListener('selectionchange', onSelect);
+    };
     // Select words in an answer: Quote and reply (1.8.0-test.11; one button since 2.0.6-comments).
     if (this.callbacks.onQuote) {
       this.quoteBar = new QuoteBar(this.column, {
@@ -1144,6 +1187,8 @@ export class StreamRenderer {
         live.dirty = false;
         const el = this.blocks.get(blockId);
         if (!el || live.closed) return;
+        // Words selected in the growing paragraph: it is drawn again once they are let go (2.1.5).
+        if (live.openEl && this.holdWhileSelected(live.openEl, () => { if (this.live.get(blockId) === live && !live.closed) this.scheduleLive(blockId); })) return;
         // A last line that is (or may become) the goal's end line is held back while it is written (2.0.7).
         const view = streamView(holdGoalLine(this.blockText.get(blockId) ?? ''));
         el.addClass('is-live');
@@ -1203,6 +1248,11 @@ export class StreamRenderer {
     }
     const el = this.ensureBlock(blockId, 'aic-assistant');
     this.blockText.set(blockId, source);
+    // The finished answer is swapped in once the person no longer selects in it (2.1.5).
+    if (this.selectionIn(el)) {
+      await new Promise<void>((done) => { if (!this.holdWhileSelected(el, done)) done(); });
+      if (!el.isConnected || this.blocks.get(blockId) !== el) return;
+    }
     /* What the model wrote is untrusted: a remote image would be fetched the
        moment it renders, carrying whatever the URL holds. Neutralised before
        the renderer sees it, stripped again after (src/safety/untrusted.ts).
@@ -3638,6 +3688,9 @@ export class StreamRenderer {
     this.observer?.disconnect();
     this.observer = null;
     this.quoteBar?.destroy();
+    this.unlisten?.();
+    this.unlisten = null;
+    this.held = [];
     this.quoteBar = null;
     for (const f of this.b2bFaces) f.destroy();
     this.b2bFaces = [];

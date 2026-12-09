@@ -46,6 +46,27 @@ export function selectedAnswerText(column: HTMLElement): { text: string; range: 
   return text ? { text, range, answer: a } : null;
 }
 
+/** A selection's place in words (its ends and their offsets), to tell whether a click changed it; '' when empty. */
+export function selectionKey(doc: Document): string {
+  const sel = doc.getSelection();
+  if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return '';
+  const r = sel.getRangeAt(0);
+  const at = (n: Node): string => {
+    const path: number[] = [];
+    for (let c: Node | null = n; c?.parentNode; c = c.parentNode) path.push(Array.from(c.parentNode.childNodes).indexOf(c as ChildNode));
+    return path.join('.');
+  };
+  return `${at(r.startContainer)}:${r.startOffset}-${at(r.endContainer)}:${r.endOffset}`;
+}
+
+/** Whether words follow the selection on its last line, inside the same text (they would be under the bar). */
+export function textAfterOnLine(range: Range, box: HTMLElement, last: DOMRect): boolean {
+  const rest = box.ownerDocument.createRange();
+  rest.setStart(range.endContainer, range.endOffset);
+  rest.setEnd(box, box.childNodes.length);
+  return Array.from(rest.getClientRects()).some((r) => r.width > 1 && r.top < last.bottom - last.height / 2 && r.bottom > last.top + last.height / 2 && r.left >= last.right - 1);
+}
+
 export class QuoteBar {
   private bar: HTMLElement | null = null;
   private pointerDown = false;
@@ -55,29 +76,54 @@ export class QuoteBar {
 
   constructor(private readonly column: HTMLElement, private readonly cb: QuoteBarCallbacks) {
     this.doc = column.ownerDocument;
-    const onSelection = (): void => this.schedule();
+    /* 2.1.5 (Tom, 9 Dec 2026: the bar "stays visible" after clicking away): it goes in the same moment the selection
+       does, never through a wait. Only showing it waits, for a keyboard selection to rest. */
+    const onSelection = (): void => {
+      if (!selectedAnswerText(this.column)) { this.cancel(); this.hideBar(); return; }
+      this.schedule();
+    };
     const onDown = (ev: PointerEvent): void => {
       const t = ev.target as Node | null;
       if (t && this.bar?.contains(t)) return;
       this.pointerDown = true;
+      this.before = selectionKey(this.doc);
+      this.cancel();
       this.hideBar();
     };
-    // 2.1.2: the bar comes with the next frame after the mouse is let go, not after a wait; a keyboard selection still
-    // waits for the keys to rest (selectionchange, below).
+    // 2.1.2: the bar comes with the next frame after the mouse is let go, not after a wait. A click that left the
+    // selection as it was (on a button, on space beside the text) does not bring it back (2.1.5).
     const onUp = (): void => {
       if (!this.pointerDown) return;
       this.pointerDown = false;
-      if (this.timer !== null) { window.clearTimeout(this.timer); this.timer = null; }
-      window.requestAnimationFrame(() => { if (!this.pointerDown) this.evaluate(); });
+      this.cancel();
+      const before = this.before;
+      this.before = null;
+      window.requestAnimationFrame(() => {
+        if (this.pointerDown) return;
+        if (before !== null && selectionKey(this.doc) === before) return;
+        this.evaluate();
+      });
     };
+    // Another window or app in front: the bar goes with the focus.
+    const onBlur = (): void => { this.cancel(); this.hideBar(); };
+    const win = this.doc.defaultView;
     this.doc.addEventListener('selectionchange', onSelection);
     this.doc.addEventListener('pointerdown', onDown, true);
     this.doc.addEventListener('pointerup', onUp, true);
+    win?.addEventListener('blur', onBlur);
     this.cleanups.push(() => {
       this.doc.removeEventListener('selectionchange', onSelection);
       this.doc.removeEventListener('pointerdown', onDown, true);
       this.doc.removeEventListener('pointerup', onUp, true);
+      win?.removeEventListener('blur', onBlur);
     });
+  }
+
+  /** The selection as it was when the mouse went down; null for none. */
+  private before: string | null = null;
+
+  private cancel(): void {
+    if (this.timer !== null) { window.clearTimeout(this.timer); this.timer = null; }
   }
 
   /** The scroll container the bar is placed in (the stream); the column's parent. */
@@ -114,25 +160,47 @@ export class QuoteBar {
       this.hideBar();
       return;
     }
-    this.showBar(hit.range);
+    this.showBar(hit.range, hit.answer);
   }
 
-  /** Where a rectangle on screen is inside the scroller's content. */
-  private place(el: HTMLElement, rect: DOMRect, above: boolean): void {
+  /**
+   * Where the bar goes (2.1.5, Tom's screenshot: it sat on the words being read): never over text. In this order:
+   * after the selection's end on its last line, when nothing follows there; in the space right of the text, level with
+   * that line; in the space left of it, level with the first line; only when none of these has room, above the words.
+   */
+  private place(el: HTMLElement, range: Range, box: HTMLElement): void {
     const scroller = this.scroller();
     const host = scroller.getBoundingClientRect();
     const width = el.offsetWidth;
     const height = el.offsetHeight;
     const margin = 8;
-    let left = rect.left + rect.width / 2 - width / 2 - host.left;
-    left = Math.max(margin, Math.min(left, scroller.clientWidth - width - margin));
-    let top = above ? rect.top - host.top - height - margin : rect.bottom - host.top + margin;
-    // No room above in view: under the words.
-    if (above && top < 0) top = rect.bottom - host.top + margin;
-    el.setCssStyles({ left: `${Math.round(left)}px`, top: `${Math.round(top + scroller.scrollTop)}px` });
+    const lines = Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.height > 0);
+    const all = range.getBoundingClientRect();
+    const first = lines[0] ?? all;
+    const last = lines[lines.length - 1] ?? all;
+    const text = box.getBoundingClientRect();
+    const right = host.left + scroller.clientWidth;
+    const level = (line: DOMRect): number => line.top + line.height / 2 - height / 2;
+    let x: number;
+    let y: number;
+    let where: 'after' | 'right' | 'left' | 'above';
+    if (Math.min(text.right, right) - last.right >= width + 2 * margin && !textAfterOnLine(range, box, last)) {
+      x = last.right + margin; y = level(last); where = 'after';
+    } else if (right - text.right >= width + 2 * margin) {
+      x = text.right + margin; y = level(last); where = 'right';
+    } else if (text.left - host.left >= width + 2 * margin) {
+      x = text.left - margin - width; y = level(first); where = 'left';
+    } else {
+      x = Math.max(host.left + margin, Math.min(all.left + all.width / 2 - width / 2, right - width - margin));
+      y = all.top - height - margin;
+      if (y < host.top) y = all.bottom + margin;
+      where = 'above';
+    }
+    el.dataset.place = where;
+    el.setCssStyles({ left: `${Math.round(x - host.left)}px`, top: `${Math.round(y - host.top + scroller.scrollTop)}px` });
   }
 
-  private showBar(range: Range): void {
+  private showBar(range: Range, box: HTMLElement): void {
     const rect = range.getBoundingClientRect();
     if (!rect.width && !rect.height) return;
     if (!this.bar) {
@@ -151,7 +219,7 @@ export class QuoteBar {
       });
       this.bar = bar;
     }
-    this.place(this.bar, rect, true);
+    this.place(this.bar, range, box);
   }
 
   private hideBar(): void {

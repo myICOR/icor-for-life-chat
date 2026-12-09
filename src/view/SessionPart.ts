@@ -8,6 +8,7 @@ import { VIEW_TYPE_BOT_DETAILS, VIEW_TYPE_CHAT, VIEW_TYPE_GROUP } from '../const
 import { TFile, Notice } from 'obsidian';
 import { contextPart, kitGroup, kitNote, kitRow, type ContextCtx, type ContextPartHandle } from '../icor-kit';
 import { renderWeek } from '../usage/view';
+import { winOf } from './dom';
 
 /** The session's state in words, from the bot's activity (pure). */
 export function sessionWords(state: string | undefined | null): string {
@@ -54,7 +55,13 @@ export function startSessionPart(plugin: IcorChatPlugin): ContextPartHandle {
       const box = week.rows.createDiv({ cls: 'aic-usage aic-session-usage' });
       // The week as it was last read, drawn at once (no empty chart for a moment), then read again.
       if (lastRows) renderWeek(box, lastRows, bot.id);
-      void plugin.usage.rows().then((rows) => { lastRows = rows; box.empty(); renderWeek(box, rows, bot.id); });
+      // Read again: drawn only when the week looks different (2.1.5), so switching to the chat never redraws the bars.
+      void plugin.usage.rows().then((rows) => {
+        lastRows = rows;
+        const next = winOf(box).createDiv();
+        renderWeek(next, rows, bot.id);
+        if (next.innerHTML !== box.innerHTML) box.replaceChildren(...Array.from(next.childNodes));
+      });
       kitRow(el, { id: 'session:details', title: 'All details', glyph: { icon: 'settings-2' }, kind: 'add', hints: '↵:open;esc:back',
         onOpen: () => void plugin.app.workspace.getLeaf('tab').setViewState({ type: VIEW_TYPE_BOT_DETAILS, active: true, state: { bot: id } }) });
     },

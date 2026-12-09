@@ -271,6 +271,9 @@ export class Composer {
   /** The row whose reply field is open; -1 for none. */
   private openRow = -1;
   private readonly trayEl: HTMLElement;
+  /** The chips last asked for (their actions are called through this), and the look last drawn (2.1.5). */
+  private trayChips: TrayChip[] = [];
+  private trayShown: string | null = null;
   private readonly textarea: HTMLTextAreaElement;
   private readonly modeEl: HTMLElement;
   private readonly modeBtn: HTMLButtonElement;
@@ -1901,9 +1904,21 @@ export class Composer {
 
   /** The awareness tray. Zero context renders nothing. */
   renderTray(chips: TrayChip[]): void {
+    /* 2.1.5 (Tom, 9 Dec 2026: "it's flickering if I click in a different window"): the tray is asked again on every
+       leaf change, file open and selection, in every chat. Chips that look the same are kept as they are; only their
+       actions move to the new ones, so nothing is drawn again when nothing changed. */
+    const key = trayKey(chips);
+    this.trayChips = chips;
+    if (key === this.trayShown) return;
+    this.trayShown = key;
     this.trayEl.empty();
     this.trayEl.toggleClass('is-empty', chips.length === 0);
-    for (const chip of chips) {
+    for (const [i, drawn] of chips.entries()) {
+      const chip: TrayChip = {
+        ...drawn,
+        ...(drawn.onOpen ? { onOpen: () => this.trayChips[i]?.onOpen?.() } : {}),
+        ...(drawn.onDismiss ? { onDismiss: () => this.trayChips[i]?.onDismiss?.() } : {}),
+      };
       /* A chip that OPENS something is a button; a chip that only says
          something is a span. A group chip opens the list it stands for, and a
          list nobody can see is a count nobody can check. */
@@ -2251,6 +2266,11 @@ export class Composer {
 }
 
 /** One chip in the awareness tray. */
+/** What a row of chips looks like, without its actions: equal keys draw the same tray (pure). */
+export function trayKey(chips: readonly TrayChip[]): string {
+  return JSON.stringify(chips.map((c) => [c.icon, c.label, c.detail ?? null, c.count ?? null, !!c.onOpen, !!c.onDismiss]));
+}
+
 export interface TrayChip {
   icon: string;
   label: string;
