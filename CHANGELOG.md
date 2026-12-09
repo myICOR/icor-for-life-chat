@@ -2,6 +2,16 @@
 
 All notable changes to ICOR AI Chat. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.0.5] - 2026-12-09
+
+- **Voice calls sound more alive.** The voice runs on Eleven v4 Turbo, ElevenLabs' most emotive real-time model, with expressive mode on: it can laugh at a shared win, sound pleased about good news, sigh with you when you are tired, and slow down for a time or a number, rarely, and never inside the bot's facts. Your agent at ElevenLabs is updated by itself on your next call.
+- **It listens with Scribe v3 Live**, ElevenLabs' newest speech recognition, made for the turn-taking the calls already use.
+- **The transcript shows words only**: the sounds the voice makes (a sigh, a laugh) shape how it speaks and never appear in the chat or the saved conversation.
+- **Your bots see and use every Obsidian window**, not only the main one. With a chat in its own window, a bot now sees the note or canvas you used last, wherever it is, every window's open tabs, and the cards you selected on a canvas there. It reads and edits an open canvas or note live in any window, unsaved changes and selection included.
+- **Opening a note that is already open brings that tab to the front**, in whichever window it is, instead of opening another copy. A note that is not open yet opens beside the chat, never in the chat's own tab group on top of it: in the main window when the chat has a window of its own.
+- **Closing a note's tabs closes every copy, in every window**, and the bot says how many it closed.
+- The chat's context (the note or canvas it sends with your message) follows a note or canvas in a popped-out window too.
+
 ## [2.0.4] - 2026-12-09
 
 - **A session with history opens on its history, never on the welcome of an empty chat.** Opening a bot's session (a nested session from the Bots list, or a tab that comes back with Obsidian) showed the face, Call, the vault line and the three starters for a few seconds, and only then the conversation, so it looked empty. While its messages are read the chat now shows the quiet shape of a conversation (no starters, no buttons), and the conversation replaces it.

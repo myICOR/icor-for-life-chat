@@ -1,0 +1,10 @@
+{
+  "id": "icor-for-life-chat",
+  "name": "ICOR Agents",
+  "version": "2.0.2",
+  "minAppVersion": "1.8.7",
+  "description": "Run your Claude Code and Codex agents in a panel in your vault, led by Holista, working from its AGENTS.md, skills and schema, or on your own API key. Part of the ICOR for Life suite. Works best with the free ICOR for Life folder from myicor.com.",
+  "author": "Paperless Movement S.L.",
+  "isDesktopOnly": false,
+  "authorUrl": "https://myicor.com"
+}

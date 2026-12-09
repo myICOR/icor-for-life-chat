@@ -12,11 +12,13 @@
  * The canvas, a PDF's page and a view's state are not public API: every read
  * of them is guarded and falls back to saying it is not known. */
 
-import { FileView, MarkdownView, Notice, TFile, normalizePath } from 'obsidian';
+import { MarkdownView, Notice, TFile, normalizePath } from 'obsidian';
 import type { App, WorkspaceLeaf } from 'obsidian';
 import type { ObsidianBridge, ShowInput } from '../provider/types';
-import { applyCanvasActions, describeCanvas, newCanvasId } from './canvasData';
+import { applyCanvasActions, cardSummary, describeCanvas, newCanvasId } from './canvasData';
 import type { Box, CanvasAction, CanvasData, CanvasNodeData } from './canvasData';
+import { chatTab, fileOf, frontTab, layoutOf, placeNewTab, tabsShowing, typeOf, whereText } from './windows';
+import type { Layout, TabInfo } from './windows';
 
 const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
@@ -66,28 +68,6 @@ function viewportOf(c: CanvasLike): Box | null {
 
 /* ------------------------------------------------------- the workspace */
 
-function fileOf(leaf: WorkspaceLeaf): TFile | null {
-  const view = leaf.view;
-  return view instanceof FileView && view.file instanceof TFile ? view.file : null;
-}
-
-/** The leaves in the main area that show a file, most recently used first. */
-function fileLeaves(app: App): WorkspaceLeaf[] {
-  const out: WorkspaceLeaf[] = [];
-  app.workspace.iterateRootLeaves((leaf) => {
-    if (fileOf(leaf)) out.push(leaf);
-  });
-  const time = (l: WorkspaceLeaf): number => (l as unknown as { activeTime?: number }).activeTime ?? 0;
-  return out.sort((a, b) => time(b) - time(a));
-}
-
-/** What the person is looking at: the active leaf when it shows a file, else the file leaf used last (the chat itself is never "in front"). */
-function frontLeaf(app: App): WorkspaceLeaf | null {
-  const active = app.workspace.getMostRecentLeaf();
-  if (active && fileOf(active)) return active;
-  return fileLeaves(app)[0] ?? null;
-}
-
 function resolveFile(app: App, raw: string): TFile | null {
   const wanted = raw.trim().replace(/^\[\[|\]\]$/g, '').split('|')[0]?.trim() ?? '';
   if (!wanted) return null;
@@ -96,31 +76,79 @@ function resolveFile(app: App, raw: string): TFile | null {
   return app.metadataCache.getFirstLinkpathDest(wanted.replace(/#.*$/, ''), '');
 }
 
-function leafFor(app: App, file: TFile): WorkspaceLeaf | null {
-  return fileLeaves(app).find((l) => fileOf(l)?.path === file.path) ?? null;
+/** The tab that shows a file, in any window (the one on show first), loaded when Obsidian had not loaded it yet. */
+async function liveLeafFor(app: App, file: TFile): Promise<TabInfo | null> {
+  const t = tabsShowing(layoutOf(app), file.path)[0] ?? null;
+  if (t && (t.leaf as unknown as { isDeferred?: boolean }).isDeferred) await t.leaf.loadIfDeferred();
+  return t;
 }
 
-async function bringToFront(app: App, leaf: WorkspaceLeaf): Promise<void> {
+async function bringToFront(app: App, t: TabInfo | WorkspaceLeaf): Promise<void> {
+  const leaf = 'leaf' in t ? t.leaf : t;
   await app.workspace.revealLeaf(leaf);
   app.workspace.setActiveLeaf(leaf, { focus: true });
+  // A tab in another window: that window comes forward too.
+  try {
+    const win = 'leaf' in t ? t.window.win : null;
+    win?.focus();
+  } catch {
+    // The window could not take focus; the tab is shown in it all the same.
+  }
 }
 
-/** Opens a file: the tab it is already in, else a new tab, or beside the current one. */
-async function openFile(app: App, file: TFile, how: { newTab?: boolean; beside?: boolean } = {}): Promise<WorkspaceLeaf> {
-  const open = how.newTab || how.beside ? null : leafFor(app, file);
-  let leaf = open;
-  if (!leaf) {
-    if (how.beside) {
-      const front = frontLeaf(app);
-      if (front) app.workspace.setActiveLeaf(front, { focus: false });
-      leaf = app.workspace.getLeaf('split', 'vertical');
-    } else {
-      leaf = app.workspace.getLeaf('tab');
+interface Opened {
+  leaf: WorkspaceLeaf;
+  /** It was open already and is now on show. */
+  reused: boolean;
+  /** Where it is, in words: "Window 2 (bots), right group". */
+  where: string;
+}
+
+/** A new, empty place for a file: beside the chat, never on top of it (windows.ts placeNewTab). */
+function newLeaf(app: App, chatLeaf: WorkspaceLeaf | null, beside: TabInfo | null): WorkspaceLeaf {
+  const ws = app.workspace;
+  if (beside) return ws.createLeafBySplit(beside.leaf, 'vertical');
+  const layout = layoutOf(app);
+  const chat = chatTab(layout, chatLeaf);
+  const place = placeNewTab(layout, chat);
+  if (place.kind === 'split') return ws.createLeafBySplit(place.beside, 'vertical');
+  if (place.kind === 'group') {
+    const anchor = place.group.current ?? place.group.leaves[0];
+    if (anchor) {
+      // An empty tab is used as it is, the way Obsidian itself does.
+      if (typeOf(anchor) === 'empty') return anchor;
+      ws.setActiveLeaf(anchor, { focus: false });
     }
-    await leaf.openFile(file);
   }
-  await bringToFront(app, leaf);
+  const leaf = ws.getLeaf('tab');
+  // Never in the chat's own group: if Obsidian put it there after all, it goes beside the chat instead.
+  const parent = (l: WorkspaceLeaf): unknown => (l as unknown as { parent?: unknown }).parent;
+  if (chat && parent(leaf) === parent(chat.leaf)) {
+    leaf.detach();
+    return ws.createLeafBySplit(chat.leaf, 'vertical');
+  }
   return leaf;
+}
+
+/** Opens a file: the tab it is already in, in any window, else a new tab beside the chat; or a split beside the one in front. */
+async function openFile(app: App, chatLeaf: WorkspaceLeaf | null, file: TFile, how: { newTab?: boolean; beside?: boolean } = {}): Promise<Opened> {
+  const open = how.newTab || how.beside ? null : await liveLeafFor(app, file);
+  if (open) {
+    await bringToFront(app, open);
+    return { leaf: open.leaf, reused: true, where: whereText(open) };
+  }
+  const front = how.beside ? frontTab(layoutOf(app)) : null;
+  const leaf = newLeaf(app, chatLeaf, front);
+  await leaf.openFile(file);
+  const t = layoutOf(app).info(leaf);
+  if (t) await bringToFront(app, t);
+  else await bringToFront(app, leaf);
+  return { leaf, reused: false, where: t ? whereText(t) : 'a new tab' };
+}
+
+/** What open_note and show say they did. */
+function openedText(file: TFile, o: Opened): string {
+  return o.reused ? `${file.path} was already open in ${o.where}; brought to front.` : `Opened ${file.path} in a new tab in ${o.where}; it is in front now.`;
 }
 
 /** The headings above a line, outermost first: "## Plan > ### This week". */
@@ -194,47 +222,109 @@ function describeOpenCanvas(c: CanvasLike, all: boolean): string {
 
 /* ------------------------------------------------------------- bridge */
 
-export function obsidianBridge(app: App): ObsidianBridge {
+/** A tab in a line of on_screen: "04 Notes/Plan.md (markdown)", "Funnela (chat)", "empty tab". */
+function tabText(t: TabInfo): string {
+  const type = typeOf(t.leaf);
+  if (t.path) return `${t.path} (${type})`;
+  if (type === 'empty') return 'empty tab';
+  let name = type;
+  try {
+    name = t.leaf.getDisplayText() || type;
+  } catch {
+    // Its type is enough.
+  }
+  return t.chat ? `${clip(name, 60)} (chat)` : `${clip(name, 60)} (${type})`;
+}
+
+/** The cards selected on a canvas that is on show but not in front, in one line, or nothing. */
+function selectionLine(t: TabInfo): string {
+  const c = canvasOf(t.leaf);
+  if (!c) return '';
+  try {
+    const ids = selectedIds(c);
+    if (!ids.length) return '';
+    const nodes = c.getData().nodes.filter((n) => ids.includes(n.id));
+    return `; selected on it (${nodes.length}): ${nodes.slice(0, 8).map((n) => cardSummary(n, 120)).join('; ')}`;
+  } catch {
+    return '';
+  }
+}
+
+/** Every window and its tab groups, each group's shown tab first: what on_screen lists after what is in front. */
+function windowLines(layout: Layout, front: TabInfo | null): string[] {
+  const lines: string[] = [];
+  for (const w of layout.windows) {
+    for (const g of layout.groups.filter((x) => x.window === w)) {
+      const tabs = layout.tabs.filter((t) => t.group === g);
+      // A sidebar only when it holds a file; its chats and panels are not tabs the person reads.
+      if (g.sidebar && !tabs.some((t) => t.path)) continue;
+      const shown = tabs.find((t) => t.shown) ?? tabs[0];
+      if (!shown) continue;
+      const rest = tabs.filter((t) => t !== shown && (t.path || t.chat));
+      const mark = (t: TabInfo): string => (t === front ? ', in front' : '');
+      lines.push(`- ${whereText(g)}: ${tabText(shown)}${mark(shown)}${shown === front ? '' : selectionLine(shown)}${rest.length ? `; behind it: ${rest.map((t) => `${tabText(t)}${mark(t)}`).join('; ')}` : ''}`);
+    }
+  }
+  return lines;
+}
+
+export interface BridgeOptions {
+  /** The chat the tools are called from, so a note opens beside it and never on top of it. */
+  chatLeaf?: () => WorkspaceLeaf | null;
+}
+
+export function obsidianBridge(app: App, options: BridgeOptions = {}): ObsidianBridge {
+  const chatLeaf = (): WorkspaceLeaf | null => {
+    try {
+      return options.chatLeaf?.() ?? null;
+    } catch {
+      return null;
+    }
+  };
+
   const findCanvas = async (path?: string): Promise<{ c: CanvasLike; file: TFile } | string> => {
     if (path) {
       const file = resolveFile(app, path);
       if (!file) return `There is no canvas at "${path}".`;
       if (file.extension !== 'canvas') return `${file.path} is not a canvas.`;
-      const leaf = leafFor(app, file) ?? (await openFile(app, file));
+      const leaf = (await liveLeafFor(app, file))?.leaf ?? (await openFile(app, chatLeaf(), file)).leaf;
       const c = canvasOf(leaf);
       return c ? { c, file } : `${file.path} is open but its board could not be reached.`;
     }
-    const leaf = frontLeaf(app);
-    const c = canvasOf(leaf);
-    const file = leaf ? fileOf(leaf) : null;
+    const front = frontTab(layoutOf(app));
+    if (front && (front.leaf as unknown as { isDeferred?: boolean }).isDeferred) await front.leaf.loadIfDeferred();
+    const c = front ? canvasOf(front.leaf) : null;
+    const file = front ? fileOf(front.leaf) : null;
     return c && file ? { c, file } : 'No canvas is in front. Name the canvas, or open it first.';
   };
 
   return {
     async onScreen(): Promise<string> {
-      const leaf = frontLeaf(app);
+      const layout = layoutOf(app);
+      const front = frontTab(layout);
+      const leaf = front?.leaf ?? null;
       const file = leaf ? fileOf(leaf) : null;
       const lines = [`Vault: ${app.vault.getName()}`];
-      if (!leaf || !file) {
-        lines.push('In front: nothing (the chat, or an empty tab).');
+      if (!leaf || !file || !front) {
+        lines.push(front?.path ? `In front: ${front.path} (not loaded yet), in ${whereText(front)}` : 'In front: nothing (the chat, or an empty tab).');
       } else {
         const type = leaf.view.getViewType();
-        lines.push(`In front: ${file.path} (${type})`);
+        lines.push(`In front: ${file.path} (${type}), in ${whereText(front)}`);
         if (leaf.view instanceof MarkdownView) lines.push(...(await describeNote(app, leaf.view, file)));
         else if (canvasOf(leaf)) lines.push(describeOpenCanvas(canvasOf(leaf) as CanvasLike, false));
         else if (type === 'pdf') lines.push(...describePdf(leaf));
         else lines.push(`View ${viewState(leaf)}`);
       }
-      const others = fileLeaves(app).filter((l) => l !== leaf);
-      lines.push(others.length ? `Other open tabs: ${others.map((l) => `${fileOf(l)?.path} (${l.view.getViewType()})`).join('; ')}` : 'Other open tabs: none');
+      const many = layout.windows.length > 1;
+      lines.push(`Open tabs${many ? `, in ${layout.windows.length} windows` : ''} (each group's shown tab first):`, ...windowLines(layout, front));
       // Views of plugins that are open beside the notes (the Planner, the Journal, a dashboard), with what they say they show.
       const side: string[] = [];
-      app.workspace.iterateAllLeaves((l) => {
-        if (fileOf(l)) return;
-        const t = l.view.getViewType();
-        if (['empty', 'file-explorer', 'search', 'tag', 'bookmarks', 'outline', 'backlink', 'outgoing-link', 'all-properties', 'file-properties'].includes(t) || t.startsWith('icor-chat')) return;
-        side.push(`${t}: ${viewState(l)}`);
-      });
+      for (const t of layout.tabs) {
+        if (t.path || t.chat) continue;
+        const ty = typeOf(t.leaf);
+        if (['empty', 'file-explorer', 'search', 'tag', 'bookmarks', 'outline', 'backlink', 'outgoing-link', 'all-properties', 'file-properties'].includes(ty)) continue;
+        side.push(`${ty}${many ? ` (${whereText(t)})` : ''}: ${viewState(t.leaf)}`);
+      }
       if (side.length) lines.push(`Other views open: ${side.slice(0, 6).join(' | ')}`);
       return lines.join('\n');
     },
@@ -242,49 +332,57 @@ export function obsidianBridge(app: App): ObsidianBridge {
     async openNote(raw: string, newTab: boolean): Promise<string> {
       const file = resolveFile(app, raw);
       if (!file) return `There is no note or file at "${raw.trim()}". Use its path in the vault, for example "04 Notes/Name.md".`;
-      await openFile(app, file, { newTab });
-      return `Opened ${file.path} in Obsidian; it is in front now.`;
+      return openedText(file, await openFile(app, chatLeaf(), file, { newTab }));
     },
 
     async readOpen(path?: string): Promise<string> {
-      const file = path ? resolveFile(app, path) : (() => {
-        const l = frontLeaf(app);
-        return l ? fileOf(l) : null;
-      })();
+      let file: TFile | null = null;
+      let t: TabInfo | null = null;
+      if (path) {
+        file = resolveFile(app, path);
+        if (file) t = await liveLeafFor(app, file);
+      } else {
+        t = frontTab(layoutOf(app));
+        if (t && (t.leaf as unknown as { isDeferred?: boolean }).isDeferred) await t.leaf.loadIfDeferred();
+        file = t ? fileOf(t.leaf) ?? (t.path ? resolveFile(app, t.path) : null) : null;
+      }
       if (!file) return path ? `There is no note or file at "${path}".` : 'Nothing is in front.';
-      const leaf = leafFor(app, file);
+      const leaf = t?.leaf ?? null;
+      const where = t && layoutOf(app).windows.length > 1 ? ` (${whereText(t)})` : '';
       const c = leaf ? canvasOf(leaf) : null;
-      if (c) return `${file.path}, as on screen:\n${describeOpenCanvas(c, true)}`;
+      if (c) return `${file.path}, as on screen${where}:\n${describeOpenCanvas(c, true)}`;
       if (leaf?.view instanceof MarkdownView) {
         const text = leaf.view.editor.getValue();
         const saved = await app.vault.cachedRead(file).catch(() => text);
-        return `${file.path}, as in the editor${saved === text ? '' : ' (with edits not saved yet)'}:\n\n${clip(text, 60_000)}`;
+        return `${file.path}, as in the editor${where}${saved === text ? '' : ' (with edits not saved yet)'}:\n\n${clip(text, 60_000)}`;
       }
-      if (file.extension === 'md' || file.extension === 'canvas' || file.extension === 'base') return `${file.path} (not open, from disk):\n\n${clip(await app.vault.cachedRead(file), 60_000)}`;
+      if (file.extension === 'md' || file.extension === 'canvas' || file.extension === 'base') return `${file.path} (${leaf ? 'open, read' : 'not open'}, from disk):\n\n${clip(await app.vault.cachedRead(file), 60_000)}`;
       return `${file.path} is a ${file.extension} file; open it to see it, or read it from disk.`;
     },
 
     async show(input: ShowInput): Promise<string> {
       const file = resolveFile(app, input.path);
       if (!file) return `There is no note or file at "${input.path}".`;
-      const leaf = await openFile(app, file, { beside: input.beside === true });
+      const opened = await openFile(app, chatLeaf(), file, { beside: input.beside === true });
+      const leaf = opened.leaf;
+      const lead = openedText(file, opened);
       const c = canvasOf(leaf);
       if (c) {
         const ids = (input.cards ?? []).filter((id) => c.nodes.has(id));
         if (!ids.length) {
           c.zoomToFit?.();
-          return `${file.path} is in front${input.cards?.length ? `; no card ${input.cards.join(', ')} on it` : ''}.`;
+          return `${lead}${input.cards?.length ? ` No card ${input.cards.join(', ')} on it.` : ''}`;
         }
         try {
           c.deselectAll?.();
           for (const id of ids) c.select?.(c.nodes.get(id));
           c.zoomToSelection?.();
         } catch {
-          return `${file.path} is in front; the cards could not be selected.`;
+          return `${lead} The cards could not be selected.`;
         }
-        return `${file.path} is in front, with ${ids.join(', ')} selected and in view.`;
+        return `${lead} ${ids.join(', ')} selected and in view.`;
       }
-      if (!(leaf.view instanceof MarkdownView)) return `${file.path} is in front.`;
+      if (!(leaf.view instanceof MarkdownView)) return lead;
       const editor = leaf.view.editor;
       let line = input.line ? input.line - 1 : -1;
       let to = input.toLine ? input.toLine - 1 : -1;
@@ -293,18 +391,18 @@ export function obsidianBridge(app: App): ObsidianBridge {
         const headings = app.metadataCache.getFileCache(file)?.headings ?? [];
         const i = headings.findIndex((h) => h.heading.trim().toLowerCase() === want);
         const h = headings[i] ?? headings.find((x) => x.heading.toLowerCase().includes(want));
-        if (!h) return `${file.path} is in front, but it has no heading "${input.heading}".`;
+        if (!h) return `${lead} It has no heading "${input.heading}".`;
         line = h.position.start.line;
         const next = headings.slice(headings.indexOf(h) + 1).find((x) => x.level <= h.level);
         if (to < 0) to = (next ? next.position.start.line : editor.lineCount()) - 1;
       }
-      if (line < 0) return `${file.path} is in front.`;
+      if (line < 0) return lead;
       line = Math.min(line, editor.lineCount() - 1);
       to = Math.max(line, Math.min(to < 0 ? line : to, editor.lineCount() - 1));
       if (input.select) editor.setSelection({ line, ch: 0 }, { line: to, ch: editor.getLine(to).length });
       else editor.setCursor({ line, ch: 0 });
       editor.scrollIntoView({ from: { line, ch: 0 }, to: { line: to, ch: 0 } }, true);
-      return `${file.path} is in front at line ${line + 1}${input.select ? `, lines ${line + 1}-${to + 1} selected` : ''}.`;
+      return `${lead} At line ${line + 1}${input.select ? `, lines ${line + 1}-${to + 1} selected` : ''}.`;
     },
 
     async canvasEdit(path: string | undefined, actions: readonly CanvasAction[]): Promise<string> {
@@ -401,9 +499,15 @@ export function obsidianBridge(app: App): ObsidianBridge {
     closeTab(path: string): string {
       const file = resolveFile(app, path);
       if (!file) return `There is no note or file at "${path}".`;
-      const leaves = fileLeaves(app).filter((l) => fileOf(l)?.path === file.path);
-      for (const l of leaves) l.detach();
-      return leaves.length ? `Closed ${leaves.length} tab${leaves.length === 1 ? '' : 's'} with ${file.path}; the file is unchanged.` : `${file.path} was not open.`;
+      const layout = layoutOf(app);
+      const tabs = tabsShowing(layout, file.path);
+      // Counted per window before any closes: closing a window's last tab closes the window.
+      const per = new Map<string, number>();
+      for (const t of tabs) per.set(t.window.label, (per.get(t.window.label) ?? 0) + 1);
+      for (const t of tabs) t.leaf.detach();
+      if (!tabs.length) return `${file.path} was not open.`;
+      const where = layout.windows.length > 1 ? ` (${[...per].map(([w, n]) => `${n} in ${w}`).join(', ')})` : '';
+      return `Closed ${tabs.length} tab${tabs.length === 1 ? '' : 's'} with ${file.path}${where}; the file is unchanged.`;
     },
   };
 }

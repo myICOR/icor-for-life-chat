@@ -118,6 +118,7 @@ import type { FaceState } from '../bots/faceView';
 import { VoiceCall } from '../voice/call';
 import type { CallPhase } from '../voice/call';
 import { obsidianBridge } from '../obsidian/bridge';
+import { inTabArea } from '../obsidian/windows';
 import { ASK_BOT_WAIT_MS, renderCall, spokenPart, spokenRequest, voiceReply } from '../voice/protocol';
 import { peerSessionName } from '../bots/sessions';
 import { deliveredText, mentionNote, mentionTargets, newExchangeId, parseDelivered, pinnedText, refFor, replyText, resolveTarget, sameParty, sessionLabel, sideThreadNote, threadCallout } from '../bots/botMessages';
@@ -1278,8 +1279,8 @@ export class ChatView extends ItemView implements MirrorSource {
       this.app.workspace.on('active-leaf-change', (leaf) => {
         const view = leaf?.view;
         if (view instanceof MarkdownView) this.lastMarkdownView = view;
-        // The note, canvas or PDF the person looks at last, wherever this chat is (0.24.0).
-        if (leaf && view instanceof FileView && leaf.getRoot() === this.app.workspace.rootSplit) this.lastFileLeaf = leaf;
+        // The note, canvas or PDF the person looks at last, wherever this chat is (0.24.0), in any window (2.0.5).
+        if (leaf && view instanceof FileView && inTabArea(this.app, leaf)) this.lastFileLeaf = leaf;
         if (leaf === this.leaf && !this.parked) {
           this.clearFinishBadge();
           this.seeBot();
@@ -2783,12 +2784,12 @@ export class ChatView extends ItemView implements MirrorSource {
    */
   private liveFileLeaf(): WorkspaceLeaf | null {
     const recent = this.app.workspace.getMostRecentLeaf();
-    if (recent && recent !== this.leaf && recent.view instanceof FileView && recent.view.file && recent.getRoot() === this.app.workspace.rootSplit) {
+    if (recent && recent !== this.leaf && recent.view instanceof FileView && recent.view.file && inTabArea(this.app, recent)) {
       this.lastFileLeaf = recent;
       return recent;
     }
     const leaf = this.lastFileLeaf;
-    if (!leaf || !(leaf.view instanceof FileView) || leaf.getRoot() !== this.app.workspace.rootSplit) return null;
+    if (!leaf || !(leaf.view instanceof FileView) || !inTabArea(this.app, leaf)) return null;
     return leaf;
   }
 
@@ -2898,7 +2899,8 @@ export class ChatView extends ItemView implements MirrorSource {
          ask_bot before). A chat answering a bot's message cannot message on, so bots never ask each other in circles.
          Every chat may ask for a connector's key with a box (0.42.0). */
       obsidian: {
-        ...obsidianBridge(this.app),
+        // This chat's own tab, so a note the bot opens goes beside it, never on top of it (2.0.5).
+        ...obsidianBridge(this.app, { chatLeaf: () => this.leaf }),
         ...(this.botId && !this.groupId ? { messageBot: (bot: string, session: string | null, text: string) => this.messageBot(bot, session, text) } : {}),
         // A bot starts a named nested session of its own (1.8.0-test.3); a group's member session does not.
         ...(this.botId && !this.groupId ? { startNestedSession: (name: string, brief: string) => this.plugin.startNestedSessionFor(this.botId!, name, brief, this.nested?.name ?? null) } : {}),
