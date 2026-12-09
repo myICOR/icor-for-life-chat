@@ -1656,6 +1656,26 @@ body.is-mobile .ik-seg.ik-seg, body.is-mobile .ik-seg.ik-seg.ik-seg--sm { --ik-s
   font-variant-numeric: tabular-nums;
 }
 
+/* A conversation on its way (2.0.4): its shape while it is read, in place of the welcome. A message in its
+   well, the reply's lines under it, twice. The lines breathe in the fill, INKLINE's skeleton: no sweep across them,
+   colour only (no opacity layer), and still under reduced motion. */
+.aic-loading { padding-top: var(--size-4-2, 8px); display: flex; flex-direction: column; gap: var(--size-4-3, 12px); }
+.aic-loading__well {
+  /* The well's own fill, no border: a line here would stand right under the header's divider (INKLINERL rule 16). */
+  background: var(--aic-surface);
+  border-radius: var(--aic-r-subtle);
+  padding: var(--size-4-3, 12px);
+}
+.aic-loading__reply { display: flex; flex-direction: column; gap: var(--size-4-2, 8px); padding-bottom: var(--size-4-3, 12px); }
+.aic-loading__well > .ik-skel { width: 62%; }
+.aic-loading__well--short > .ik-skel { width: 44%; }
+.aic-loading .ik-skel { background: var(--ik-fill, var(--background-modifier-hover)); animation: aic-skel-breathe 1.8s ease-in-out infinite; }
+@keyframes aic-skel-breathe { 50% { background-color: var(--ik-fill-2, var(--background-modifier-active-hover)); } }
+@media (prefers-reduced-motion: reduce) { .aic-loading .ik-skel { animation: none; } }
+.aic-loading__reply > .ik-skel:nth-child(1) { width: 94%; }
+.aic-loading__reply > .ik-skel:nth-child(2) { width: 100%; }
+.aic-loading__reply > .ik-skel:last-child:not(:first-child) { width: 58%; }
+
 /* ------------------------------------------------------------- 2 stream */
 
 .aic-user {

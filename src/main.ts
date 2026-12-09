@@ -1678,9 +1678,14 @@ export default class IcorChatPlugin extends Plugin {
   }
 
   private async startBots(): Promise<void> {
-    await this.bots.start((ref) => this.registerEvent(ref));
-    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_CHAT)) {
-      if (leaf.view instanceof ChatView) void leaf.view.adoptNestedRecordAndResume();
+    try {
+      await this.bots.start((ref) => this.registerEvent(ref));
+    } finally {
+      /* Also when reading the bots failed (2.0.4): a nested tab waiting for its record shows the loading shape, and
+         this is what ends it, with its history or with the welcome. */
+      for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_CHAT)) {
+        if (leaf.view instanceof ChatView) void leaf.view.adoptNestedRecordAndResume();
+      }
     }
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_GROUP)) {
       if (leaf.view instanceof GroupView) leaf.view.repaintIfMissing();
@@ -1864,6 +1869,8 @@ export default class IcorChatPlugin extends Plugin {
     } else {
       const { state, resumeSessionId } = await this.sessionState(botId, nestedId);
       view = new ChatView(leaf, this);
+      // Known before the view opens: a session with history shows its shape at once, never the empty welcome (2.0.4).
+      if (resumeSessionId) view.expectHistory();
       await leaf.open(view);
       await view.setState(state, { history: false });
       if (resumeSessionId) await view.resume(resumeSessionId);
