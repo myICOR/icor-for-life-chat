@@ -24,8 +24,10 @@ import type { PhoneBot } from '../phone/protocol';
 import { RECENT_JOURNAL_CHARS, journalFolder, journalHeadings, journalNoteHead, journalPath, renderJournalEntries } from './journal';
 import type { JournalEntry } from './journal';
 import { byDay, conversationNoteHead, conversationNotePath, dayOf, linkMentions, renderTurns } from './conversation';
-import { EXCHANGE_CAP, exchangesBetween, readExchanges } from './botMessages';
-import type { Exchange, ExchangeStore, Party } from './botMessages';
+import { CARD_CAP, EXCHANGE_CAP, budgetLeft, sameParty, cardsFor, exchangesBetween, newCardId, openJobsFor, raiseBudget, readExchanges, threadMessages, threadRoot } from './botMessages';
+import { PLEDGE_CAP, newPledgeId, openPledgesBy } from './promises';
+import type { Pledge } from './promises';
+import type { CardKind, Exchange, ExchangeState, ExchangeStore, Party, PersonCard } from './botMessages';
 import { lastPersonLine, parseGroupNote, nestedKey, nestedNotePath, nestedUnder, readStore, groupNotePath, groupKey, sessionId, sessionKeyOfNote, sessionNoteHead, sessionNameFromMessage, uniqueName, NEW_SESSION_NAME, NEW_GROUP_NAME } from './sessions';
 import type { NestedSession, Group, SessionStoreData } from './sessions';
 import { archivedSessions, isSessionArchived, isSessionPinned, listedNested, namesToTrash, removeSession, restoreSession, sessionNotePaths, setSessionArchived, switcherRows, toggleSessionPin } from './sessionList';
@@ -68,6 +70,8 @@ export class BotRegistry extends Events {
   /** The last line of each bot's conversation, for the Bots tab. */
   readonly lastLines = new Map<string, { text: string; at: number }>();
   readonly activity = new Map<string, BotActivity>();
+  /** When each session last did anything this load (2.1.0): the promise watch and the sessions board read it. */
+  readonly lastActive = new Map<string, number>();
   /** Replies the person has not seen, by bot id: kept across restarts in bot-state.json (0.37.0). */
   private unreadCounts: Record<string, number> = {};
   /** When the person last saw each bot's chat. */
@@ -690,6 +694,7 @@ export class BotRegistry extends Events {
 
   /** What a bot is doing; `unread` adds one reply the person has not seen. */
   setActivity(id: string, activity: BotActivity, unread = false): void {
+    this.lastActive.set(id, Date.now());
     const before = this.activity.get(id);
     // A turn's start is kept while it works, so "Working · 2 min" counts from the turn, not from its last tool (1.8.0-test.18).
     const working = activity.state === 'work' || activity.state === 'think' || activity.state === 'need';
@@ -1193,6 +1198,8 @@ export class BotRegistry extends Events {
 
   private async saveExchanges(): Promise<void> {
     this.exchangeData.exchanges = this.exchangeData.exchanges.slice(-EXCHANGE_CAP);
+    this.exchangeData.cards = (this.exchangeData.cards ?? []).slice(-CARD_CAP);
+    this.exchangeData.pledges = (this.exchangeData.pledges ?? []).slice(-PLEDGE_CAP);
     try {
       await this.app.vault.adapter.write(this.exchangesPath, JSON.stringify(this.exchangeData, null, 2));
     } catch {
@@ -1221,6 +1228,114 @@ export class BotRegistry extends Events {
     e.state = state;
     e.answer = answer;
     e.answeredAt = Date.now();
+    await this.saveExchanges();
+  }
+
+  /** A message's state alone (2.1.0): handed-over work answered (`open`) or reported finished (`done`). */
+  async setExchangeState(id: string, state: ExchangeState, answer?: string): Promise<void> {
+    const e = this.exchange(id);
+    if (!e) return;
+    e.state = state;
+    if (answer !== undefined) {
+      e.answer = answer;
+      e.answeredAt = Date.now();
+    }
+    await this.saveExchanges();
+  }
+
+  /* Threads, limits and cards for the person (2.1.0). */
+
+  threadOf(id: string): string | null {
+    const e = this.exchange(id);
+    return e ? (e.thread ?? e.id) : null;
+  }
+
+  threadRoot(thread: string): Exchange | null {
+    return threadRoot(this.exchangeData, thread);
+  }
+
+  threadMessages(thread: string): Exchange[] {
+    return threadMessages(this.exchangeData, thread);
+  }
+
+  budgetLeft(thread: string): number {
+    return budgetLeft(this.exchangeData, thread);
+  }
+
+  async raiseBudget(thread: string): Promise<void> {
+    raiseBudget(this.exchangeData, thread);
+    await this.saveExchanges();
+  }
+
+  openJobsFor(p: Party): Exchange[] {
+    return openJobsFor(this.exchangeData, p);
+  }
+
+  cardsFor(p: Party): PersonCard[] {
+    return cardsFor(this.exchangeData, p);
+  }
+
+  /** A card for the person in the chat where the thread began; a budget card only once per thread while one is up. */
+  async addCard(c: { kind: CardKind; thread: string; to: Party; from: Party; text: string; held?: PersonCard['held'] }): Promise<PersonCard | null> {
+    const cards = (this.exchangeData.cards ??= []);
+    if (c.kind === 'budget' && cards.some((x) => x.kind === 'budget' && x.thread === c.thread && !x.settled)) return null;
+    // The same words from the same bot, not settled yet: one card, not two (a bot asking its question again).
+    const gist = (t: string) => t.replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 80);
+    if (cards.some((x) => !x.settled && x.kind === c.kind && sameParty(x.from, c.from) && sameParty(x.to, c.to) && gist(x.text) === gist(c.text))) return null;
+    const card: PersonCard = { id: newCardId(), kind: c.kind, thread: c.thread, to: c.to, from: c.from, text: c.text, at: Date.now(), settled: false, held: c.held ?? null };
+    cards.push(card);
+    await this.saveExchanges();
+    this.trigger('card', card);
+    return card;
+  }
+
+  /* Promises (2.1.0, src/bots/promises.ts). */
+
+  get pledges(): Pledge[] {
+    return (this.exchangeData.pledges ??= []);
+  }
+
+  pledge(id: string): Pledge | null {
+    return this.pledges.find((p) => p.id === id) ?? null;
+  }
+
+  openPledgesBy(p: Party): Pledge[] {
+    return openPledgesBy(this.pledges, p);
+  }
+
+  async addPledge(p: { by: Party; to: Party | null; what: string; due: number | null; exchange: string | null }): Promise<Pledge> {
+    const pl: Pledge = { id: newPledgeId(), by: p.by, to: p.to, what: p.what, at: Date.now(), due: p.due, state: 'open', exchange: p.exchange, keptAt: null, report: null, nudgedAt: null, staleCarded: false, nudges: 0 };
+    this.pledges.push(pl);
+    await this.saveExchanges();
+    return pl;
+  }
+
+  /** A promise kept (its report came) or dropped; a handover's promise by its exchange id. */
+  async closePledge(idOrExchange: string, state: 'kept' | 'dropped', report: string | null): Promise<Pledge | null> {
+    const pl = this.pledges.find((p) => p.state === 'open' && (p.id === idOrExchange || p.exchange === idOrExchange)) ?? null;
+    if (!pl) return null;
+    pl.state = state;
+    pl.keptAt = Date.now();
+    pl.report = report;
+    await this.saveExchanges();
+    return pl;
+  }
+
+  async markPledge(id: string, patch: Partial<Pick<Pledge, 'nudgedAt' | 'staleCarded' | 'nudges'>>): Promise<void> {
+    const pl = this.pledge(id);
+    if (!pl) return;
+    Object.assign(pl, patch);
+    await this.saveExchanges();
+  }
+
+  card(id: string): PersonCard | null {
+    return (this.exchangeData.cards ?? []).find((c) => c.id === id) ?? null;
+  }
+
+  async settleCard(id: string): Promise<void> {
+    const c = this.card(id);
+    if (!c || c.settled) return;
+    c.settled = true;
     await this.saveExchanges();
   }
 

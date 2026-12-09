@@ -16,6 +16,8 @@ import { parsePickup, pickupLine } from '../connectors/pickup';
 import { linearHeadline, parseLinear } from '../linear/inbox';
 import type { Bot } from './format';
 import type { NestedSession } from './sessions';
+import { readPledges } from './promises';
+import type { Pledge } from './promises';
 
 /** One side of an exchange: a bot's main chat (`session` null) or one of its nested sessions. */
 export interface Party {
@@ -23,7 +25,12 @@ export interface Party {
   session: string | null;
 }
 
-export type ExchangeState = 'waiting' | 'answered' | 'failed';
+/** `open`: work handed over (2.1.0) that was answered but not reported finished yet; `done`: reported finished. */
+export type ExchangeState = 'waiting' | 'answered' | 'failed' | 'open' | 'done';
+
+/** What a message is (2.1.0): a question (`ask`), work handed over that ends with a completion report (`handover`), or
+ *  that report (`done`). */
+export type ExchangeKind = 'ask' | 'handover' | 'done';
 
 export interface Exchange {
   id: string;
@@ -34,10 +41,41 @@ export interface Exchange {
   state: ExchangeState;
   at: number;
   answeredAt: number | null;
+  /** 2.1.0. Absent on older records: `ask`. */
+  kind?: ExchangeKind;
+  /** The first message of its thread (2.1.0): a message's own id when it starts one. */
+  thread?: string;
+  /** The message this one answers or follows up (reply_to), or null. */
+  re?: string | null;
+  /** On a thread's first message: how many messages the thread may carry before the person is asked (2.1.0). */
+  allow?: number;
+}
+
+/** A card in the chat the person works in (2.1.0): something from a bot-to-bot thread that needs them or that they
+ *  should know. Shown in the chat where the thread began, until they settle it. */
+export type CardKind = 'for-you' | 'finished' | 'budget' | 'failed' | 'stale' | 'overtime';
+
+export interface PersonCard {
+  id: string;
+  kind: CardKind;
+  /** The thread's first message: its sender's chat shows the card. */
+  thread: string;
+  /** The chat it shows in. */
+  to: Party;
+  /** The bot or session it is from. */
+  from: Party;
+  text: string;
+  at: number;
+  settled: boolean;
+  /** A message held back by the thread's limit (`budget`): sent when the person lets them go on. */
+  held?: { from: Party; to: Party; text: string; kind: ExchangeKind; re: string | null } | null;
 }
 
 export interface ExchangeStore {
   exchanges: Exchange[];
+  cards?: PersonCard[];
+  /** What sessions promised (2.1.0, src/bots/promises.ts). */
+  pledges?: Pledge[];
 }
 
 /** How many exchanges the record keeps (the newest). */
@@ -67,16 +105,136 @@ export function readExchanges(raw: unknown): ExchangeStore {
     const from = party(r.from);
     const to = party(r.to);
     if (typeof r.id !== 'string' || !from || !to || typeof r.request !== 'string') continue;
-    const state: ExchangeState = r.state === 'answered' || r.state === 'failed' ? r.state : 'waiting';
+    const state: ExchangeState = r.state === 'answered' || r.state === 'failed' || r.state === 'open' || r.state === 'done' ? r.state : 'waiting';
+    const kind: ExchangeKind = r.kind === 'handover' || r.kind === 'done' ? r.kind : 'ask';
     out.push({
       id: r.id, from, to, request: r.request,
       answer: typeof r.answer === 'string' ? r.answer : null,
       state,
       at: typeof r.at === 'number' ? r.at : 0,
       answeredAt: typeof r.answeredAt === 'number' ? r.answeredAt : null,
+      kind,
+      thread: typeof r.thread === 'string' && r.thread ? r.thread : r.id,
+      re: typeof r.re === 'string' && r.re ? r.re : null,
+      ...(typeof r.allow === 'number' && r.allow > 0 ? { allow: r.allow } : {}),
     });
   }
-  return { exchanges: out.slice(-EXCHANGE_CAP) };
+  const rawCards = raw && typeof raw === 'object' && Array.isArray((raw as { cards?: unknown }).cards) ? (raw as { cards: unknown[] }).cards : [];
+  const cards: PersonCard[] = [];
+  for (const c of rawCards) {
+    if (!c || typeof c !== 'object') continue;
+    const r = c as Record<string, unknown>;
+    const to = party(r.to);
+    const from = party(r.from);
+    const kind = r.kind === 'for-you' || r.kind === 'finished' || r.kind === 'budget' || r.kind === 'failed' || r.kind === 'stale' || r.kind === 'overtime' ? r.kind : null;
+    if (typeof r.id !== 'string' || typeof r.thread !== 'string' || !to || !from || !kind || typeof r.text !== 'string') continue;
+    const h = r.held as Record<string, unknown> | null | undefined;
+    const hFrom = h ? party(h.from) : null;
+    const hTo = h ? party(h.to) : null;
+    cards.push({
+      id: r.id, kind, thread: r.thread, to, from, text: r.text,
+      at: typeof r.at === 'number' ? r.at : 0,
+      settled: r.settled === true,
+      held: h && hFrom && hTo && typeof h.text === 'string'
+        ? { from: hFrom, to: hTo, text: h.text, kind: h.kind === 'handover' || h.kind === 'done' ? h.kind : 'ask', re: typeof h.re === 'string' ? h.re : null }
+        : null,
+    });
+  }
+  const pledges = readPledges(raw && typeof raw === 'object' ? (raw as { pledges?: unknown }).pledges : null);
+  return { exchanges: out.slice(-EXCHANGE_CAP), cards: cards.slice(-CARD_CAP), pledges };
+}
+
+/** How many cards the record keeps (the newest). */
+export const CARD_CAP = 200;
+
+/* ------------------------------------------------- threads, limits, cards (2.1.0) */
+
+/** How many messages one thread between bots may carry before the person is asked whether they go on. */
+export const THREAD_BUDGET = 8;
+
+/** A thread's messages, oldest first. */
+export function threadMessages(store: ExchangeStore, thread: string): Exchange[] {
+  return store.exchanges.filter((e) => (e.thread ?? e.id) === thread).sort((x, y) => x.at - y.at);
+}
+
+/** The first message of a thread (where its cards show), or null when the record no longer has it. */
+export function threadRoot(store: ExchangeStore, thread: string): Exchange | null {
+  return store.exchanges.find((e) => e.id === thread) ?? null;
+}
+
+/** How many more messages the thread may carry now (0: the person decides). */
+export function budgetLeft(store: ExchangeStore, thread: string): number {
+  const root = threadRoot(store, thread);
+  const allow = root?.allow ?? THREAD_BUDGET;
+  return Math.max(0, allow - threadMessages(store, thread).length);
+}
+
+/** The person lets a thread go on: `more` messages beyond what it has carried. */
+export function raiseBudget(store: ExchangeStore, thread: string, more = THREAD_BUDGET): void {
+  const root = threadRoot(store, thread);
+  if (!root) return;
+  root.allow = threadMessages(store, thread).length + more;
+}
+
+/** Work handed to a party and not reported finished: what it is reminded of on every turn, restarts included. */
+export function openJobsFor(store: ExchangeStore, p: Party): Exchange[] {
+  return store.exchanges.filter((e) => e.kind === 'handover' && sameParty(e.to, p) && (e.state === 'open' || e.state === 'waiting'));
+}
+
+/** What a session is told about its open jobs, beside each message (hidden from the chat). */
+export function openJobsNote(jobs: readonly Exchange[], nameOf: (p: Party) => string): string {
+  const list = jobs.map((j) => `"${threadGist(j.request, 120)}" from ${nameOf(j.from)} (reply_to "${j.id}", bot "${j.from.bot}"${j.from.session ? `, session "${j.from.session}"` : ''})`);
+  return (
+    `Work other bots handed you and you have not reported finished: ${list.join('; ')}. ` +
+    'When one is finished, send one completion with message_bot (that bot and session, reply_to its id, done: true): what was done, links, what is still open. Until then, carry on with it where it fits.'
+  );
+}
+
+/** The cards a chat shows: its own, not settled yet, oldest first. */
+export function cardsFor(store: ExchangeStore, p: Party): PersonCard[] {
+  return (store.cards ?? []).filter((c) => !c.settled && sameParty(c.to, p)).sort((a, b) => a.at - b.at);
+}
+
+/**
+ * The lines of a bot's message meant for the person (2.1.0): each line that starts with "For you:" (bold or not).
+ * `rest` is the message without them, for the bot it goes to.
+ */
+export function forYouLines(text: string): { lines: string[]; rest: string } {
+  const lines: string[] = [];
+  const keep: string[] = [];
+  for (const l of text.split('\n')) {
+    const m = /^\s*(?:[-*]\s+)?(?:\*\*|__)?for (?:you|the person)(?:\*\*|__)?\s*:\s*(?:\*\*|__)?\s*(.+)$/i.exec(l);
+    if (m && m[1]!.trim()) lines.push(m[1]!.replace(/\*\*$/, '').trim());
+    else keep.push(l);
+  }
+  return { lines, rest: keep.join('\n').trim() };
+}
+
+/** Whether a delivered message's answer goes back by itself: a request does; an answer or a report does not (so two
+ *  bots never answer each other forever). */
+export function answersGoBack(kind: DeliveredKind | undefined): boolean {
+  return kind === undefined || kind === 'ask' || kind === 'handover';
+}
+
+/** Which kind a message_bot call is. */
+export function kindOf(opts: { handover?: boolean; done?: boolean }): ExchangeKind {
+  return opts.done ? 'done' : opts.handover ? 'handover' : 'ask';
+}
+
+/** A card's heading: "Forge needs you", "Forge finished", … */
+export function personCardTitle(kind: CardKind, fromName: string): string {
+  switch (kind) {
+    case 'for-you': return `${fromName} · for you`;
+    case 'finished': return `${fromName} finished`;
+    case 'budget': return `${fromName}: the bots want to go on`;
+    case 'failed': return `${fromName} didn't get the message`;
+    case 'stale': return `${fromName} went quiet`;
+    case 'overtime': return `${fromName}: a job runs long`;
+  }
+}
+
+export function newCardId(now = Date.now(), rand = Math.random()): string {
+  return `c-${now.toString(36)}${Math.floor(rand * 1e6).toString(36)}`;
 }
 
 /** The exchanges between two parties, either way round, oldest first. */
@@ -94,9 +252,17 @@ export function newExchangeId(now = Date.now(), rand = Math.random()): string {
 
 const attr = (s: string) => s.replace(/["<>\n]/g, ' ').trim();
 
+/** What a delivered turn is (2.1.0): a request (`ask`, `handover`), the answer to one, or a completion report. */
+export type DeliveredKind = 'ask' | 'handover' | 'answer' | 'done' | 'nudge';
+
 export interface DeliveredMessage {
   id: string;
   from: Party;
+  /** 2.1.0; absent (read back from older turns): `ask`. */
+  kind?: DeliveredKind;
+  /** The message it answers or follows up, and its thread (2.1.0). */
+  re?: string | null;
+  thread?: string | null;
   /** The asking bot's name and, for a nested session, the session's name, as they were when it was sent. */
   fromName: string;
   fromSessionName: string | null;
@@ -109,12 +275,33 @@ export interface DeliveredMessage {
  */
 export function deliveredText(m: DeliveredMessage): string {
   const where = m.fromSessionName ? `its nested session "${m.fromSessionName}"` : 'its main chat';
+  const kind = m.kind ?? 'ask';
+  const extra = `${kind !== 'ask' ? ` kind="${kind}"` : ''}${m.re ? ` re="${attr(m.re)}"` : ''}${m.thread && m.thread !== m.id ? ` thread="${attr(m.thread)}"` : ''}`;
   return [
-    `<icor-message id="${attr(m.id)}" from="${attr(m.from.bot)}" from-name="${attr(m.fromName)}"${m.from.session ? ` from-session="${attr(m.from.session)}" from-session-name="${attr(m.fromSessionName ?? m.from.session)}"` : ''}>`,
+    `<icor-message id="${attr(m.id)}" from="${attr(m.from.bot)}" from-name="${attr(m.fromName)}"${m.from.session ? ` from-session="${attr(m.from.session)}" from-session-name="${attr(m.fromSessionName ?? m.from.session)}"` : ''}${extra}>`,
     m.text.trim(),
     '</icor-message>',
-    `(${threadSystemNote(m.fromName, where)} Don't message other bots about it now.)`,
+    `(${deliveredNote(m, where)})`,
   ].join('\n');
+}
+
+/** What the receiving bot is told with a delivered message, by its kind (2.1.0). */
+export function deliveredNote(m: DeliveredMessage, where: string): string {
+  const kind = m.kind ?? 'ask';
+  const forYou = 'If something in it needs the person (a decision or question only they can answer, a blocker, a change to anything live, a finished result), put it on a line of its own that starts with "For you:": the person sees that line as a card in the chat they work in; the rest stays between the bots.';
+  const reach = `bot "${m.from.bot}"${m.from.session ? `, session "${m.from.session}"` : ''}`;
+  switch (kind) {
+    case 'nudge':
+      return 'This is a reminder from ICOR Agents, not a message from a bot: nothing goes back by itself. Act on it now.';
+    case 'answer':
+      return `This is ${m.fromName}'s answer to your message${m.re ? ` ${m.re}` : ''}, sent from ${where}. It is a side thread: take it into your work. Nothing goes back by itself; only if something is missing, follow up with message_bot (${reach}, reply_to "${m.id}"). ${forYou}`;
+    case 'done':
+      return `${m.fromName} reports the work you handed over${m.re ? ` (${m.re})` : ''} as finished, from ${where}. The person sees it as a card. Take it into your work; nothing goes back by itself. ${forYou}`;
+    case 'handover':
+      return `${threadSystemNote(m.fromName, where)} This is work handed over to you: say in your answer what you take on. It stays open until you report back: when it is finished, in this turn or many turns or days later, send one completion with message_bot (${reach}, reply_to "${m.id}", done: true): what was done, links, what is still open. ${forYou} Start a nested session of your own when the work needs its own focus.`;
+    default:
+      return `${threadSystemNote(m.fromName, where)} ${forYou}`;
+  }
 }
 
 /** A turn's text read back as a message from another bot, or null when it is not one. */
@@ -127,9 +314,13 @@ export function parseDelivered(text: string): DeliveredMessage | null {
   const id = attrs.get('id');
   if (!bot || !id) return null;
   const session = attrs.get('from-session') || null;
+  const k = attrs.get('kind');
   return {
     id,
     from: { bot, session },
+    kind: k === 'handover' || k === 'answer' || k === 'done' || k === 'nudge' ? k : 'ask',
+    re: attrs.get('re') || null,
+    thread: attrs.get('thread') || id,
     fromName: attrs.get('from-name') || bot,
     fromSessionName: session ? attrs.get('from-session-name') || session : null,
     text: (m[2] ?? '').trim(),
@@ -148,7 +339,7 @@ export function pinnedText(text: string): string {
   return `${m.fromName}${m.fromSessionName ? ` · ${m.fromSessionName}` : ''}: ${m.text}`;
 }
 
-export type ReplyState = 'answered' | 'waiting' | 'failed';
+export type ReplyState = 'answered' | 'waiting' | 'failed' | 'delivered';
 
 export interface Reply {
   id: string;
@@ -163,6 +354,7 @@ export function replyText(r: Reply, toName: string): string {
   const head = `<icor-reply id="${attr(r.id)}" to="${attr(r.to.bot)}"${r.to.session ? ` to-session="${attr(r.to.session)}"` : ''} state="${r.state}">`;
   const said =
     r.state === 'answered' ? `${toName} answered:\n\n${r.text.trim() || 'Done.'}`
+    : r.state === 'delivered' ? `Delivered to ${toName} (message ${r.id}). It is worked on in its own chat; its answer comes into this chat later as a message of its own. Carry on now: don't wait for it and don't say it has answered.`
     : r.state === 'waiting' ? `${toName} has the message and is still working on it in its own chat. Tell the person its answer will come; it is shown here when it does.`
     : `The message did not reach ${toName}: ${r.text}`;
   return `${head}\n${said}\n</icor-reply>`;
@@ -178,7 +370,8 @@ export function parseReply(output: string): Reply | null {
   const id = attrs.get('id');
   const bot = attrs.get('to');
   if (!id || !bot) return null;
-  const state: ReplyState = attrs.get('state') === 'waiting' ? 'waiting' : attrs.get('state') === 'failed' ? 'failed' : 'answered';
+  const st = attrs.get('state');
+  const state: ReplyState = st === 'waiting' || st === 'failed' || st === 'delivered' ? st : 'answered';
   let body = (m[2] ?? '').trim();
   if (state === 'answered') body = body.replace(/^[^\n]*answered:\n\n?/, '');
   return { id, to: { bot, session: attrs.get('to-session') || null }, state, text: body };
@@ -338,13 +531,16 @@ export function sideThreadNote(names: readonly string[]): string {
   );
 }
 
-export type ThreadState = 'queued' | 'sending' | 'working' | 'needs-you' | 'answered' | 'failed';
+export type ThreadState = 'queued' | 'sending' | 'delivered' | 'working' | 'needs-you' | 'answered' | 'failed' | 'open' | 'done';
 
 /** The state word at the end of a thread line. */
 export function threadStateWord(state: ThreadState): string {
   switch (state) {
     case 'queued': return 'waits its turn';
     case 'sending': return 'sending';
+    case 'delivered': return 'delivered';
+    case 'open': return 'working on it';
+    case 'done': return 'finished';
     case 'working': return 'answering';
     case 'needs-you': return 'needs you';
     case 'answered': return 'answered';

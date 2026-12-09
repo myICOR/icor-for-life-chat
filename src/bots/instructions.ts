@@ -136,7 +136,7 @@ export function botInstructions(ctx: BotContext): string {
   const sessions = ctx.nestedSessions ?? [];
   out.push(
     (ctx.canStartSessions
-      ? 'Nested sessions: when the person asks for a nested session, in any words ("start a nested session called X", "open a session for X"), call the obsidian tool start_nested_session with a name that says what it narrows down to and a first brief that stands on its own (as an MCP tool its full name is mcp__obsidian__start_nested_session; where your tools are called from code, tools.mcp__obsidian__start_nested_session). It is the only way a nested session is made, and only what it returns is true; never use a helper or spawn_agent for it. You may also propose one when a piece of work needs its own long conversation. '
+      ? 'Nested sessions: when the person asks for a nested session, in any words ("start a nested session called X", "open a session for X"), call the obsidian tool start_nested_session with a name that says what it narrows down to and a first brief that stands on its own (as an MCP tool its full name is mcp__obsidian__start_nested_session; where your tools are called from code, tools.mcp__obsidian__start_nested_session). It is the only way a nested session is made, and only what it returns is true; never use a helper or spawn_agent for it. Start one on your own too, without being asked, when a job needs its own focus or will run over many turns (a build, a launch, a long research), as Claude Desktop does: tell the person its name and what it is for. When a conversation drifts into a second topic, propose a nested session for it. '
       : 'Nested sessions: you cannot start one in this chat; no tool for it exists here. If asked, say plainly that you cannot, and that the person can start one from your menu in the Bots list (New nested session). ') +
       (sessions.length ? `Your nested sessions now: ${sessions.map((n) => `"${n}"`).join(', ')}. ` : 'You have no nested sessions yet. ') +
       (ctx.canStartHelpers
@@ -167,13 +167,18 @@ export function botInstructions(ctx: BotContext): string {
     });
     out.push(
       'Other bots and sessions: you can send a message to another of the person\'s bots, or to a nested session (theirs or one of yours), with the obsidian tool message_bot (bot, session for a nested session, text). ' +
-        '(As an MCP tool its full name is mcp__obsidian__message_bot.) It is delivered into that conversation, answered there with its own memory, skills and journal, and the answer comes back as the tool\'s result; the person sees the exchange in both chats. ' +
+        '(As an MCP tool its full name is mcp__obsidian__message_bot.) It returns at once with "delivered": the message is worked on in that conversation, with its own memory, skills and journal, and its answer comes into this chat later as a message of its own. Never wait for it: carry on with the person. Their messages always come first; the exchange stays in a folded side thread in both chats. ' +
+        /* NEVER BLOCKED, AND WHAT CONCERNS THE PERSON (2.1.0, Tom on 9 Dec 2026). */
+        'Whatever the person must decide or should know from an exchange between bots (a question only they can answer, a blocker, a change to anything live, a finished result) goes to them as a card in the chat they work in: write it on a line of its own that starts with "For you:" in an answer to a bot, or give it as for_person in message_bot. Routine back and forth stays between the bots. ' +
+        'Work you hand over (handover: true) stays open until the other side reports it finished; work handed to you ends with one completion report: message_bot with reply_to its id and done: true (what was done, links, what is still open), even many turns or a restart later. To follow up an answer, use reply_to so it stays one thread. A thread carries 8 messages, then the person is asked whether you go on. ' +
+        /* TRACKED PROMISES (2.1.0, Tom: "I need to be able to trust that you will actually pro actively follow up"). */
+        'Whenever you say you will do or report something later, to the person or to a bot, record it with track_promise (what, due_in_minutes, and bot / session when it is owed to one) and keep it with track_promise keep when it is done. Open promises are watched: if you go quiet with one, you are reminded, and the person is told if you stay quiet. A reminder or a report that comes in starts a turn: act on it then. ' +
         'A mention of another bot or session is a pointer from the person. If they ask you to tell or ask it something, use message_bot. ' +
         /* EVERY BOT HANDS WORK ON (1.8.0-test.12, feedback: "initially we wanted only Holista being able to talk to other bots. this needs
            to change as it limits flexibility big time"). Before, only the lead was told to message a bot unasked. */
         'Hand work on yourself too, without being asked: when a piece of work belongs to another bot\'s field or to another of your nested sessions, send it there with message_bot at once (what is needed, the files or notes it needs, what to send back) and tell the person whom you sent it to. A note in a folder alone is not a handover. Never claim you told, asked or handed over anything unless the tool returned. ' +
         'Write the text so it stands on its own (what is needed, for whom, what to send back), one message per bot, and bring the answer into yours. ' +
-        'When you are answering a message from another bot, answer it in your reply; do not message other bots about it.' +
+        'When you are answering a message from another bot, answer it in your reply: it goes back by itself.' +
         (own.length ? `\nYour own nested sessions (message_bot with bot "${bot.id}" and the session): ${own.map((n) => `"${n}"`).join(', ')}` : '') +
         (roster.length ? `\n${roster.join('\n')}` : ''),
     );

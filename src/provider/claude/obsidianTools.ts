@@ -20,6 +20,8 @@ const name = (t: string) => `mcp__${OBSIDIAN_SERVER}__${t}`;
 export const OBSIDIAN_TOOLS: readonly string[] = ['on_screen', 'open_note', 'read_open', 'show', 'links', 'plugins', 'notify', 'commands', 'close_tab'].map(name);
 /** A bot's way to message another bot or a nested session (1.8.0-test.10); allowed without asking (it only reaches the person's own bots). */
 export const MESSAGE_BOT_TOOL = name('message_bot');
+/** Promises a bot makes and keeps (2.1.0): tracked, so nothing it said it would do is lost. */
+export const TRACK_PROMISE_TOOL = name('track_promise');
 /** Every bot's way to ask for a new connector's key: it only shows the person a box, so it is allowed without asking. */
 export const ADD_CONNECTOR_TOOL = name('add_connector');
 /** Every bot's way to ask for an API key (1.8.0-test.34, ICOR-81): it only shows the person a box, so it is allowed without asking. */
@@ -71,6 +73,7 @@ export { toCanvasActions };
 
 export function obsidianServer(bridge: ObsidianBridge): ReturnType<typeof createSdkMcpServer> {
   const messageBot = bridge.messageBot?.bind(bridge);
+  const trackPromise = bridge.trackPromise?.bind(bridge);
   const startNested = bridge.startNestedSession?.bind(bridge);
   const addConnector = bridge.addConnector?.bind(bridge);
   const addKey = bridge.addKey?.bind(bridge);
@@ -153,9 +156,28 @@ export function obsidianServer(bridge: ObsidianBridge): ReturnType<typeof create
         ? [
             tool(
               'message_bot',
-              'Send a message to another of the person\'s bots, or to a nested session (another bot\'s or one of yours): it is delivered into that conversation, worked on there with its own memory, skills and tools, and its answer comes back as this tool\'s result. The person sees the message and the answer in both chats. Use it when the person asks you to tell or ask another bot or session something, and on your own to hand over work that belongs to another bot or to another of your nested sessions; a mention with @ is only a pointer and sends nothing. Give bot (its name or id) and, for a nested session, session (its name or id). Write text so it stands on its own: what is needed, for whom, what to send back. Never say you told or asked a bot unless this returned, and report only what it returned.',
-              { bot: z.string(), session: z.optional(z.string()), text: z.string() },
-              async (args) => text(await messageBot(args.bot, args.session ?? null, args.text)),
+              'Send a message to another of the person\'s bots, or to a nested session (another bot\'s or one of yours). It returns at once with "delivered": the message is worked on in that conversation, with its own memory, skills and tools, and its answer comes into this chat later as a message of its own, so carry on meanwhile and never wait for it. Use it when the person asks you to tell or ask another bot or session something, and on your own to hand over work that belongs to another bot or to another of your nested sessions; a mention with @ is only a pointer and sends nothing. Give bot (its name or id) and, for a nested session, session (its name or id). Write text so it stands on its own: what is needed, for whom, what to send back. handover: true for work to be done (not a question): it stays open until the other side reports it finished. reply_to: the id of a message you are answering or following up, so it stays in one thread. done: true with reply_to, once, when you finish work that was handed to you: what was done, links, what is still open. for_person: one or two lines the person must decide or know (a question only they can answer, a blocker, a change to anything live, a finished result): shown to them as a card in their chat. Never say you told or asked a bot unless this returned, and report only what it returned.',
+              {
+                bot: z.string(),
+                session: z.optional(z.string()),
+                text: z.string(),
+                handover: z.optional(z.boolean()),
+                reply_to: z.optional(z.string()),
+                done: z.optional(z.boolean()),
+                for_person: z.optional(z.string()),
+              },
+              async (args) => text(await messageBot(args.bot, args.session ?? null, args.text, { handover: args.handover === true, replyTo: args.reply_to ?? null, done: args.done === true, forPerson: args.for_person ?? null })),
+              now,
+            ),
+          ]
+        : []),
+      ...(trackPromise
+        ? [
+            tool(
+              'track_promise',
+              'Record a promise you make, so it is not lost: whenever you say you will do or report something later ("I\'ll report when the tests pass", "I\'ll check back after the build"), to the person or to another bot or session. Give what (what you will do or report), due_in_minutes when there is a time, and bot / session when it is owed to another bot or session (leave them out for the person). It returns the promise\'s id. While it is open you are reminded of it if you go quiet, and the person is told if you stay quiet. To keep it, call again with keep: its id and what: your report (shown to the person as a finished card). Work handed to you with message_bot is already tracked: report that with message_bot done: true instead.',
+              { what: z.string(), due_in_minutes: z.optional(z.number()), bot: z.optional(z.string()), session: z.optional(z.string()), keep: z.optional(z.string()) },
+              async (args) => text(await trackPromise({ what: args.what, dueInMinutes: args.due_in_minutes ?? null, bot: args.bot ?? null, session: args.session ?? null, keep: args.keep ?? null })),
               now,
             ),
           ]

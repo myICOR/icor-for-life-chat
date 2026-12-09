@@ -109,6 +109,10 @@ function obsidianPurpose(name: string, input: Record<string, unknown>, path: () 
       const session = str(input.session);
       return bot ? `Messaged ${bot}${session ? ` · ${session}` : ''}` : 'Messaged another bot';
     }
+    case 'track_promise': {
+      const what = str(input.what);
+      return str(input.keep) ? 'Kept a promise' : what ? `Promised: ${what.length > 60 ? `${what.slice(0, 59)}…` : what}` : 'Recorded a promise';
+    }
     case 'add_connector': return 'Asked you for a connector';
     case 'add_key': return 'Asked you for an API key';
     case 'start_nested_session': return 'Started a nested session';
