@@ -69,9 +69,12 @@ import { recentWithin } from './model/recentSessions';
 import type { RecentRow } from './model/recentSessions';
 import { ConnectAppModal } from './view/ConnectAppModal';
 import type { ConnectStep } from './view/ConnectAppModal';
-import { iconFromInitialize, signIn } from './connectors/oauth';
-import type { Http } from './connectors/oauth';
-import { loopbackRedirector } from './connectors/loopback';
+import { FIXED_REDIRECT_PORT, iconFromInitialize, needsRegisteredApp, serverAccess, signIn } from './connectors/oauth';
+import type { ClientInfo, Http, RegisteredAppNeed, ServerAccess } from './connectors/oauth';
+import type { Connector } from './connectors/connectors';
+import { connectorSlug } from './connectors/connectors';
+import { appName } from './connectors/toolApps';
+import { fixedLoopbackRedirector, loopbackRedirector } from './connectors/loopback';
 import { SessionHost } from './view/sessionHost';
 import { ChatView } from './view/ChatView';
 import { friendlyModelName } from './model/format';
@@ -706,37 +709,83 @@ export default class IcorChatPlugin extends Plugin {
   };
 
   /** "Connect an app", from a chat's button or its + menu (1.8.0-test.7). */
-  openConnectApp(): void {
-    new ConnectAppModal(this.app, (name, url, onStep) => this.connectApp(name, url, onStep), (url) => this.connectors.all.some((c) => c.url === url && c.auth === 'oauth')).open();
+  openConnectApp(start?: { name: string; url: string; connector?: Connector }): void {
+    const connector = start?.connector;
+    new ConnectAppModal(
+      this.app,
+      (name, url, onStep, client) => this.connectApp(name, url, onStep, { client, ...(connector ? { connector } : {}) }),
+      (url) => this.connectors.all.some((c) => c.url === url && c.auth === 'oauth'),
+      (url) => this.openInBrowser(url),
+      start ? { name: start.name, url: start.url } : undefined,
+    ).open();
+  }
+
+  /** An address in the person's browser (a sign-in, Slack's "Create an app"). */
+  openInBrowser(url: string): void {
+    window.open(url);
   }
 
   /**
-   * Sign in to an app's MCP server and add it for every bot (connectors/oauth.ts).
-   * The tokens go into the keychain only. Returns a problem in words, or null.
+   * Sign in to an app's MCP server and add it (connectors/oauth.ts): for every bot, or as `connector` says (a bot's own,
+   * from add_connector). The tokens, and an app the person registered (`client`), go into the keychain only.
+   * Returns null when it is connected, a problem in words, or what the person needs to register an app of their own
+   * (2.0.2: Slack and the other apps with no dynamic client registration).
    */
-  async connectApp(name: string, url: string, onStep: (step: ConnectStep) => void): Promise<string | null> {
+  async connectApp(
+    name: string,
+    url: string,
+    onStep: (step: ConnectStep) => void,
+    opts: { client?: ClientInfo | null; connector?: Partial<Connector> & { name: string } } = {},
+  ): Promise<string | RegisteredAppNeed | null> {
     if (!Platform.isDesktopApp) return 'Signing in to an app works on a computer. Connect it there; your phone uses the same chats.';
     try {
-      const redirector = await loopbackRedirector();
       const grant = await signIn({
         http: this.oauthHttp,
         serverUrl: url,
-        redirector,
-        openBrowser: (address) => window.open(address),
+        serverName: name,
+        client: opts.client ?? null,
+        clientFor: (authServer) => this.connectors.clientFor(authServer),
+        redirectorFor: (kind) => (kind === 'fixed' ? fixedLoopbackRedirector({ port: FIXED_REDIRECT_PORT }) : loopbackRedirector()),
+        openBrowser: (address) => this.openInBrowser(address),
         onStep,
       });
+      // An app the person registered is kept for the next sign-in there (another bot's, or after a sign-out).
+      if (grant.via === 'given') this.connectors.keepClient(grant.clientKey, grant.client);
       onStep('icon');
       const icon = await this.serverIcon(url, grant.tokens.access_token);
-      const taken = this.connectors.all.filter((c) => c.url !== url).map((c) => c.name);
-      let unique = name;
-      for (let n = 2; taken.includes(unique); n += 1) unique = `${name} ${n}`;
-      const problem = await this.connectors.addSignedIn({ name: unique, kind: 'http', url, key: { place: 'bearer' }, addedAt: Date.now(), auth: 'oauth', ...(icon ? { icon } : {}) }, grant);
+      let unique = opts.connector?.name ?? name;
+      if (!opts.connector) {
+        const taken = this.connectors.all.filter((c) => c.url !== url).map((c) => c.name);
+        for (let n = 2; taken.includes(unique); n += 1) unique = `${name} ${n}`;
+      }
+      const problem = await this.connectors.addSignedIn({ addedAt: Date.now(), ...opts.connector, name: unique, kind: 'http', url, key: { place: 'bearer' }, auth: 'oauth', ...(icon ? { icon } : {}) }, grant);
       if (problem) return problem;
       await this.pushConnectorsToChats();
       return null;
     } catch (error) {
-      return error instanceof Error ? error.message : String(error);
+      const need = needsRegisteredApp(error);
+      if (need) return need;
+      const message = error instanceof Error ? error.message : String(error);
+      // The app kept from before no longer works (deleted, a new Client ID): offer the card again instead of a dead end.
+      if (!opts.client) {
+        const again = await this.keptAppFailed(url, name).catch(() => null);
+        if (again) return { ...again, problem: message.replace(/[.\s]+$/, '') };
+      }
+      return message;
     }
+  }
+
+  /** The card's need when this server signs in only with an app the person registered and one is kept for it (2.0.2). */
+  private async keptAppFailed(url: string, name: string): Promise<RegisteredAppNeed | null> {
+    const access = await serverAccess(this.oauthHttp, url, name, () => null);
+    if (access.kind !== 'sign-in' || !access.need) return null;
+    return this.connectors.clientFor(access.need.authServer) ? access.need : null;
+  }
+
+  /** Whether a server added without a key asks for a sign-in, and how (add_connector, 2.0.2). */
+  async serverAccess(url: string, name: string): Promise<ServerAccess> {
+    if (!Platform.isDesktopApp) return { kind: 'plain' };
+    return serverAccess(this.oauthHttp, url, name, (authServer) => this.connectors.clientFor(authServer));
   }
 
   /** The server's own icon from its answer to initialize: a data URL as it is, an https icon on its own site fetched once now. */
@@ -977,6 +1026,13 @@ export default class IcorChatPlugin extends Plugin {
 
   /** Put `claude` in front of the member to sign a connector in or try it again, in Claude Code's own /mcp (1.7.0). */
   async signInConnector(name: string): Promise<void> {
+    /* 2.0.2: one of the plugin's own online connectors is signed in by the plugin (its browser sign-in, or the "Needs an
+       app of your own" card), never by Claude Code's /mcp, which cannot sign in where there is no dynamic registration. */
+    const own = this.connectors.all.find((c) => c.name === name || (c.service ?? '') === name || connectorSlug(c.name) === name);
+    if (own?.kind === 'http' && own.url && (own.auth === 'oauth' || own.key.place === 'none')) {
+      this.openConnectApp({ name: appName(own.service ?? own.name), url: own.url, connector: own });
+      return;
+    }
     await offerConnectorSignIn(this.app, name, this.vaultPath);
   }
 

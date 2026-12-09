@@ -6,11 +6,11 @@
 import { Events } from 'obsidian';
 import type { App } from 'obsidian';
 import { secretStorageOf } from '../engine/secrets';
-import { configFor, connectorBots, connectorProblem, connectorSlug, connectorsNote, grantIdFor, keyStoreOf, parseConnectors, secretIdFor, serverNamesFor, usableBy } from './connectors';
+import { clientSecretIdFor, configFor, connectorBots, connectorProblem, connectorSlug, connectorsNote, grantIdFor, keyStoreOf, parseConnectors, secretIdFor, serverNamesFor, usableBy } from './connectors';
 import { MacKeychain, macKeychainName } from './macKeychain';
 import type { KeyStore } from './connectors';
 import { needsRefresh, refresh } from './oauth';
-import type { Http, OAuthGrant } from './oauth';
+import type { ClientInfo, Http, OAuthGrant } from './oauth';
 import type { Connector, ConnectorConfig, SeenConnector } from './connectors';
 
 export class ConnectorStore extends Events {
@@ -178,6 +178,26 @@ export class ConnectorStore extends Events {
     const problem = await this.add({ ...c, auth: 'oauth', key: { place: 'bearer' } }, grant.tokens.access_token);
     if (problem) return problem;
     store.setSecret(grantIdFor(c.name), JSON.stringify(grant));
+    return null;
+  }
+
+  /** The app the person registered with this authorization server (2.0.2), from the keychain; null when none. */
+  clientFor(authServer: string): ClientInfo | null {
+    try {
+      const raw = secretStorageOf(this.app)?.getSecret(clientSecretIdFor(authServer)) ?? '';
+      if (!raw) return null;
+      const c = JSON.parse(raw) as Partial<ClientInfo>;
+      return typeof c.client_id === 'string' && c.client_id ? { client_id: c.client_id, ...(c.client_secret ? { client_secret: c.client_secret } : {}), redirect_uri: c.redirect_uri ?? '' } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Keep the app the person registered (its Client ID, and its secret when they gave one) in the keychain only. */
+  keepClient(authServer: string, client: ClientInfo): string | null {
+    const store = secretStorageOf(this.app);
+    if (!store) return 'This Obsidian has no keychain to keep the app in. Update Obsidian (1.11.4 or newer).';
+    store.setSecret(clientSecretIdFor(authServer), JSON.stringify({ client_id: client.client_id, ...(client.client_secret ? { client_secret: client.client_secret } : {}), redirect_uri: client.redirect_uri }));
     return null;
   }
 

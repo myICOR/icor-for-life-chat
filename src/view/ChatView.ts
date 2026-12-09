@@ -132,6 +132,9 @@ import { keyPickupText, pickupAnswer, pickupText } from '../connectors/pickup';
 import { envSignature, envNameFor, envNameProblem, keyProblem, keySecretId } from '../keys/keys';
 import type { ConnectorPickup } from '../connectors/pickup';
 import { appName, logoKeyFor } from '../connectors/toolApps';
+import type { RegisteredAppNeed, ServerAccess } from '../connectors/oauth';
+import { renderRegisterAppCard } from './registerAppCard';
+import { STEP_WORDS } from './ConnectAppModal';
 import { paintAppLogo } from './appLogo';
 import type { Connector, KeyStore } from '../connectors/connectors';
 import type { ConnectorRequest, KeyRequest } from '../provider/types';
@@ -4166,6 +4169,7 @@ export class ChatView extends ItemView implements MirrorSource {
         resolve(`The connector cannot be added: ${problem}`);
         return;
       }
+      const plainBox = (): void => {
       const card = this.stream?.block('aic-keybox') ?? this.contentEl.createDiv({ cls: 'aic-keybox' });
       const head = card.createDiv({ cls: 'aic-keybox__head' });
       const icon = head.createSpan({ cls: 'aic-keybox__icon' });
@@ -4250,7 +4254,118 @@ export class ChatView extends ItemView implements MirrorSource {
       })());
       input?.focus();
       this.scrollToBottom();
+      };
+      /* A SERVER THAT ASKS FOR A SIGN-IN IS SIGNED IN, NOT SAVED AS PLAIN (2.0.2). Feedback (8 Dec 2026): a bot added
+         Slack's MCP server with no key; it was saved as a plain connector, Claude Code then tried a registration of its
+         own ("does not support dynamic client registration") and failed with no browser. Now an online server without a
+         key is asked first: one that answers 401 with OAuth metadata gets the plugin's own sign-in, or the "Needs an app
+         of your own" card when it lets only registered apps sign in. */
+      if (connector.kind === 'http' && connector.key.place === 'none') {
+        void this.plugin.serverAccess(connector.url ?? '', appName(service)).then(
+          (access) => {
+            if (access.kind === 'sign-in') this.signInBox(connector, service, access, resolve);
+            else plainBox();
+          },
+          () => {
+            plainBox();
+          },
+        );
+        return;
+      }
+      plainBox();
     });
+  }
+
+  /**
+   * The chat's box for a server that asks for a sign-in (2.0.2): Sign in opens the browser through the plugin's own
+   * flow, or the "Needs an app of your own" card takes the person's app first. The connector is the bot's like any
+   * other ("Slack · Forge"); its tokens and the app's Client ID stay in Obsidian's keychain. When the person has a step
+   * to take first, the bot hears so at once; once it is connected, the chat tells it (THE BOT CARRIES ON).
+   */
+  private signInBox(connector: Connector, service: string, access: Extract<ServerAccess, { kind: 'sign-in' }>, resolve: (answer: string) => void): void {
+    const store = this.plugin.connectors;
+    const label = appName(service);
+    const url = connector.url ?? '';
+    const saved: Connector = { ...connector, auth: 'oauth', key: { place: 'bearer' } };
+    let answered = false;
+    const answer = (text: string): void => {
+      if (answered) return;
+      answered = true;
+      resolve(text);
+    };
+    const card = this.stream?.block('aic-keybox') ?? this.contentEl.createDiv({ cls: 'aic-keybox' });
+    const head = card.createDiv({ cls: 'aic-keybox__head' });
+    paintAppLogo(head.createSpan({ cls: 'aic-keybox__icon' }), label, logoKeyFor(service));
+    head.createSpan({ cls: 'aic-keybox__title', text: `Connect ${connector.name}` });
+    card.createDiv({ cls: 'aic-keybox__where', text: connectorWhere(connector) });
+    const body = card.createDiv({ cls: 'aic-keybox__body' });
+    const status = card.createDiv({ cls: 'aic-keybox__status' });
+    const connected = async (): Promise<void> => {
+      const who = whoCanUse(saved, this.plugin.bots.bots);
+      const server = store.serverNameFor(this.botId, saved.name);
+      const base = { name: saved.name, server, tools: [] as string[], where: `Its sign-in is kept in Obsidian's keychain.`, who: `${who} it` };
+      let pickup: ConnectorPickup;
+      if (!this.session?.setConnectors) {
+        pickup = { ...base, state: 'later' };
+        status.setText(`Signed in. ${who} it from the next chat.`);
+      } else {
+        // The plugin handed it to every running chat as it was saved; this one asks how it stands.
+        const stand = (await this.session.connectorStatus?.(server)) ?? null;
+        const reason = stand && stand.status !== 'connected' ? stand.error ?? `it says "${stand.status}"` : null;
+        pickup = reason ? { ...base, state: 'failed', reason } : { ...base, state: 'connected', tools: stand?.tools ?? [] };
+        status.setText(reason ? `Signed in. It did not connect yet: ${reason}` : `Connected. ${who} ${saved.name} now.`);
+      }
+      body.empty();
+      card.addClass('is-done');
+      answer(pickupAnswer(pickup));
+      if (!this.isBusy) void this.submit(pickupText(pickup), [], { relayed: true });
+      this.scrollToBottom();
+    };
+    const ownApp = (need: RegisteredAppNeed): void => {
+      body.empty();
+      status.setText('');
+      renderRegisterAppCard(body, need, {
+        openUrl: (address) => this.plugin.openInBrowser(address),
+        signIn: async (client, say) => {
+          const result = await this.plugin.connectApp(label, url, (step) => say(STEP_WORDS[step]), { client: { ...client, redirect_uri: need.redirectUri }, connector: saved });
+          if (result && typeof result === 'object') return 'The app was not taken. Check the Client ID and try again.';
+          return result;
+        },
+        onConnected: () => void connected(),
+      });
+      answer(`${label} needs the person to create ${need.slack ? 'a Slack app' : `an app of their own with ${label}`} first: it lets only registered apps sign in (no dynamic client registration), so it was not saved as a plain connector. A card is shown in the chat: ${need.slack ? 'one button makes the Slack app from a prefilled manifest' : `it shows the redirect URL to register there (${need.redirectUri})`}; they paste its Client ID and sign in in the browser. Tell them so in one line and end your turn; when they have signed in, the chat tells you.`);
+      this.scrollToBottom();
+    };
+    if (access.need) {
+      ownApp(access.need);
+      return;
+    }
+    body.createDiv({ cls: 'aic-keybox__note', text: `${label} asks you to sign in. Your browser opens; the sign-in is kept in Obsidian's keychain, never in a note.` });
+    const row = body.createDiv({ cls: 'aic-keybox__row' });
+    const go = row.createEl('button', { cls: 'ik-btn ik-btn--sm', text: 'Sign in' });
+    go.createSpan({ cls: 'ik-key', text: '↵', attr: { 'aria-hidden': 'true' } });
+    const cancel = row.createEl('button', { cls: 'ik-btn ik-btn--sm', text: 'Not now' });
+    cancel.addEventListener('click', () => {
+      body.empty();
+      status.setText('Not connected.');
+      card.addClass('is-done');
+      answer(`The person chose not to sign in to ${connector.name} now.`);
+    });
+    let busy = false;
+    go.addEventListener('click', () => void (async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const result = await this.plugin.connectApp(label, url, (step) => status.setText(STEP_WORDS[step]), { connector: saved });
+        if (result && typeof result === 'object') ownApp(result);
+        else if (result) status.setText(result);
+        else await connected();
+      } finally {
+        busy = false;
+      }
+    })());
+    go.focus();
+    this.scrollToBottom();
   }
 
   /**

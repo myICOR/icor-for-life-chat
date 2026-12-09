@@ -2,6 +2,15 @@
 
 All notable changes to ICOR AI Chat. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.0.3] - 2026-12-09
+
+- **Slack and other apps that need a registered app now connect with one short step and a browser sign-in.** Slack lets only apps registered in your workspace sign in, and asking for it used to end in "Connection failed" with no browser. Now "Connect an app" shows a card instead: for Slack, one button creates the Slack app from a prefilled manifest; you paste its Client ID and sign in in your browser. For any other such app (Asana, GitHub) the card shows the exact redirect address to register, with Copy. The Client ID, and a secret if you give one, are kept in Obsidian's keychain with the sign-in, never in a note.
+- **A bot that adds an app with a sign-in now opens the sign-in** instead of saving a connector that cannot work. The plugin asks the server first; when it wants a sign-in you get a Sign in button in the chat, or the card above, and the bot is told plainly what you need to do.
+- **Sign in under Settings, Connectors** signs one of the plugin's own connectors in the same way.
+- If the app you set up before stops signing in (deleted, a new Client ID), the card comes back with what the server said, instead of a dead end.
+- The browser tab after a sign-in no longer says it worked before Obsidian knows; it sends you back to Obsidian to see.
+- The Slack app made from the prefilled settings has Slack's MCP access turned on, so it works right after you create it (checked with a real Slack workspace: sign-in without a secret, 33 Slack tools).
+
 ## [2.0.2] - 2026-12-08
 
 - ICOR kit 1.15.0: clean for the directory's source and CSS scan (Obsidian's createEl, no unnecessary type assertions, no text-decoration-color, clip-path, column-gap or :has in the settings look); nothing behaves differently

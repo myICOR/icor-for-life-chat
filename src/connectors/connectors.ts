@@ -137,6 +137,21 @@ export function grantIdFor(name: string): string {
   return `${PLUGIN_ID}-oauth-${connectorSlug(name)}`.slice(0, 64);
 }
 
+/**
+ * The keychain id of an app the person registered themselves with an authorization server (2.0.2): its Client ID and,
+ * when they gave one, its secret, kept for the next sign-in there. Never in a note or data.json.
+ */
+export function clientSecretIdFor(authServer: string): string {
+  let host = authServer;
+  try {
+    const u = new URL(authServer);
+    host = `${u.hostname}${u.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    // Not an address: its words, as a slug.
+  }
+  return `${PLUGIN_ID}-client-${connectorSlug(host)}`.slice(0, 64);
+}
+
 /** One MCP server as Claude Code takes it. */
 export type ConnectorConfig =
   | { type: 'http'; url: string; headers?: Record<string, string> }

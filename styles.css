@@ -5734,3 +5734,21 @@ body.aic-simple .aic-root .aic-activity .aic-toolgroup, body.aic-simple .aic-roo
 .aic-hidden-embed__excerpt { margin: var(--size-4-2, 8px) 0 0; padding: var(--size-4-1, 4px) 10px; max-height: 240px; overflow: auto; white-space: pre-wrap; border-left: 2px solid var(--background-modifier-border); font-size: var(--ik-t-meta, 12px); color: var(--text-muted); }
 .aic-hidden-embed.is-missing { font-size: var(--ik-t-meta, 12px); color: var(--text-muted); }
 .aic-hidden-embed__modal .aic-hidden-embed__full { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+/* Needs an app of your own (2.0.2): one short step in the plugin's key-box look, no colour of its own. A card of its own
+   in "Connect an app"; inside the chat's box it is that box's body, with no second edge. */
+.aic-appcard { display: flex; flex-direction: column; gap: var(--size-4-2, 8px); }
+.aic-connect__card:not(:empty) { padding: var(--size-4-3, 12px); border-radius: var(--ik-r-card, 14px); box-shadow: inset 0 0 0 1px var(--aic-hairline); }
+.aic-keybox__body { display: flex; flex-direction: column; gap: var(--size-4-2, 8px); }
+.aic-appcard__title { font-weight: 600; font-size: var(--ik-t-ui, 13.5px); color: var(--aic-paper); }
+.aic-appcard__why { font-size: var(--ik-t-ui, 13.5px); color: var(--aic-paper); }
+.aic-appcard__step { display: flex; flex-direction: column; align-items: flex-start; gap: var(--size-4-1, 4px); }
+.aic-appcard__label, .aic-appcard__note, .aic-appcard__status { font-size: var(--ik-t-meta, 12px); color: var(--aic-dim); overflow-wrap: anywhere; }
+.aic-appcard__line { display: flex; align-items: center; gap: var(--size-4-2, 8px); width: 100%; }
+.aic-appcard__uri { flex: 1; min-width: 0; font-family: var(--font-monospace); font-size: var(--ik-t-meta, 12px); overflow-wrap: anywhere; }
+.aic-appcard__out { display: inline-flex; margin-inline-start: var(--size-4-1, 4px); }
+.aic-appcard__out .svg-icon { width: 12px; height: 12px; }
+.aic-appcard .aic-appcard__input { width: 100%; font-family: var(--font-monospace); font-size: var(--ik-t-ui, 13.5px); }
+.aic-appcard__row { display: flex; gap: var(--size-4-2, 8px); }
+.aic-appcard.is-busy .aic-appcard__row { pointer-events: none; opacity: 0.6; }
+.aic-appcard.is-done .aic-appcard__input, .aic-appcard.is-done .aic-appcard__row, .aic-appcard.is-done .aic-appcard__step { display: none; }
+.aic-appcard.is-done .aic-appcard__status { color: var(--aic-paper); }
