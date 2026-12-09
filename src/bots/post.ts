@@ -19,6 +19,7 @@ import { Notice } from 'obsidian';
 import type IcorChatPlugin from '../main';
 import { personCardTitle, deliveredText, forYouLines, newExchangeId, sessionLabel, threadGist } from './botMessages';
 import type { CardKind, DeliveredKind, Exchange, ExchangeKind, Party, PersonCard } from './botMessages';
+import { isNoOpReply } from '../state/background';
 import { nudgeText, overtime, toResume, watch } from './promises';
 import type { Pledge } from './promises';
 import type { Bot } from './format';
@@ -136,14 +137,46 @@ export class BotPost {
       fromSessionName: fromT?.session?.name ?? null,
       text: o.text,
     });
+    /* AN ANSWER IS ONLY EVER THE OTHER BOT'S OWN WORDS (2.1.1, found live in Tom's vault: two handovers came back as a
+       made-up "Done."). A turn with no words for the message (an empty turn, or one that only answered something else
+       that came in with it, such as a background job's notice: "No response requested.") gets the message once more, as
+       a turn of its own. Still no words: nothing is made up. Work handed over stays open and the watch follows it up; a
+       question is marked unanswered and the person is told. */
     let answer: string;
     try {
-      answer = (await (await this.box(o.to)).relay(text)).trim() || 'Done.';
+      const box = await this.box(o.to);
+      answer = (await box.relay(text)).trim();
+      if (isNoOpReply(answer) && o.kind !== 'done') {
+        const again = deliveredText({
+          id, from: o.from, kind, re: o.re, thread,
+          fromName: fromT?.bot.name ?? o.from.bot,
+          fromSessionName: fromT?.session?.name ?? null,
+          text: `(Sent again: your last turn ended without an answer to this message. Answer it now, in your own words.)\n\n${o.text}`,
+        });
+        answer = (await box.relay(again)).trim();
+      }
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error);
       await registry.settleExchange(id, 'failed', why);
       await this.card({ kind: 'failed', thread, to: this.originOf(thread, o.from), from: o.to, text: `${threadGist(o.text, 140)}: ${why}` });
       void this.tell(o.from, `(Your message to ${this.nameOf(o.to)} did not arrive: ${why}. The person was told.)`);
+      return;
+    }
+    if (isNoOpReply(answer)) {
+      if (o.kind === 'done') {
+        await registry.settleExchange(id, 'answered', '');
+        return;
+      }
+      if (o.kind === 'handover') {
+        // Open, without an answer: the promise stays and the watch reminds the session if it stays quiet.
+        await registry.setExchangeState(id, 'open');
+        void this.tell(o.from, `(${this.nameOf(o.to)} has your handover ${id} but has not answered it yet. It stays open, and it is followed up if that session stays quiet. Don't count it as done.)`);
+        return;
+      }
+      const why = `${this.nameOf(o.to)} ended its turn twice without an answer`;
+      await registry.settleExchange(id, 'failed', why);
+      await this.card({ kind: 'failed', thread, to: this.originOf(thread, o.from), from: o.to, text: `${threadGist(o.text, 140)}: ${why}.` });
+      void this.tell(o.from, `(Your message to ${this.nameOf(o.to)} got no answer: ${why}. The person was told.)`);
       return;
     }
     // A completion report needs no answer back: what the other side said is kept, nothing more goes.

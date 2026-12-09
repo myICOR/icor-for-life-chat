@@ -2,6 +2,11 @@
 
 All notable changes to ICOR AI Chat. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.1.1] - 2026-12-09
+
+- **An answer is only ever the other bot's own words.** When a session's turn ended without words for a message from another bot (an empty turn, or one that only answered something that came in with it, such as a background job's notice), 2.1.0 sent back a made-up "Done.". Now the message goes once more as a turn of its own; if there is still no answer, nothing is made up: handed-over work stays open and is followed up when that session stays quiet, and a question is marked unanswered, with a card for you.
+- **A completion report names its evidence.** A report that closes handed-over work (done) must say what was done, something to check it by (a link, a note or file, a version, a commit, a pull request, test results) and what is still open, or that nothing is. A bare "Done." is refused with the reason, and the work stays open. The bots' instructions say so.
+
 ## [2.1.0] - 2026-12-09
 
 - **Bots talk to each other without blocking anyone.** A message from one bot or session to another (message_bot) now goes off at once: the sender carries on, and the answer arrives later in its chat as a folded side thread that starts a turn there, or waits its turn. Nothing goes back by itself after an answer, so two bots never answer each other forever.
