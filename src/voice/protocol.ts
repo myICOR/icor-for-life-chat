@@ -12,19 +12,30 @@
  * client and its WebRTC library would add some 650 KB to main.js. */
 
 /** Bump when the agent's config or tool below changes: the plugin then updates the agent in place. */
-/** Raised when the agent's config changes, so the next call patches the person's agent (3: interim text for the live transcript, 0.36.0). */
-export const VOICE_AGENT_VERSION = 3;
+/** Raised when the agent's config changes, so the next call patches the person's agent (3: interim text for the live transcript, 0.36.0; 4: Eleven v4 Turbo, expressive mode, Scribe v3 Live, 2.0.5). */
+export const VOICE_AGENT_VERSION = 4;
 /* Kept under the plugin's first name (1.6.0): it is how the member's existing
    ElevenLabs agent is found again, and renaming it would make a second one. */
 export const VOICE_AGENT_NAME = 'ICOR AI Chat voice';
 export const ASK_BOT_TOOL = 'ask_bot';
 /**
- * The text-to-speech model of the agent's main language, English. ElevenLabs
- * refuses an English agent on a v2.5 model ("English Agents must use turbo or
- * flash v2", 0.22.3) and a v2 model for any other language; a language in
- * `language_presets` runs on Flash v2.5 by itself. Both honour speed.
+ * The text-to-speech model (2.0.5, Tom 9 Dec 2026: "the latest real time voice"): Eleven v4 Turbo, ElevenLabs' most
+ * emotive real-time model (about 100 ms) and the agents' default since 5 Oct 2026. Until 2.0.4 it was Flash v2, because
+ * ElevenLabs refused an English agent on a v2.5 model ("English Agents must use turbo or flash v2", 0.22.3).
  */
-export const VOICE_TTS_MODEL = 'eleven_flash_v2';
+export const VOICE_TTS_MODEL = 'eleven_v4_turbo';
+/** Speech recognition: Scribe v3 Live, ElevenLabs' default since 30 Nov 2026, made for the turn_v3 turn model. */
+export const VOICE_ASR_PROVIDER = 'scribe_v3_live';
+/**
+ * The audio tags the voice is pointed at in expressive mode (each shapes the next few words). It may use others; the
+ * Delivery section of the prompt says when, and to use them rarely.
+ */
+export const VOICE_SUGGESTED_TAGS: ReadonlyArray<{ tag: string; description: string }> = [
+  { tag: '[laughs]', description: 'a short, real laugh when something is funny or a win is shared' },
+  { tag: '[excited]', description: 'good news, a launch, something finished' },
+  { tag: '[sighs]', description: 'sympathy when the person is tired, stuck or frustrated' },
+  { tag: '[slow]', description: 'an important detail: a time, a number, a name' },
+];
 
 /** Every language a bot may speak besides English, so a call may set it and the voice may switch to it. */
 export function voiceLanguagePresets(): Record<string, { overrides: { agent: { first_message: string } } }> {
@@ -115,15 +126,21 @@ export function voiceAgentConfig(toolId: string, defaultVoiceId: string): Record
         language: 'en',
         prompt: {
           prompt: relayPrompt('the bot', ''),
-          temperature: 0.3,
+          // 0.5 (was 0.3): room for warmth and the odd tag; the Rules keep it to the bot's answer.
+          temperature: 0.5,
           tool_ids: [toolId],
           // A bot on "auto" follows the person: when they speak German, the voice switches to German.
           built_in_tools: { language_detection: { type: 'system', name: 'language_detection', description: '', params: { system_tool_type: 'language_detection' } } },
         },
       },
       language_presets: voiceLanguagePresets(),
-      tts: { model_id: VOICE_TTS_MODEL, voice_id: defaultVoiceId, stability: 0.5, similarity_boost: 0.8, speed: 1, optimize_streaming_latency: 3, agent_output_audio_format: 'pcm_16000' },
-      asr: { provider: 'scribe_realtime', quality: 'high' },
+      // Expressive mode (off by default for new agents since 7 Dec 2026): the voice acts on audio tags in its own words.
+      // Stability 0.35 (was 0.5) gives the voice room to change its tone.
+      tts: {
+        model_id: VOICE_TTS_MODEL, voice_id: defaultVoiceId, stability: 0.35, similarity_boost: 0.8, speed: 1,
+        expressive_mode: true, suggested_audio_tags: VOICE_SUGGESTED_TAGS.map((t) => ({ ...t })), agent_output_audio_format: 'pcm_16000',
+      },
+      asr: { provider: VOICE_ASR_PROVIDER, quality: 'high' },
       // 15 s before the voice speaks again (AYNIC: at 7 s it asked "are you still there" three times in one call).
       turn: { turn_model: 'turn_v3', turn_timeout: 15.0, mode: 'turn', turn_eagerness: 'normal' },
       conversation: {
@@ -166,6 +183,11 @@ export function relayPrompt(botName: string, botLine: string): string {
     '- When the person says they are reading or thinking, stay quiet until they speak. Never ask "are you still there" twice.',
     '- Never call the person by a name you heard in the call: speech recognition mishears names, and the person is the owner of these notes. Talk to them without a name.',
     "- Speak the person's language.",
+    '',
+    'Personality and delivery:',
+    `- Sound like ${botName} on a good day: warm, calm and clear, never chirpy or salesy. Match the person: quieter when they are tired or stressed, lighter when they share good news.`,
+    "- When the person sounds frustrated, slow down, acknowledge it in a few words, then give the answer. Never tell them how they feel.",
+    '- You may put one audio tag in square brackets before a few words to shape how you say them: [laughs] for something really funny or a shared win, [excited] for good news, [sighs] for sympathy, [slow] for a time, a number or a name. At most one tag in a reply, often none. Never say the tag\'s word aloud, and never put a tag inside the bot\'s facts.',
   ].join('\n');
 }
 
@@ -215,6 +237,19 @@ const num = (v: unknown): number => (typeof v === 'number' ? v : Number(v) || 0)
 const txt = (v: unknown): string => (typeof v === 'string' ? v : '');
 
 /** One message from ElevenLabs' socket, as something the call can act on. */
+/**
+ * The voice's words without its audio tags (2.0.5): "[sighs] Done." is said with a sigh and written "Done.". The tags
+ * shape the sound only; the live transcript and the conversation note show what was said. Only a tag the voice could
+ * mean is taken out (one to three short words in square brackets), so "[1]" or a "[[link]]" stays.
+ */
+export function stripAudioTags(text: string): string {
+  return text
+    .replace(/(^|[^[])\[(?:[a-zäöüß' -]{2,30})\](?!\])\s*/gi, (_m, pre: string) => pre)
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\s+([,.!?;:])/g, '$1')
+    .trim();
+}
+
 export function parseIncoming(raw: unknown): IncomingEvent {
   const m = rec(raw);
   const type = txt(m.type);
@@ -232,13 +267,13 @@ export function parseIncoming(raw: unknown): IncomingEvent {
     case 'tentative_user_transcript':
       return { kind: 'userDraft', text: txt(rec(m.tentative_user_transcription_event).user_transcript) };
     case 'internal_tentative_agent_response':
-      return { kind: 'agentDraft', text: txt(rec(m.tentative_agent_response_internal_event).tentative_agent_response) };
+      return { kind: 'agentDraft', text: stripAudioTags(txt(rec(m.tentative_agent_response_internal_event).tentative_agent_response)) };
     case 'agent_response': {
       const e = rec(m.agent_response_event);
-      return { kind: 'agent', text: txt(e.agent_response), eventId: num(e.event_id) };
+      return { kind: 'agent', text: stripAudioTags(txt(e.agent_response)), eventId: num(e.event_id) };
     }
     case 'agent_response_correction':
-      return { kind: 'correction', text: txt(rec(m.agent_response_correction_event).corrected_agent_response) };
+      return { kind: 'correction', text: stripAudioTags(txt(rec(m.agent_response_correction_event).corrected_agent_response)) };
     case 'interruption':
       return { kind: 'interruption', eventId: num(rec(m.interruption_event).event_id) };
     case 'client_tool_call': {

@@ -116,21 +116,21 @@ export function obsidianServer(bridge: ObsidianBridge): ReturnType<typeof create
     tools: [
       tool(
         'on_screen',
-        'What the person sees in Obsidian right now. For a note: the cursor line, the heading it is under, the selected text, and whether it has edits not saved yet. For a canvas: every selected card (id, what it says or points to, where), what is in view, how many cards. For a PDF: the page and selected text. For other views (Planner, Journal, Bases, dashboards): what they say they show. Plus the other open tabs. Call it whenever they say "this", "here", "the card", or ask about what they see.',
+        'What the person sees in Obsidian right now, in every Obsidian window (the main one and pop-outs). In front: the tab they used last, wherever it is. For a note: the cursor line, the heading it is under, the selected text, and whether it has edits not saved yet. For a canvas: every selected card (id, what it says or points to, where), what is in view, how many cards. For a PDF: the page and selected text. For other views (Planner, Journal, Bases, dashboards): what they say they show. Plus every window\'s tab groups and the tabs in them, with the cards selected on a canvas on show. Call it whenever they say "this", "here", "the card", or ask about what they see.',
         {},
         async () => text(await bridge.onScreen()),
         now,
       ),
       tool(
         'open_note',
-        'Open a note or file of the vault in Obsidian, in front of the person (the tab it is already in, else a new tab). Give its path in the vault, for example "04 Notes/Eye exam invoice.md", or its name. Never say something is open unless this said so.',
+        'Open a note or file of the vault in Obsidian, in front of the person: the tab it is already in, in any window, brought to front; else a new tab beside the chat, never on top of it. new_tab: true opens another tab even when it is open. Give its path in the vault, for example "04 Notes/Eye exam invoice.md", or its name. Never say something is open unless this said so.',
         { path: z.string(), new_tab: z.optional(z.boolean()) },
         async (args) => text(await bridge.openNote(args.path, args.new_tab === true)),
         now,
       ),
       tool(
         'read_open',
-        'An open note as it is in the editor right now, edits not saved yet included; a canvas as all its cards and lines (ids, text, positions). Without a path, what is in front. Use it instead of reading the file when the note is open.',
+        'An open note as it is in the editor right now, edits not saved yet included; a canvas as all its cards and lines (ids, text, positions). Without a path, what is in front. It reads the open tab in any window. Use it instead of reading the file when the note is open.',
         { path: z.optional(z.string()) },
         async (args) => text(await bridge.readOpen(args.path)),
         now,
@@ -183,7 +183,7 @@ export function obsidianServer(bridge: ObsidianBridge): ReturnType<typeof create
         async (args) => text(await bridge.runCommand(args.id)),
         now,
       ),
-      tool('close_tab', 'Close the tabs that show a note or file. The file itself is not touched.', { path: z.string() }, async (args) => text(bridge.closeTab(args.path)), now),
+      tool('close_tab', 'Close every tab that shows a note or file, in every window, and say how many. The file itself is not touched.', { path: z.string() }, async (args) => text(bridge.closeTab(args.path)), now),
       ...(messageBot
         ? [
             tool(
