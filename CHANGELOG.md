@@ -2,6 +2,11 @@
 
 All notable changes to ICOR AI Chat. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.0.6] - 2026-12-09
+
+- **No more flickering in Context while a bot works.** The Session panel redrew itself on every step of a turn; it now changes only when the bot's state does (Working, Needs you, Stopped, Idle), and the week's chart no longer blinks empty.
+- **The three dots in the Bots list no longer sit on the time**: the time steps aside while they show.
+
 ## [2.0.5] - 2026-12-09
 
 - **Voice calls sound more alive.** The voice runs on Eleven v4 Turbo, ElevenLabs' most emotive real-time model, with expressive mode on: it can laugh at a shared win, sound pleased about good news, sigh with you when you are tired, and slow down for a time or a number, rarely, and never inside the bot's facts. Your agent at ElevenLabs is updated by itself on your next call.
