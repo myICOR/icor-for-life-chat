@@ -67,6 +67,8 @@ export interface PersonCard {
   text: string;
   at: number;
   settled: boolean;
+  /** Other bots that passed the same question on (2.1.3): one question, one card. */
+  alsoFrom?: Party[];
   /** A message held back by the thread's limit (`budget`): sent when the person lets them go on. */
   held?: { from: Party; to: Party; text: string; kind: ExchangeKind; re: string | null } | null;
 }
@@ -131,8 +133,10 @@ export function readExchanges(raw: unknown): ExchangeStore {
     const h = r.held as Record<string, unknown> | null | undefined;
     const hFrom = h ? party(h.from) : null;
     const hTo = h ? party(h.to) : null;
+    const also = Array.isArray(r.alsoFrom) ? (r.alsoFrom as unknown[]).map(party).filter((x): x is Party => x !== null) : [];
     cards.push({
       id: r.id, kind, thread: r.thread, to, from, text: r.text,
+      ...(also.length ? { alsoFrom: also } : {}),
       at: typeof r.at === 'number' ? r.at : 0,
       settled: r.settled === true,
       held: h && hFrom && hTo && typeof h.text === 'string'
@@ -235,6 +239,67 @@ export function completionProblems(text: string): string[] {
   if (!evidence.test(t)) out.push('it names no evidence: a link, a note or file, a version, a commit, a pull request or a test result');
   if (!/\b(open|left|still|remain|remaining|next|todo|to do|not yet|missing|nothing else|waits?|pending)\b/i.test(t)) out.push('it does not say what is still open (or that nothing is)');
   return out;
+}
+
+/* CARDS THE PERSON CAN ANSWER (2.1.3, Tom: "I'm confused about those boxes. what are they meant for?"). A card says in
+ * one line what it is; a question is answered on the card (its options as buttons, or a short reply), and the answer
+ * goes to the bot that asked as the person's own words; one question passed on by a second bot stays one card. */
+
+export interface CardAsk {
+  /** It asks the person something. */
+  question: boolean;
+  /** The answers the bot offered ("[Yes / No / Later]" at the end of the line), or none. */
+  options: string[];
+  /** The words without the options. */
+  text: string;
+}
+
+/** What a card asks: "Copy Video map into your vault? [Yes / No]" is a question with two options. */
+export function cardAsk(text: string): CardAsk {
+  const t = text.trim();
+  const m = /\[([^[\]]{1,160})\]\s*\.?\s*$/.exec(t);
+  let options: string[] = [];
+  let rest = t;
+  if (m && m[1]!.includes('/')) {
+    options = m[1]!.split('/').map((o) => o.trim()).filter((o) => o && o.length <= 40).slice(0, 4);
+    if (options.length >= 2) rest = t.slice(0, m.index).trim();
+    else options = [];
+  }
+  const question = options.length > 0 || /\?\s*(\*\*)?\s*$/.test(rest) || /\?\s/.test(rest);
+  if (question && !options.length && /^(should|may|can|shall|do|does|is|are|will|would|could)\b/i.test(rest.replace(/^[^A-Za-z]+/, ''))) options = ['Yes', 'No'];
+  return { question, options, text: rest };
+}
+
+export type CardKindWord = 'Question' | 'Decision' | 'Result' | 'Warning' | 'Note';
+
+/** The one line that says what a card is. */
+export function cardKindWord(kind: CardKind, text: string): CardKindWord {
+  if (kind === 'budget') return 'Decision';
+  if (kind === 'finished') return 'Result';
+  if (kind === 'failed' || kind === 'stale' || kind === 'overtime') return 'Warning';
+  const ask = cardAsk(text);
+  if (!ask.question) return 'Note';
+  return ask.options.length > 2 || (ask.options.length === 2 && !(ask.options[0] === 'Yes' && ask.options[1] === 'No')) ? 'Decision' : 'Question';
+}
+
+const contentWords = (t: string): Set<string> =>
+  new Set(
+    t.replace(/\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g, '$1').toLowerCase().match(/[a-z0-9äöüß]{4,}/g)?.filter((w) => !['that', 'this', 'with', 'into', 'from', 'your', 'should', 'would', 'could', 'there', 'their', 'about', 'have', 'they', 'them', 'what', 'when', 'which', 'asks', 'asked', 'question', 'person'].includes(w)) ?? [],
+  );
+
+/** Two cards ask the same thing: most of their words are shared (a bot passing a question on in its own words). */
+export function sameQuestion(a: string, b: string): boolean {
+  const x = contentWords(a);
+  const y = contentWords(b);
+  if (x.size < 2 || y.size < 2) return false;
+  let both = 0;
+  for (const w of x) if (y.has(w)) both += 1;
+  return both / Math.min(x.size, y.size) >= 0.6;
+}
+
+/** The person's answer on a card, as it goes to the bot that asked: their words, with what they answer. */
+export function cardAnswerText(question: string, answer: string): string {
+  return `On your question "${threadGist(question.replace(/\s+/g, ' '), 140)}": ${answer.trim()}`;
 }
 
 /** A card's heading: "Forge needs you", "Forge finished", … */

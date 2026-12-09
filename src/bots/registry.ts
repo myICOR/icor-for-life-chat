@@ -24,7 +24,7 @@ import type { PhoneBot } from '../phone/protocol';
 import { RECENT_JOURNAL_CHARS, journalFolder, journalHeadings, journalNoteHead, journalPath, renderJournalEntries } from './journal';
 import type { JournalEntry } from './journal';
 import { byDay, conversationNoteHead, conversationNotePath, dayOf, linkMentions, renderTurns } from './conversation';
-import { CARD_CAP, EXCHANGE_CAP, budgetLeft, sameParty, cardsFor, exchangesBetween, newCardId, openJobsFor, raiseBudget, readExchanges, threadMessages, threadRoot } from './botMessages';
+import { CARD_CAP, EXCHANGE_CAP, budgetLeft, sameParty, sameQuestion, cardsFor, exchangesBetween, newCardId, openJobsFor, raiseBudget, readExchanges, threadMessages, threadRoot } from './botMessages';
 import { PLEDGE_CAP, newPledgeId, openPledgesBy } from './promises';
 import type { Pledge } from './promises';
 import type { CardKind, Exchange, ExchangeState, ExchangeStore, Party, PersonCard } from './botMessages';
@@ -1282,6 +1282,18 @@ export class BotRegistry extends Events {
     // The same words from the same bot, not settled yet: one card, not two (a bot asking its question again).
     const gist = (t: string) => t.replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 80);
     if (cards.some((x) => !x.settled && x.kind === c.kind && sameParty(x.from, c.from) && sameParty(x.to, c.to) && gist(x.text) === gist(c.text))) return null;
+    /* One question, one card (2.1.3): a bot passing on a question that is already an open card (in the same chat or the
+       same thread) joins that card instead of making a second one. */
+    if (c.kind === 'for-you') {
+      const open = cards.find((x) => !x.settled && x.kind === 'for-you' && (sameParty(x.to, c.to) || x.thread === c.thread) && sameQuestion(x.text, c.text));
+      if (open) {
+        if (!sameParty(open.from, c.from) && !(open.alsoFrom ?? []).some((p) => sameParty(p, c.from))) {
+          open.alsoFrom = [...(open.alsoFrom ?? []), c.from];
+          await this.saveExchanges();
+        }
+        return null;
+      }
+    }
     const card: PersonCard = { id: newCardId(), kind: c.kind, thread: c.thread, to: c.to, from: c.from, text: c.text, at: Date.now(), settled: false, held: c.held ?? null };
     cards.push(card);
     await this.saveExchanges();

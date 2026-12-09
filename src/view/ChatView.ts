@@ -127,7 +127,7 @@ import { obsidianBridge } from '../obsidian/bridge';
 import { inTabArea } from '../obsidian/windows';
 import { ASK_BOT_WAIT_MS, clampSpeed, renderCall, spokenPart, spokenRequest, voiceReply } from '../voice/protocol';
 import { peerSessionName } from '../bots/sessions';
-import { answersGoBack, completionProblems, personCardTitle, kindOf, mentionNote, mentionTargets, openJobsNote, parseDelivered, pinnedText, refFor, replyText, resolveTarget, sameParty, sessionLabel, sideThreadNote, threadCallout, threadGist } from '../bots/botMessages';
+import { answersGoBack, cardAsk, cardKindWord, completionProblems, personCardTitle, kindOf, mentionNote, mentionTargets, openJobsNote, parseDelivered, pinnedText, refFor, replyText, resolveTarget, sameParty, sessionLabel, sideThreadNote, threadCallout, threadGist } from '../bots/botMessages';
 import type { DeliveredMessage, MentionTarget, Party } from '../bots/botMessages';
 import { BotTalkView } from './BotTalkView';
 import { shapeOfTool } from '../bots/work';
@@ -1129,7 +1129,7 @@ export class ChatView extends ItemView implements MirrorSource {
       // Retry on a failed side thread (1.8.0-test.25): the same message to the same bot again.
       onRetryExchange: (id) => this.retryExchange(id),
       // A card from a bot-to-bot thread settled by the person (2.1.0).
-      onSettleCard: (id, choice) => void this.plugin.post.settle(id, choice),
+      onSettleCard: (id, choice, answer) => void this.plugin.post.settle(id, choice, answer),
       // Work from Linear (1.8.0-test.14, ICOR-40): what became of the answer, for the card's footer.
       linearResult: (id) => this.plugin.linearInbox?.result(id) ?? null,
       // A queued message goes now: the current step stops (the Stop path) and the message, still queued, is next (1.8.0-test.7).
@@ -4332,6 +4332,11 @@ export class ChatView extends ItemView implements MirrorSource {
     this.mentionNotes.push(note);
   }
 
+  /** The person's answer on a card, sent here as their own message (2.1.3): a turn of its own, or queued. */
+  sendAsPerson(text: string): void {
+    void this.submit(text);
+  }
+
   /**
    * THE BOT MESSAGES ANOTHER BOT OR A NESTED SESSION (message_bot, 1.8.0-test.10; never waits since 2.1.0). The post
    * records it and hands it over, and the tool returns "delivered" at once: this chat goes on, and the answer comes
@@ -4496,7 +4501,12 @@ export class ChatView extends ItemView implements MirrorSource {
     const cards = registry.cardsFor(self).map((c) => {
       const root = registry.threadRoot(c.thread);
       const other = !sameParty(c.from, self) ? c.from : root && !sameParty(root.to, self) ? root.to : (c.held?.to ?? c.from);
-      return { id: c.id, kind: c.kind, from: c.from, text: c.text, title: personCardTitle(c.kind, this.plugin.post.nameOf(c.from)), other };
+      const ask = cardAsk(c.text);
+      return {
+        id: c.id, kind: c.kind, from: c.from, text: ask.question ? ask.text : c.text, title: personCardTitle(c.kind, this.plugin.post.nameOf(c.from)), other,
+        kindWord: cardKindWord(c.kind, c.text), question: c.kind === 'for-you' && ask.question, options: ask.options,
+        fromName: this.plugin.post.nameOf(c.from), also: (c.alsoFrom ?? []).map((p) => this.plugin.post.nameOf(p)),
+      };
     });
     this.stream.paintCards(cards);
   }

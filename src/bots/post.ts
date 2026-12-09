@@ -17,7 +17,7 @@
 
 import { Notice } from 'obsidian';
 import type IcorChatPlugin from '../main';
-import { personCardTitle, deliveredText, forYouLines, newExchangeId, sessionLabel, threadGist } from './botMessages';
+import { cardAnswerText, cardAsk, personCardTitle, deliveredText, forYouLines, newExchangeId, sessionLabel, threadGist } from './botMessages';
 import type { CardKind, DeliveredKind, Exchange, ExchangeKind, Party, PersonCard } from './botMessages';
 import { isNoOpReply } from '../state/background';
 import { nudgeText, overtime, toResume, watch } from './promises';
@@ -29,6 +29,8 @@ import type { NestedSession } from './sessions';
 export interface PostBox {
   relay(text: string, via?: string): Promise<string>;
   tellBot(note: string): void;
+  /** A message in this chat as the person's own (2.1.3: their answer on a card). */
+  sendAsPerson(text: string): void;
 }
 
 export interface Outgoing {
@@ -324,11 +326,23 @@ export class BotPost {
   }
 
   /** The person settled a card. A thread's limit: "go on" raises it and sends the held message; "stop" ends it. */
-  async settle(cardId: string, choice: 'ok' | 'go-on' | 'stop'): Promise<void> {
+  async settle(cardId: string, choice: 'ok' | 'go-on' | 'stop' | 'answer', answer?: string): Promise<void> {
     const registry = this.registry;
     const c = registry.card(cardId);
     if (!c) return;
     await registry.settleCard(cardId);
+    /* The person answered on the card (2.1.3): their words go to the bot that asked, as their own message there (a turn
+       of its own, or queued behind the one that runs), and every bot that passed the question on hears it too. */
+    if (choice === 'answer' && answer && answer.trim()) {
+      const words = cardAnswerText(cardAsk(c.text).text, answer);
+      try {
+        (await this.box(c.from)).sendAsPerson(words);
+      } catch {
+        new Notice(`Your answer could not reach ${this.nameOf(c.from)}: its chat could not be opened.`);
+      }
+      for (const p of c.alsoFrom ?? []) void this.tell(p, `(The person answered the question you passed on, in ${this.nameOf(c.from)}'s card: "${answer.trim()}". ${this.nameOf(c.from)} has it.)`);
+      return;
+    }
     if (c.kind !== 'budget' || !c.held) return;
     const held = c.held;
     if (choice === 'go-on') {
