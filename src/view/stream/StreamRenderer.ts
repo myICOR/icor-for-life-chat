@@ -37,7 +37,7 @@ import type { ThreadState } from '../../bots/botMessages';
 import { parsePickup, pickupLine } from '../../connectors/pickup';
 import { linearByline, linearHeadline, parseLinear, resultLine } from '../../linear/inbox';
 import type { InboxResult, LinearMarker } from '../../linear/inbox';
-import type { DeliveredMessage, Party } from '../../bots/botMessages';
+import type { CardKind, DeliveredMessage, Party } from '../../bots/botMessages';
 import { nameColour } from '../../bots/face';
 import { fullTime, locateQuote, relativeTime, splitQuoteRows } from './quotes';
 import type { QuoteSource } from './quotes';
@@ -243,7 +243,9 @@ export interface StreamCallbacks {
      the conversation between this chat and the other one. Absent: the call is drawn as a tool row, as before. */
   party?: (p: Party) => { name: string; color: string | null; party: Party } | null;
   partyFace?: (wrap: HTMLElement, bot: string, size: number) => StreamFace | null;
-  exchange?: (id: string) => { state: 'waiting' | 'answered' | 'failed'; answer: string | null } | null;
+  exchange?: (id: string) => { state: 'waiting' | 'answered' | 'failed' | 'open' | 'done'; answer: string | null } | null;
+  /** The person settles a card from a bot-to-bot thread (2.1.0): got it, or a thread's limit go on / stop. */
+  onSettleCard?: (cardId: string, choice: 'ok' | 'go-on' | 'stop') => void;
   onOpenTalk?: (other: Party, exchangeId: string | null, from: HTMLElement) => void;
   /** Retry on a failed side thread (1.8.0-test.25): send the message again. Absent: no Retry. */
   onRetryExchange?: (exchangeId: string) => boolean;
@@ -3236,7 +3238,7 @@ export class StreamRenderer {
   /* ------------------------------------------------ side threads between bots (1.8.0-test.25, ICOR-74) */
 
   /** One folded side-thread line in the column, its body hidden: "↳ <face> Forge asked: …" or "↳ <face> Asked Scout: …". */
-  private makeThread(dir: 'from' | 'to', p: Party, gist: string, state: ThreadState): Thread {
+  private makeThread(dir: 'from' | 'to', p: Party, gist: string, state: ThreadState, verb = 'asked'): Thread {
     this.clearEmptyState();
     this.closeToolGroup();
     const el = this.column.createDiv({ cls: `aic-thread is-${dir}` });
@@ -3261,9 +3263,13 @@ export class StreamRenderer {
       if (f) this.b2bFaces.push(f);
       words.empty();
       const name = this.partyName(p);
-      if (dir === 'from') {
+      if (dir === 'from' && verb === 'reminder') {
+        // A reminder from ICOR Agents about a promise (2.1.0): no bot is talking.
+        words.createSpan({ cls: 'aic-thread__who', text: 'Reminder' });
+        words.append(': ');
+      } else if (dir === 'from') {
         words.createSpan({ cls: 'aic-thread__who', text: name });
-        words.append(' asked: ');
+        words.append(` ${verb}: `);
       } else {
         words.append('Asked ');
         words.createSpan({ cls: 'aic-thread__who', text: name });
@@ -3300,7 +3306,8 @@ export class StreamRenderer {
 
   /** The other bot's message in this chat (1.8.0-test.25): a side thread that this turn's answer goes into. */
   private appendDelivered(m: DeliveredMessage, key: string | null, queued: boolean): void {
-    const t = this.makeThread('from', m.from, threadGist(m.text), queued ? 'queued' : 'working');
+    const verb = m.kind === 'answer' ? 'answered' : m.kind === 'done' ? 'finished' : m.kind === 'handover' ? 'handed over' : m.kind === 'nudge' ? 'reminder' : 'asked';
+    const t = this.makeThread('from', m.from, threadGist(m.text), queued ? 'queued' : 'working', verb);
     this.b2bMessage(m.from, m.text, false, t.ask);
     if (queued && key !== null) this.pendingThreads.set(key, t);
     else this.hostThread(t);
@@ -3354,7 +3361,8 @@ export class StreamRenderer {
   private paintSendingState(call: { to: Party; thread: Thread; answered: boolean }): void {
     if (call.answered) return;
     const live = this.callbacks.partyState?.(call.to) ?? null;
-    this.paintThread(call.thread, live === 'needs-you' ? 'needs-you' : 'sending');
+    const idle = call.thread.state === 'delivered' || call.thread.state === 'needs-you' ? 'delivered' : 'sending';
+    this.paintThread(call.thread, live === 'needs-you' ? 'needs-you' : idle);
   }
 
   /** The other sessions' states changed (the registry's activity): the waiting side threads say so. */
@@ -3383,10 +3391,14 @@ export class StreamRenderer {
       return;
     }
     let answer = reply.state === 'answered' ? reply.text : null;
+    let settled: 'answered' | 'open' | 'done' = 'answered';
     if (answer === null) {
       // Waited for longer than the tool waits: the plugin's record may have the answer by now (a replay), else it comes later.
       const known = this.callbacks.exchange?.(reply.id);
-      if (known?.state === 'answered' && known.answer) answer = known.answer;
+      if ((known?.state === 'answered' || known?.state === 'open' || known?.state === 'done') && known.answer) {
+        answer = known.answer;
+        settled = known.state;
+      }
       else if (known?.state === 'failed') {
         this.failThread(call, known.answer ?? 'The message did not reach it.', true);
         return;
@@ -3394,19 +3406,21 @@ export class StreamRenderer {
     }
     if (answer === null) {
       call.thread.el.dataset.waiting = reply.id;
+      // Delivered (2.1.0): the sender goes on; the answer settles this line when it comes.
+      if (reply.state === 'delivered') this.paintThread(call.thread, 'delivered');
       return;
     }
-    this.placeReply(call, answer);
+    this.placeReply(call, answer, settled);
   }
 
-  private placeReply(call: { to: Party; thread: Thread; answered: boolean }, answer: string): void {
+  private placeReply(call: { to: Party; thread: Thread; answered: boolean }, answer: string, state: 'answered' | 'open' | 'done' = 'answered'): void {
     call.answered = true;
     const t = call.thread;
     delete t.el.dataset.waiting;
     t.row.querySelector('.aic-thread__retry')?.remove();
     t.answer.empty();
     this.b2bMessage(call.to, answer, false, t.answer);
-    this.paintThread(t, 'answered');
+    this.paintThread(t, state);
   }
 
   /** The message failed: the line says so, the reason waits inside, and Retry sends it again when it can. */
@@ -3435,12 +3449,93 @@ export class StreamRenderer {
   }
 
   /** An answer that came after the tool stopped waiting (1.8.0-test.10), or after a retry: drawn in the thread that waits for it. */
-  settleExchange(id: string, state: 'answered' | 'failed', answer: string): void {
+  settleExchange(id: string, state: 'answered' | 'failed' | 'open' | 'done', answer: string): void {
     for (const call of this.b2bCalls.values()) {
-      if (call.replyId !== id || call.answered) continue;
+      if (call.replyId !== id) continue;
+      // Work handed over and answered, now reported finished (2.1.0): only its word changes.
+      if (call.answered) {
+        if (state === 'done' && call.thread.state === 'open') this.paintThread(call.thread, 'done');
+        continue;
+      }
       if (state === 'failed') this.failThread(call, answer, true);
-      else this.placeReply(call, answer);
+      else this.placeReply(call, answer, state);
       this.keepWorkingLast();
+    }
+  }
+
+  /* ------------------------------------------------ never blocked, and what concerns the person (2.1.0) */
+
+  /**
+   * The person's message while this chat answers another bot: shown at once at the end of the stream, waiting, and
+   * gone when it is sent (its own well takes its place). Returns that removal.
+   */
+  holdWell(text: string, note: string): () => void {
+    this.clearEmptyState();
+    const well = this.column.createDiv({ cls: 'aic-user is-queued is-held' });
+    this.userText(well.createDiv({ cls: 'aic-user-text' }), text);
+    const row = well.createDiv({ cls: 'aic-user-queued-row' });
+    const mark = row.createSpan({ cls: 'aic-kicker aic-user-queued', text: 'NEXT' });
+    mark.setAttr('aria-label', note);
+    setTooltip(mark, note);
+    row.createSpan({ cls: 'aic-user-held-note', text: note });
+    this.keepWorkingLast();
+    well.scrollIntoView({ block: 'nearest' });
+    return () => well.remove();
+  }
+
+  /** The cards on screen, by id. */
+  private readonly cardEls = new Map<string, HTMLElement>();
+
+  /**
+   * A card from a bot-to-bot thread for the person: in the main column, never folded, with who it is from, what it
+   * says, the way to the whole exchange, and how to settle it. Drawn once per card; `cards` is every unsettled one.
+   */
+  paintCards(cards: ReadonlyArray<{ id: string; kind: CardKind; from: Party; text: string; title: string; other: Party }>): void {
+    const live = new Set(cards.map((c) => c.id));
+    for (const [id, el] of this.cardEls) {
+      if (live.has(id)) continue;
+      el.remove();
+      this.cardEls.delete(id);
+    }
+    for (const c of cards) {
+      if (this.cardEls.has(c.id)) continue;
+      this.clearEmptyState();
+      this.closeToolGroup();
+      const el = this.column.createDiv({ cls: `aic-pcard is-${c.kind}` });
+      el.setAttr('role', 'status');
+      const head = el.createDiv({ cls: 'aic-pcard__head' });
+      const face = head.createSpan({ cls: 'aic-pcard__face' });
+      const f = this.callbacks.partyFace?.(face, c.from.bot, 20) ?? null;
+      if (f) this.b2bFaces.push(f);
+      else face.remove();
+      head.createSpan({ cls: 'aic-pcard__title', text: c.title });
+      const icon = head.createSpan({ cls: 'aic-pcard__icon' });
+      setIcon(icon, c.kind === 'finished' ? 'check' : c.kind === 'failed' ? 'circle-alert' : c.kind === 'budget' ? 'pause' : c.kind === 'stale' ? 'moon' : c.kind === 'overtime' ? 'timer' : 'hand');
+      const body = el.createDiv({ cls: 'aic-pcard__body' });
+      body.setText(c.text);
+      const whole = body.cloneNode(false) as HTMLElement;
+      void this.renderMarkdown(whole, c.text).then(() => {
+        body.replaceChildren(...Array.from(whole.childNodes));
+      });
+      const foot = el.createDiv({ cls: 'aic-pcard__foot' });
+      const open = foot.createEl('button', { cls: 'aic-pcard__link', type: 'button', text: 'Open the exchange' });
+      open.addEventListener('click', () => this.callbacks.onOpenTalk?.(c.other, null, open));
+      const settle = this.callbacks.onSettleCard;
+      if (settle) {
+        const acts = foot.createDiv({ cls: 'aic-pcard__acts' });
+        if (c.kind === 'budget') {
+          const stop = acts.createEl('button', { cls: 'ik-btn ik-btn--sm', type: 'button', text: 'Stop here' });
+          stop.addEventListener('click', () => settle(c.id, 'stop'));
+          const go = acts.createEl('button', { cls: 'ik-btn ik-btn--sm', type: 'button', text: 'Let them go on' });
+          go.addEventListener('click', () => settle(c.id, 'go-on'));
+        } else {
+          const ok = acts.createEl('button', { cls: 'ik-btn ik-btn--sm', type: 'button', text: 'Got it' });
+          ok.addEventListener('click', () => settle(c.id, 'ok'));
+        }
+      }
+      this.cardEls.set(c.id, el);
+      this.keepWorkingLast();
+      el.scrollIntoView({ block: 'nearest' });
     }
   }
 

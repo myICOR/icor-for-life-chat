@@ -222,6 +222,18 @@ export interface SessionConfig {
 }
 
 /** Obsidian as it is right now, for a runtime that runs beside it (src/obsidian/bridge.ts). */
+/** message_bot's own choices (2.1.0). */
+export interface MessageBotOptions {
+  /** Work handed over: it stays open until the other side reports it finished. */
+  handover?: boolean;
+  /** The message this one answers or follows up: it joins that thread. */
+  replyTo?: string | null;
+  /** With replyTo on work handed to you: the one completion report. */
+  done?: boolean;
+  /** What the person must decide or know: a card in the chat they work in. */
+  forPerson?: string | null;
+}
+
 export interface ObsidianBridge {
   /** What is in front (a note's cursor, heading and selection; a canvas's selected cards and view; a PDF's page; another view's state) and the open tabs. */
   onScreen(): Promise<string>;
@@ -247,9 +259,12 @@ export interface ObsidianBridge {
   closeTab(path: string): string;
   /**
    * Every bot's chat but a group's (1.8.0-test.10; the lead's ask_bot before): sends a message into another bot's
-   * chat or a nested session (its session, memory, skills and journal) and gives back its answer.
+   * chat or a nested session (its session, memory, skills and journal). Since 2.1.0 it returns at once ("delivered");
+   * the answer comes into the sender's chat later as a message of its own.
    */
-  messageBot?(bot: string, session: string | null, text: string): Promise<string>;
+  messageBot?(bot: string, session: string | null, text: string, opts?: MessageBotOptions): Promise<string>;
+  /** A promise this session makes or keeps (2.1.0): "I'll report when…", tracked until its report comes. */
+  trackPromise?(p: { what: string; dueInMinutes: number | null; bot: string | null; session: string | null; keep: string | null }): Promise<string>;
   /**
    * A bot starts a named nested session of its own (1.8.0-test.3): the plugin
    * makes the record, opens the session in the background with the brief as

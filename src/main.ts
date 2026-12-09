@@ -10,6 +10,8 @@
  * Independent implementation from a behavioural specification; no code is
  * inherited from any other repository. */
 
+import { BotPost } from './bots/post';
+import { SessionsBoardView, VIEW_TYPE_SESSIONS_BOARD } from './view/SessionsBoardView';
 import { nestedKey, parseKey, sessionName } from './bots/sessions';
 import { deleteNeedsConfirm } from './bots/sessionList';
 import type { SessionAction } from './bots/sessionList';
@@ -177,6 +179,8 @@ export default class IcorChatPlugin extends Plugin {
   signInFailed = false;
   /** One bus per vault: a subagent transcript outlives the chip that opened it. */
   readonly subagents = new SubagentBus();
+  /** Messages between bots (2.1.0): delivered without waiting, answered back, cards for the person. */
+  readonly post = new BotPost(this);
   /** Chats at work with no tab showing them (1.8.0-test.7): closing a tab never stops a session. */
   readonly host = new SessionHost<ChatView>();
   /* WHAT RUNS IN THE BACKGROUND, per session (1.8.0-test.17, ICOR-57): the "Running" row's list, kept for the plugin's
@@ -417,12 +421,15 @@ export default class IcorChatPlugin extends Plugin {
     this.registerView(VIEW_TYPE_GROUP, (leaf) => new GroupView(leaf, this));
     this.registerView(VIEW_TYPE_BOTS, (leaf) => new BotsView(leaf, this));
     this.registerView(VIEW_TYPE_BOT_DETAILS, (leaf) => new BotDetailsView(leaf, this));
+    this.registerView(VIEW_TYPE_SESSIONS_BOARD, (leaf) => new SessionsBoardView(leaf, this));
     // test.23 (ICOR-71): Context in the right sidebar. Holista AI hosts it only when no other ICOR plugin does, and adds
     // its Session part (the bot details, beside the bot's chat); the old Bot details tab closes once the part is there
     contextHost(this);
     this.sessionPart = startSessionPart(this);
 
     this.addCommand({ id: 'open-bots', name: 'Open bots', callback: () => void this.revealBots() });
+    // Every session of every bot, what it does and what it promised (2.1.0).
+    this.addCommand({ id: 'open-sessions-board', name: 'Open the sessions board', callback: () => void this.revealBoard() });
     this.addCommand({
       id: 'call-bot',
       name: 'Call this bot',
@@ -661,8 +668,19 @@ export default class IcorChatPlugin extends Plugin {
     // leaves its node behind, and its stylesheet is gone.
     this.app.workspace.onLayoutReady(() => {
       this.sweepRetiredLauncher();
-      void this.bringPanesOutOfDrawers().then(() => this.startBots()).then(() => this.startLinearInbox());
+      void this.bringPanesOutOfDrawers().then(() => this.startBots()).then(() => this.startLinearInbox()).then(() => this.startPromiseWatch());
     });
+  }
+
+  /**
+   * THE PROMISE WATCH (2.1.0): sessions that owe something carry on after a reload (once the bots and their records
+   * are read), and once a minute what went quiet is nudged, what stays quiet is shown to the person, and long jobs are
+   * flagged. On a computer only: a phone runs no sessions of its own.
+   */
+  private startPromiseWatch(): void {
+    if (!Platform.isDesktopApp) return;
+    this.registerInterval(window.setTimeout(() => void this.post.resumeAfterLoad(), 30_000));
+    this.registerInterval(window.setInterval(() => void this.post.tick(), 60_000));
   }
 
   /**
@@ -1729,6 +1747,17 @@ export default class IcorChatPlugin extends Plugin {
    * The 1.8.0-test.29 move to the right sidebar is gone: a Bots tab on the left stays there. This path never touches
    * the ribbon.
    */
+  /** The sessions board (2.1.0), in a tab of its own. */
+  async revealBoard(): Promise<void> {
+    const ws = this.app.workspace;
+    let leaf = ws.getLeavesOfType(VIEW_TYPE_SESSIONS_BOARD)[0] ?? null;
+    if (!leaf) {
+      leaf = ws.getLeaf('tab');
+      await leaf.setViewState({ type: VIEW_TYPE_SESSIONS_BOARD, active: true });
+    }
+    await ws.revealLeaf(leaf);
+  }
+
   async revealBots(): Promise<void> {
     const ws = this.app.workspace;
     let leaf = ws.getLeavesOfType(VIEW_TYPE_BOTS)[0] ?? null;

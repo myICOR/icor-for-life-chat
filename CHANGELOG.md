@@ -2,6 +2,18 @@
 
 All notable changes to ICOR AI Chat. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.1.0] - 2026-12-09
+
+- **Bots talk to each other without blocking anyone.** A message from one bot or session to another (message_bot) now goes off at once: the sender carries on, and the answer arrives later in its chat as a folded side thread that starts a turn there, or waits its turn. Nothing goes back by itself after an answer, so two bots never answer each other forever.
+- **Your messages always come first.** While a session answers another bot, what you type shows at once at the end of the chat ("Next") and goes before any bot message waiting for that session.
+- **What concerns you is a card in your chat.** A question only you can answer, a blocker, a change to anything live, a finished result, a message that did not arrive: each shows as a card in the chat where the exchange began, with Open the exchange and Got it. Cards stay until you settle them, also after a restart. The routine back and forth stays folded.
+- **Handed-over work is reported back.** Work handed over (handover) stays open after the first answer, and the session it went to is reminded of it with every message until it sends one completion report (done). The report starts a turn in the session that handed it over and shows as a Finished card.
+- **A limit on back and forth.** A thread between bots carries 8 messages, then you're asked: Let them go on, or Stop here.
+- **Promises are tracked.** When a bot says it will do or report something later, it records the promise (track_promise), and keeps it with its report. A session that owes something and goes quiet for 15 minutes gets a reminder; if it stays quiet, you get a "went quiet" card. After a reload, every session that owes something carries on by itself, and a message the reload cut off is sent again.
+- **Long jobs are flagged.** A background test, build or render that runs well past its expected time shows as a card in its chat, so a hung job is seen.
+- **The sessions board** (command "Open the sessions board"): every session of every bot, the most pressing first: waiting for you, went quiet, working, waiting on another session, owes a report, done; when it last did anything, and the promise it should keep next.
+- Bots start a focused nested session on their own when a job needs one, and say so.
+
 ## [2.0.10] - 2026-12-09
 
 - **Open artifact opens the page inside Obsidian.** A web page (`.html`) opens in its own tab through ICOR Interface, and a Markdown dashboard (`.md`) opens as the note. If the page is already open in a tab, in any window, that tab comes to the front instead of a second one.

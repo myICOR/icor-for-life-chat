@@ -1,0 +1,312 @@
+/* THE POST BETWEEN BOTS (2.1.0, Tom on 9 Dec 2026: "the chat shouldn't be blocked by communicating between the
+ * different bots. That's the more critical thing in this whole process.").
+ *
+ * message_bot no longer waits for the answer. The post records the message, hands it to the other chat (where it waits
+ * its turn behind whatever runs there, and behind anything the person queued), and returns at once. When the other
+ * side has answered, the answer goes back into the sender's chat as a message of its own: a folded side thread that
+ * starts a turn there, or waits its turn the same way. Nothing goes back by itself after that, so two bots never
+ * answer each other forever; a bot follows up only with message_bot, and a thread carries THREAD_BUDGET messages
+ * before the person is asked.
+ *
+ * What the person should decide or know (a "For you:" line, for_person, a finished handover, a stalled thread, a
+ * message that did not arrive) becomes a card in the chat where the thread began: the record keeps it until they
+ * settle it, so it survives a restart.
+ *
+ * Work handed over (`handover`) stays open after its first answer, and the session it was handed to is reminded of it
+ * with every message until it sends the one completion report (`done`). */
+
+import { Notice } from 'obsidian';
+import type IcorChatPlugin from '../main';
+import { personCardTitle, deliveredText, forYouLines, newExchangeId, sessionLabel, threadGist } from './botMessages';
+import type { CardKind, DeliveredKind, Exchange, ExchangeKind, Party, PersonCard } from './botMessages';
+import { nudgeText, overtime, toResume, watch } from './promises';
+import type { Pledge } from './promises';
+import type { Bot } from './format';
+import type { NestedSession } from './sessions';
+
+/** The few things the post needs from a chat view: a message into it, and a note for its bot's next message. */
+export interface PostBox {
+  relay(text: string, via?: string): Promise<string>;
+  tellBot(note: string): void;
+}
+
+export interface Outgoing {
+  from: Party;
+  to: Party;
+  text: string;
+  kind: ExchangeKind;
+  /** The message this one answers or follows up. */
+  re: string | null;
+  /** The thread it joins, or null to start one. */
+  thread: string | null;
+  forPerson?: string | null;
+  /** Sent again under the same id (Retry): no new record. */
+  againId?: string;
+}
+
+export class BotPost {
+  constructor(private readonly plugin: IcorChatPlugin) {}
+
+  private get registry() {
+    return this.plugin.bots;
+  }
+
+  /** A party as bot and session records, or null when it is gone. */
+  target(p: Party): { bot: Bot; session: NestedSession | null } | null {
+    const bot = this.registry.byId(p.bot);
+    if (!bot) return null;
+    if (!p.session) return { bot, session: null };
+    const session = this.registry.nested(p.bot, p.session);
+    return session ? { bot, session } : null;
+  }
+
+  /** "Forge" or "Forge · ICOR for Life plugin suite". */
+  nameOf(p: Party): string {
+    const t = this.target(p);
+    if (!t) return p.session ? `${p.bot} · ${p.session}` : p.bot;
+    return t.session ? sessionLabel(t.bot, t.session) : t.bot.name;
+  }
+
+  /** A party's chat, opened in the background when it is closed. */
+  private async box(p: Party): Promise<PostBox> {
+    const t = this.target(p);
+    if (!t) throw new Error(`${this.nameOf(p)} is no longer there`);
+    const view = t.session ? await this.plugin.openNested(t.bot.id, t.session.id, { focus: false }) : await this.plugin.botChatView(t.bot.id);
+    if (!view) throw new Error(`${this.nameOf(p)}'s chat could not be opened`);
+    return view;
+  }
+
+  /** A card for the person, and a short notice so it is seen even when that chat is not in front. */
+  async card(c: { kind: CardKind; thread: string; to: Party; from: Party; text: string; held?: PersonCard['held'] }): Promise<void> {
+    const made = await this.registry.addCard(c);
+    if (!made) return;
+    // A notice is plain words: links and bold as their text.
+    const plain = made.text.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m: string, a: string, b?: string) => b ?? a).replace(/\*\*|__|`/g, '');
+    new Notice(`${personCardTitle(made.kind, this.nameOf(made.from))} in ${this.nameOf(made.to)}: ${threadGist(plain, 120)}`, 8000);
+  }
+
+  /** A note for a party's bot, told with its next message; nothing when its chat cannot be opened. */
+  private async tell(p: Party, note: string): Promise<void> {
+    try {
+      (await this.box(p)).tellBot(note);
+    } catch {
+      // Its chat is gone: the card already told the person.
+    }
+  }
+
+  /** The chat where a thread began: its cards show there. */
+  private originOf(thread: string, fallback: Party): Party {
+    return this.registry.threadRoot(thread)?.from ?? fallback;
+  }
+
+  /**
+   * Record the message and hand it over; returns its id at once. The answer, a failure, the "For you" lines and the
+   * completion follow on their own.
+   */
+  async send(o: Outgoing): Promise<string> {
+    const registry = this.registry;
+    const id = o.againId ?? newExchangeId();
+    const thread = o.thread ?? id;
+    if (o.againId) await registry.reopenExchange(id);
+    else await registry.addExchange({ id, from: o.from, to: o.to, request: o.text.trim(), answer: null, state: 'waiting', at: Date.now(), answeredAt: null, kind: o.kind, thread, re: o.re });
+    if (o.forPerson && o.forPerson.trim()) {
+      await this.card({ kind: 'for-you', thread, to: this.originOf(thread, o.from), from: o.from, text: o.forPerson.trim() });
+    }
+    // A completion report closes the work it reports on, and its promise, whatever happens to its delivery.
+    if (o.kind === 'done' && o.re) {
+      await registry.setExchangeState(o.re, 'done');
+      await registry.closePledge(o.re, 'kept', o.text.trim());
+    }
+    // Work handed over is a promise of the session it goes to, open until its report comes (2.1.0).
+    if (o.kind === 'handover' && !o.againId) await registry.addPledge({ by: o.to, to: o.from, what: threadGist(o.text, 200), due: null, exchange: id });
+    if (o.kind === 'done') {
+      await this.card({ kind: 'finished', thread, to: this.originOf(thread, o.to), from: o.from, text: o.text.trim() });
+    }
+    void this.deliver(id, o, thread);
+    return id;
+  }
+
+  private async deliver(id: string, o: Outgoing, thread: string): Promise<void> {
+    const registry = this.registry;
+    const fromT = this.target(o.from);
+    const kind: DeliveredKind = o.kind === 'done' ? 'done' : o.kind === 'handover' ? 'handover' : 'ask';
+    const text = deliveredText({
+      id, from: o.from, kind, re: o.re, thread,
+      fromName: fromT?.bot.name ?? o.from.bot,
+      fromSessionName: fromT?.session?.name ?? null,
+      text: o.text,
+    });
+    let answer: string;
+    try {
+      answer = (await (await this.box(o.to)).relay(text)).trim() || 'Done.';
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      await registry.settleExchange(id, 'failed', why);
+      await this.card({ kind: 'failed', thread, to: this.originOf(thread, o.from), from: o.to, text: `${threadGist(o.text, 140)}: ${why}` });
+      void this.tell(o.from, `(Your message to ${this.nameOf(o.to)} did not arrive: ${why}. The person was told.)`);
+      return;
+    }
+    // A completion report needs no answer back: what the other side said is kept, nothing more goes.
+    if (o.kind === 'done') {
+      await registry.settleExchange(id, 'answered', answer);
+      await this.forYouFrom(answer, thread, o.to);
+      return;
+    }
+    const e = registry.exchange(id);
+    // Work handed over stays open after its first answer, unless it was reported finished in that same turn.
+    const finishedAlready = e?.state === 'done';
+    if (o.kind === 'handover' && !finishedAlready) await registry.setExchangeState(id, 'open', answer);
+    else if (!finishedAlready) await registry.settleExchange(id, 'answered', answer);
+    else await registry.setExchangeState(id, 'done', answer);
+    const { lines } = forYouLines(answer);
+    if (lines.length) await this.card({ kind: 'for-you', thread, to: this.originOf(thread, o.from), from: o.to, text: lines.join('\n') });
+    // Reported finished in the same turn: the completion went back already, with the card.
+    if (finishedAlready) return;
+    await this.answerBack(id, o, thread, answer);
+  }
+
+  /** The answer into the sender's chat as a message of its own: a side thread that waits its turn there. */
+  private async answerBack(id: string, o: Outgoing, thread: string, answer: string): Promise<void> {
+    const toT = this.target(o.to);
+    const text = deliveredText({
+      id, from: o.to, kind: 'answer', re: id, thread,
+      fromName: toT?.bot.name ?? o.to.bot,
+      fromSessionName: toT?.session?.name ?? null,
+      text: answer,
+    });
+    try {
+      const reaction = await (await this.box(o.from)).relay(text);
+      await this.forYouFrom(reaction, thread, o.from);
+    } catch {
+      // The sender's chat is gone: the answer stays in the record and in its thread line.
+    }
+  }
+
+  /** "For you:" lines in a turn that took up an answer, a report or a reminder: the person sees them as a card too. */
+  private async forYouFrom(reaction: string, thread: string, by: Party): Promise<void> {
+    const { lines } = forYouLines(reaction);
+    if (lines.length) await this.card({ kind: 'for-you', thread, to: this.originOf(thread, by), from: by, text: lines.join('\n') });
+  }
+
+  /* --------------------------------------------------------- the watch (2.1.0) */
+
+  /** When this load of the plugin began. */
+  readonly loadedAt = Date.now();
+  /** Background jobs already flagged as running long, this load. */
+  private readonly flaggedJobs = new Set<string>();
+
+  private keyOf(p: Party): string {
+    return p.session ? `${p.bot}#${p.session}` : p.bot;
+  }
+
+  private partyOfKey(key: string): Party | null {
+    if (key.startsWith('chat:')) return null;
+    const at = key.indexOf('#');
+    return at < 0 ? { bot: key, session: null } : { bot: key.slice(0, at), session: key.slice(at + 1) };
+  }
+
+  lastActive(p: Party): number {
+    return this.registry.lastActive.get(this.keyOf(p)) ?? 0;
+  }
+
+  /** A turn runs there, or a background job of it does. */
+  busy(p: Party): boolean {
+    const key = this.keyOf(p);
+    const a = this.registry.activity.get(key);
+    if (a && (a.state === 'work' || a.state === 'think')) return true;
+    return this.plugin.background.running().some((r) => r.key === key);
+  }
+
+  /** Once a minute: nudge what went quiet with something owed, tell the person what stays quiet, flag long jobs. */
+  async tick(now = Date.now()): Promise<void> {
+    const registry = this.registry;
+    const actions = watch(registry.pledges, { now, lastActive: (p) => this.lastActive(p), busy: (p) => this.busy(p), loadedAt: this.loadedAt });
+    for (const a of actions) {
+      if (a.kind === 'woke') await registry.markPledge(a.pledge.id, { nudgedAt: null, staleCarded: false });
+      else if (a.kind === 'nudge') await this.nudge(a.pledge, a.overdue ? 'overdue' : 'quiet', a.quietMs);
+      else {
+        await registry.markPledge(a.pledge.id, { staleCarded: true });
+        const pl = a.pledge;
+        const whom = pl.to ? this.nameOf(pl.to) : 'you';
+        await this.card({
+          kind: 'stale', thread: pl.exchange ?? pl.id, to: pl.to ?? pl.by, from: pl.by,
+          text: `It promised ${whom}: "${pl.what}". It has been quiet for ${Math.round(a.quietMs / 60000)} min, also after a reminder. Open its chat to see where it stands.`,
+        });
+      }
+    }
+    for (const { job, expected, ran } of overtime(this.plugin.background.running().map((r) => ({ ...r.item, key: r.key })), now, this.flaggedJobs)) {
+      this.flaggedJobs.add(job.id);
+      const p = this.partyOfKey(job.key);
+      if (!p || !this.target(p)) continue;
+      await this.card({
+        kind: 'overtime', thread: `job:${job.id}`, to: p, from: p,
+        text: `"${threadGist(job.title || job.prompt, 120)}" has run for ${Math.round(ran / 60000)} min; about ${Math.round(expected / 60000)} min was expected. It may hang: open its chat to check or stop it.`,
+      });
+    }
+  }
+
+  /** A reminder into the session that owes something: a message of its own, so it starts a turn there. */
+  async nudge(pl: Pledge, why: 'quiet' | 'overdue' | 'reload', quietMs = 0): Promise<void> {
+    await this.registry.markPledge(pl.id, { nudgedAt: Date.now(), nudges: (pl.nudges ?? 0) + 1 });
+    const from = pl.to ?? pl.by;
+    const fromT = this.target(from);
+    const text = deliveredText({
+      id: `n-${pl.id}-${Date.now().toString(36)}`, from, kind: 'nudge', re: pl.exchange, thread: pl.exchange ?? pl.id,
+      fromName: fromT?.bot.name ?? from.bot, fromSessionName: fromT?.session?.name ?? null,
+      text: nudgeText(pl, pl.to ? this.nameOf(pl.to) : null, quietMs, why, Date.now()),
+    });
+    try {
+      const reaction = await (await this.box(pl.by)).relay(text);
+      const { lines } = forYouLines(reaction);
+      if (lines.length) await this.card({ kind: 'for-you', thread: pl.exchange ?? pl.id, to: pl.to ?? pl.by, from: pl.by, text: lines.join('\n') });
+    } catch {
+      // Its chat is gone: the watch tells the person when it stays quiet.
+    }
+  }
+
+  /**
+   * After a reload: every session that owes something carries on by itself (one nudge each), and a message whose
+   * delivery the reload cut off goes again.
+   */
+  async resumeAfterLoad(now = Date.now()): Promise<void> {
+    const registry = this.registry;
+    for (const e of registry.exchangeData.exchanges) {
+      if (e.state !== 'waiting' || now - e.at > 24 * 60 * 60 * 1000 || e.at > this.loadedAt) continue;
+      if (!this.target(e.to) || !this.target(e.from)) continue;
+      void this.send({ from: e.from, to: e.to, text: `${e.request}
+
+(Sent again: Obsidian reloaded before your answer came back. If you already answered it, say briefly what you said.)`, kind: e.kind ?? 'ask', re: e.re ?? null, thread: e.thread ?? e.id, againId: e.id });
+    }
+    for (const pl of toResume(registry.pledges, now)) {
+      if (!this.target(pl.by)) continue;
+      void this.nudge(pl, 'reload');
+    }
+  }
+
+  /** Retry on a failed message: the same message, same id, same thread. */
+  async retry(e: Exchange): Promise<boolean> {
+    if (!this.target(e.to) || !this.target(e.from)) return false;
+    await this.send({ from: e.from, to: e.to, text: e.request, kind: e.kind ?? 'ask', re: e.re ?? null, thread: e.thread ?? e.id, againId: e.id });
+    return true;
+  }
+
+  /** The person settled a card. A thread's limit: "go on" raises it and sends the held message; "stop" ends it. */
+  async settle(cardId: string, choice: 'ok' | 'go-on' | 'stop'): Promise<void> {
+    const registry = this.registry;
+    const c = registry.card(cardId);
+    if (!c) return;
+    await registry.settleCard(cardId);
+    if (c.kind !== 'budget' || !c.held) return;
+    const held = c.held;
+    if (choice === 'go-on') {
+      await registry.raiseBudget(c.thread);
+      await this.send({ from: held.from, to: held.to, text: held.text, kind: held.kind, re: held.re, thread: c.thread });
+      return;
+    }
+    if (choice === 'stop') {
+      void this.tell(held.from, `(The person stopped the thread with ${this.nameOf(held.to)} at its limit: your held message was not sent. Don't message about it again unless they ask.)`);
+    }
+  }
+}
+
+export type { Exchange };
