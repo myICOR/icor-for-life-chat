@@ -17,6 +17,7 @@ import type { App, WorkspaceLeaf } from 'obsidian';
 import type { ObsidianBridge, ShowInput } from '../provider/types';
 import { applyCanvasActions, cardSummary, describeCanvas, layoutWarnings, newCanvasId } from './canvasData';
 import type { Box, CanvasAction, CanvasData, CanvasNodeData } from './canvasData';
+import { artifactEntry, noteBody } from '../web/artifact';
 import { chatTab, fileOf, frontTab, layoutOf, placeNewTab, tabsShowing, typeOf, whereText } from './windows';
 import type { Layout, TabInfo } from './windows';
 
@@ -221,6 +222,96 @@ function openedText(file: TFile, o: Opened): string {
   return o.reused ? `${file.path} was already open in ${o.where}; brought to front.` : `Opened ${file.path} in a new tab in ${o.where}; it is in front now.`;
 }
 
+/* ------------------------------------------ a web page, and an artifact (2.0.10) */
+
+/** Opens a vault page (its vault path) in the system browser, the fallback; true when it opened. Desktop only. */
+export type PageBrowser = (path: string) => Promise<boolean>;
+
+export const PAGE_IN_BROWSER = 'Opened in your browser: turn on ICOR Interface to open pages inside Obsidian.';
+export const PAGE_NEEDS_INTERFACE = 'Turn on ICOR Interface to open pages inside Obsidian.';
+
+const isWebPage = (file: TFile): boolean => /^html?$/i.test(file.extension);
+
+/**
+ * The view Obsidian opens a file of this extension in, as Obsidian's own `openFile` asks (the extension as written);
+ * null when none is registered, undefined when the registry cannot be asked. `viewRegistry` is not public API.
+ */
+function viewTypeFor(app: App, extension: string): string | null | undefined {
+  const reg = (app as unknown as { viewRegistry?: { getTypeByExtension?: (e: string) => string | undefined } }).viewRegistry;
+  if (typeof reg?.getTypeByExtension !== 'function') return undefined;
+  try {
+    return reg.getTypeByExtension(extension) || null;
+  } catch {
+    return undefined;
+  }
+}
+
+export type PageOpened = { how: 'obsidian'; opened: Opened } | { how: 'browser' } | { how: 'none'; reason: string };
+
+/**
+ * Opens a file inside Obsidian, the way open_note does: the tab it is in already, in any window, else a new tab
+ * beside the chat. A web page opens in the view registered for .html (ICOR Interface's sandboxed tab). With no
+ * such view, Obsidian itself would hand the page to the system's default app and leave an empty tab behind, so
+ * the page goes to the system browser here instead, and a notice says how to keep pages inside Obsidian.
+ */
+export async function openPage(app: App, chatLeaf: WorkspaceLeaf | null, file: TFile, opts: { newTab?: boolean; browser?: PageBrowser | null; notice?: (text: string) => void } = {}): Promise<PageOpened> {
+  if (isWebPage(file) && viewTypeFor(app, file.extension) === null) {
+    const notice = opts.notice ?? ((t: string) => new Notice(t));
+    if (opts.browser && (await opts.browser(file.path).catch(() => false))) {
+      notice(PAGE_IN_BROWSER);
+      return { how: 'browser' };
+    }
+    notice(PAGE_NEEDS_INTERFACE);
+    return { how: 'none', reason: PAGE_NEEDS_INTERFACE };
+  }
+  return { how: 'obsidian', opened: await openFile(app, chatLeaf, file, { newTab: opts.newTab }) };
+}
+
+/** What open_note says of a page it opened or could not open. */
+function pageText(file: TFile, r: PageOpened): string {
+  if (r.how === 'obsidian') return openedText(file, r.opened);
+  const why = `no view in Obsidian shows .${file.extension} files (ICOR Interface is off, or its "Open HTML files in Obsidian" is off); the person was told to turn on ICOR Interface to open pages inside Obsidian.`;
+  return r.how === 'browser' ? `${file.path} opened in the person's browser, not in Obsidian: ${why}` : `${file.path} did not open: ${why}`;
+}
+
+export interface ArtifactPorts {
+  /** The system browser, for a page when no view in Obsidian shows .html; absent off the desktop. */
+  browser?: PageBrowser | null;
+  notice?: (text: string) => void;
+  /** The chat it was asked from, so the page opens beside it; none from the command palette. */
+  chatLeaf?: WorkspaceLeaf | null;
+}
+
+/**
+ * "Open artifact" (2.0.10): the page of an artifact note (`type: artifact`) inside Obsidian. Its `entry` beside the
+ * note, or by default `<note name>.html`, `index.html`, the note itself (web/artifact.ts); a web page in the view
+ * for .html, a Markdown entry as the note. Says what it did, in words; every refusal is also a notice.
+ */
+export async function openArtifact(app: App, note: TFile | null, ports: ArtifactPorts = {}): Promise<string> {
+  const notice = ports.notice ?? ((t: string) => new Notice(t));
+  const fm = note ? app.metadataCache.getFileCache(note)?.frontmatter : undefined;
+  if (!note || fm?.type !== 'artifact') {
+    const t = 'Open an artifact note first (a note with type: artifact).';
+    notice(t);
+    return t;
+  }
+  const fileAt = (p: string): TFile | null => {
+    const f = app.vault.getAbstractFileByPath(p);
+    return f instanceof TFile ? f : null;
+  };
+  const blank = fm.entry === undefined || fm.entry === null || (typeof fm.entry === 'string' && !fm.entry.trim());
+  const hasBody = blank ? noteBody(await app.vault.cachedRead(note).catch(() => '')).length > 0 : false;
+  const entry = artifactEntry(note.path, fm.entry, (p) => fileAt(p) !== null, hasBody);
+  const file = entry.ok ? fileAt(entry.path) : null;
+  if (!entry.ok || !file) {
+    const t = entry.ok ? `The page ${entry.path} is not there.` : entry.reason;
+    notice(t);
+    return t;
+  }
+  const r = await openPage(app, ports.chatLeaf ?? null, file, { browser: ports.browser, notice });
+  return r.how === 'obsidian' ? openedText(file, r.opened) : r.how === 'browser' ? PAGE_IN_BROWSER : r.reason;
+}
+
 /** The headings above a line, outermost first: "## Plan > ### This week". */
 function headingPath(app: App, file: TFile, line: number): string {
   const headings = app.metadataCache.getFileCache(file)?.headings ?? [];
@@ -341,6 +432,8 @@ function windowLines(layout: Layout, front: TabInfo | null): string[] {
 export interface BridgeOptions {
   /** The chat the tools are called from, so a note opens beside it and never on top of it. */
   chatLeaf?: () => WorkspaceLeaf | null;
+  /** The system browser, for a web page when no view in Obsidian shows .html (2.0.10); without it such a page does not open. */
+  pageBrowser?: PageBrowser | null;
 }
 
 export function obsidianBridge(app: App, options: BridgeOptions = {}): ObsidianBridge {
@@ -402,7 +495,7 @@ export function obsidianBridge(app: App, options: BridgeOptions = {}): ObsidianB
     async openNote(raw: string, newTab: boolean): Promise<string> {
       const file = resolveFile(app, raw);
       if (!file) return `There is no note or file at "${raw.trim()}". Use its path in the vault, for example "04 Notes/Name.md".`;
-      return openedText(file, await openFile(app, chatLeaf(), file, { newTab }));
+      return pageText(file, await openPage(app, chatLeaf(), file, { newTab, browser: options.pageBrowser ?? null }));
     },
 
     async readOpen(path?: string): Promise<string> {

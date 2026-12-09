@@ -1,7 +1,7 @@
 /* THE ONE FILE THAT OPENS A LINK OR A PAGE for real: Obsidian's Web viewer, the
- * system's browser, Chrome, and the shell's own `openPath` for an artifact's
- * page. `browser.ts` and `artifact.ts` decide (pure, measured headless); this
- * file only carries the decision out.
+ * system's browser, Chrome, and the shell's own `openPath` for a vault page
+ * when no view in Obsidian shows .html. `browser.ts` and `artifact.ts` decide
+ * (pure, measured headless); this file only carries the decision out.
  *
  * `node:fs` and `node:os` come from desktop/node.ts inside the function that
  * runs, on the desktop only, never as a top-of-file import: `manifest.json`
@@ -83,13 +83,14 @@ export async function openWebLink(app: App, raw: string, choice: WebBrowser): Pr
   openInSystemBrowser(url);
 }
 
-/** Opens a page of the vault in the system browser, by its absolute path. Desktop only. */
-export async function openPageInBrowser(absolutePath: string): Promise<void> {
+/**
+ * Opens a page of the vault in the system browser, by its absolute path: the fallback when no view in Obsidian
+ * shows .html (2.0.10; src/obsidian/bridge.ts openPage). Desktop only. True when the shell took it.
+ */
+export async function openPageInBrowser(absolutePath: string): Promise<boolean> {
   const shell = Platform.isDesktopApp ? electronShell() : null;
-  if (!shell?.openPath) {
-    new Notice('Open artifact needs the desktop app.');
-    return;
-  }
+  if (!shell?.openPath) return false;
   const problem = await shell.openPath(absolutePath);
   if (problem) new Notice(`Could not open the page: ${problem}`);
+  return !problem;
 }

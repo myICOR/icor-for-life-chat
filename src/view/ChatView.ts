@@ -2939,7 +2939,7 @@ export class ChatView extends ItemView implements MirrorSource {
          Every chat may ask for a connector's key with a box (0.42.0). */
       obsidian: {
         // This chat's own tab, so a note the bot opens goes beside it, never on top of it (2.0.5).
-        ...obsidianBridge(this.app, { chatLeaf: () => this.leaf }),
+        ...obsidianBridge(this.app, { chatLeaf: () => this.leaf, pageBrowser: this.plugin.pageBrowser }),
         ...(this.botId && !this.groupId ? { messageBot: (bot: string, session: string | null, text: string) => this.messageBot(bot, session, text) } : {}),
         // A bot starts a named nested session of its own (1.8.0-test.3); a group's member session does not.
         ...(this.botId && !this.groupId ? { startNestedSession: (name: string, brief: string) => this.plugin.startNestedSessionFor(this.botId!, name, brief, this.nested?.name ?? null) } : {}),

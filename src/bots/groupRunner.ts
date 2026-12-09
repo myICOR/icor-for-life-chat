@@ -60,7 +60,7 @@ export async function runGroupMember(plugin: IcorChatPlugin, group: Group, bot: 
     instructions: [REPLY_GUIDE, instructions, plugin.connectors.noteFor(bot.id), plugin.keys.noteFor(bot.id, provider), reachesOutside(settings) ? SECRET_STOP_RULE : ''].filter(Boolean).join('\n\n'),
     // Each member answers with its own keys only (1.8.0-test.34, ICOR-81).
     keyEnv: plugin.keys.envFor(bot.id, provider),
-    obsidian: obsidianBridge(plugin.app),
+    obsidian: obsidianBridge(plugin.app, { pageBrowser: plugin.pageBrowser }),
     // Each member its own connectors when it answers (1.8.0-test.13, ICOR-38), and its own name for peers (ICOR-37).
     connectors: plugin.connectors.serversFor(bot.id),
     sessionName: peerSessionName(bot.name, group.name),
