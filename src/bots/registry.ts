@@ -12,12 +12,12 @@
  * A folder from before 0.22 (BOT.md, Memory.md, Conversation/) is moved once,
  * through Obsidian's own rename, so every link to those files follows. */
 
-import { Events, normalizePath, parseYaml, TFile, TFolder } from 'obsidian';
+import { Events, Notice, normalizePath, parseYaml, TFile, TFolder } from 'obsidian';
 import type { App, TAbstractFile } from 'obsidian';
 import {
   BOTS_README, LEAD_DESCRIPTION, LEAD_NAME, LEAD_ROLE, LEGACY_BOT_FILE, LEGACY_CONVERSATION_FOLDER, LEGACY_MEMORY_FILE,
   botFileName, botFolderName, botFrom, isTemporaryBotName, botsRootFor, legacyBotFields, legacyMemoryLine, memoryFileName, newBotFile, newMemoryFile, replaceBody,
-  splitFrontmatter, suggestFace, botsFromComputer,
+  splitFrontmatter, suggestFace, botsFromComputer, readFrontmatter, repairFrontmatter,
 } from './format';
 import type { Bot } from './format';
 import type { PhoneBot } from '../phone/protocol';
@@ -166,12 +166,9 @@ export class BotRegistry extends Events {
         if (!(file instanceof TFile)) continue;
         const text = await this.app.vault.cachedRead(file);
         const { yaml, body } = splitFrontmatter(text);
-        let fm: Record<string, unknown> | null = null;
-        try {
-          fm = yaml ? (parseYaml(yaml) as Record<string, unknown> | null) : null;
-        } catch {
-          fm = null; // A broken frontmatter still shows the bot, by its folder's name.
-        }
+        // A plain value that breaks YAML is read as if quoted (2.0.7); a frontmatter that still
+        // breaks shows the bot by its folder's name.
+        const fm = readFrontmatter(yaml, parseYaml);
         bots.push(botFrom(child.name, child.path, fm, body));
       }
       const readme = this.app.vault.getAbstractFileByPath(`${root.path}/${BOTS_README}`);
@@ -425,21 +422,43 @@ export class BotRegistry extends Events {
 
   /** Change properties on a bot's note; null removes a field. Making a bot the lead takes it off the other. */
   async update(bot: Bot, patch: Record<string, unknown>): Promise<void> {
-    if (patch.lead === true) {
-      for (const other of this.bots) if (other.id !== bot.id && other.lead) await this.writeFields(other, { lead: null });
+    try {
+      if (patch.lead === true) {
+        for (const other of this.bots) if (other.id !== bot.id && other.lead) await this.writeFields(other, { lead: null });
+      }
+      await this.writeFields(bot, patch);
+    } catch (e) {
+      // Never fail quietly (2.0.7: a colour pick did nothing and said nothing).
+      new Notice(`Could not save ${bot.name}'s note: ${e instanceof Error ? e.message : String(e)}`);
     }
-    await this.writeFields(bot, patch);
     await this.reload();
   }
 
   private async writeFields(bot: Bot, patch: Record<string, unknown>): Promise<void> {
     const file = this.app.vault.getAbstractFileByPath(bot.file);
     if (!(file instanceof TFile)) return;
+    await this.repairNote(file);
     await this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
       for (const [k, v] of Object.entries(patch)) {
         if (v === null || v === undefined || (v === false && (k === 'lead' || k === 'hidden'))) delete fm[k];
         else fm[k] = v;
       }
+    });
+  }
+
+  /**
+   * Obsidian refuses to write properties into a frontmatter YAML cannot read. A bot note
+   * whose plain value carries a second ": " (written by hand or by an AI) gets only those
+   * values quoted first; every other line and the body stay byte for byte.
+   */
+  private async repairNote(file: TFile): Promise<void> {
+    const { yaml } = splitFrontmatter(await this.app.vault.read(file));
+    if (yaml === null) return;
+    const fixed = repairFrontmatter(yaml, parseYaml);
+    if (fixed === null) return;
+    await this.app.vault.process(file, (text) => {
+      const now = splitFrontmatter(text);
+      return now.yaml === yaml ? text.replace(yaml, () => fixed) : text;
     });
   }
 

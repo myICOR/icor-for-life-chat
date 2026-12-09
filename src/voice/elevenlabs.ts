@@ -13,7 +13,7 @@
 import { requestUrl, normalizePath } from 'obsidian';
 import type { App } from 'obsidian';
 import { effectiveBackend, loadOwnKeySettings, readEnvKey, secretStorageOf, writeEnvKey } from '../engine';
-import { VOICE_AGENT_NAME, VOICE_AGENT_VERSION, askBotToolConfig, pickDefaultVoice, voiceAgentConfig } from './protocol';
+import { VOICE_AGENT_NAME, VOICE_AGENT_VERSION, askBotToolConfig, pickDefaultVoice, voiceAgentConfig, voiceRefusedByAgents } from './protocol';
 
 const API = 'https://api.elevenlabs.io';
 /** Where a person makes an API key in their ElevenLabs account. */
@@ -144,6 +144,10 @@ export class VoiceService {
       const res = await this.call(`/v2/voices?${q.toString()}`);
       const voices = Array.isArray(res.voices) ? (res.voices as Array<Record<string, unknown>>) : [];
       for (const v of voices) {
+        /* 2.0.8 (Tom's call, 9 Dec 2026: "Voices with live moderation enabled cannot be used for agents"): a Voice
+           Library voice whose owner turned on live moderation is refused by every ElevenLabs agent, so it is never
+           offered for calls and never picked by itself. */
+        if (voiceRefusedByAgents(v)) continue;
         const labels = (v.labels && typeof v.labels === 'object' ? Object.values(v.labels as Record<string, unknown>) : []).filter((x): x is string => typeof x === 'string');
         out.push({
           id: typeof v.voice_id === 'string' ? v.voice_id : '',
@@ -157,7 +161,9 @@ export class VoiceService {
     }
     this.state.voices = out.filter((v) => v.id && v.name);
     this.state.voicesAt = Date.now();
-    const pick = this.state.defaultVoiceId ? null : pickDefaultVoice(this.state.voices);
+    // A default picked before 2.0.8 may be a voice agents refuse: pick again when it is not in the usable list.
+    const known = this.state.voices.some((v) => v.id === this.state.defaultVoiceId);
+    const pick = this.state.defaultVoiceId && known ? null : pickDefaultVoice(this.state.voices);
     if (pick) {
       this.state.defaultVoiceId = pick.id;
       this.state.defaultVoiceName = pick.name;
@@ -178,7 +184,8 @@ export class VoiceService {
   async ensureAgent(): Promise<string> {
     const s = this.state;
     if (s.agentId && s.toolId && s.agentVersion === VOICE_AGENT_VERSION) return s.agentId;
-    if (!s.voices.length) await this.refreshVoices();
+    // 2.0.8: also when the default is not a voice calls may use (picked before the refused voices were left out).
+    if (!s.voices.length || !s.voices.some((v) => v.id === s.defaultVoiceId)) await this.refreshVoices();
     if (!s.defaultVoiceId) throw new VoiceSetupError('Your ElevenLabs account has no voices to choose from.');
     if (!s.agentId) {
       const found = await this.call(`/v1/convai/agents?search=${encodeURIComponent(VOICE_AGENT_NAME)}&page_size=10`).catch(() => null);

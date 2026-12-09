@@ -512,3 +512,14 @@ export function splitCallContext(text: string): { calls: CallRecord[]; rest: str
 export function isIslandWindow(url: string, title: string): boolean {
   return url.startsWith('data:text/html') && (title === 'Call' || title.startsWith('aic:'));
 }
+
+/** A voice ElevenLabs agents refuse: a Voice Library voice with live moderation on (its `sharing`). */
+export function voiceRefusedByAgents(v: Record<string, unknown>): boolean {
+  const sharing = v.sharing && typeof v.sharing === 'object' ? (v.sharing as Record<string, unknown>) : null;
+  return !!sharing && sharing.live_moderation_enabled === true;
+}
+
+/** Whether ElevenLabs refused a voice for this reason, from the words it closed the call with. */
+export function isModeratedVoiceRefusal(reason: string): boolean {
+  return /live moderation/i.test(reason);
+}

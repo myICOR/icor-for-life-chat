@@ -2,6 +2,12 @@
 
 All notable changes to ICOR AI Chat. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.0.8] - 2026-12-09
+
+- **Calls never pick a voice ElevenLabs refuses.** Voice Library voices whose owner turned on live moderation can't be used by agents; they're left out of the voice list and never picked as the default, and a default picked before is picked again.
+- **If a bot's own voice is refused, the call goes on** with a voice calls may use, and a notice names the bot and says to pick another voice in its settings.
+- **No wrong microphone notice.** When a call ended while the microphone was starting (ElevenLabs refused the voice, or you hung up), a second notice said the microphone couldn't be read. It no longer does; and when Obsidian really may not use the microphone, the notice says exactly where to allow it.
+
 ## [2.0.6] - 2026-12-09
 
 - **No more flickering in Context while a bot works.** The Session panel redrew itself on every step of a turn; it now changes only when the bot's state does (Working, Needs you, Stopped, Idle), and the week's chart no longer blinks empty.

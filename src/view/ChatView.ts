@@ -115,7 +115,7 @@ import type { LoggedTurn } from '../bots/conversation';
 import { workedFiles } from '../bots/conversation';
 import { BotFace } from '../bots/faceView';
 import type { FaceState } from '../bots/faceView';
-import { VoiceCall } from '../voice/call';
+import { VoiceCall, microphoneHelp } from '../voice/call';
 import type { CallPhase } from '../voice/call';
 import { obsidianBridge } from '../obsidian/bridge';
 import { inTabArea } from '../obsidian/windows';
@@ -4759,7 +4759,37 @@ export class ChatView extends ItemView implements MirrorSource {
   }
 
   /** Start a call with this tab's bot, or end the one that is on. */
+  /** One call after a refused voice runs on the default voice (2.0.8). */
+  private voiceFallbackOnce = false;
+  private voiceRetried = false;
+
+  /* A VOICE ELEVENLABS REFUSES (2.0.8, Tom's call on 9 Dec 2026): a Voice Library voice with live moderation on. The
+     call starts again at once with a voice calls may use, and a calm notice names the bot and where to pick another.
+     The default itself is picked again first when it was the refused one. Once per call, so it never loops. */
+  private voiceRefused(botName: string, refusedId: string): boolean {
+    if (this.voiceRetried) { this.voiceRetried = false; return false; }
+    const voice = this.plugin.voice;
+    this.voiceRetried = true;
+    void (async () => {
+      if (voice.state.defaultVoiceId === refusedId) {
+        voice.state.defaultVoiceId = '';
+        await voice.refreshVoices().catch(() => undefined);
+      }
+      if (!voice.state.defaultVoiceId || voice.state.defaultVoiceId === refusedId) {
+        this.voiceRetried = false;
+        new Notice(`ElevenLabs does not let calls use this voice (live moderation), and no other voice was found. Pick a voice for ${botName} in its settings, then call again.`);
+        return;
+      }
+      new Notice(`ElevenLabs does not let calls use ${botName}'s voice (its owner turned on live moderation). This call uses ${voice.state.defaultVoiceName || 'another voice'}; pick a voice for ${botName} in its settings.`, 9000);
+      this.voiceFallbackOnce = true;
+      window.setTimeout(() => void this.toggleCall(), 300);
+    })();
+    return true;
+  }
+
   async toggleCall(): Promise<void> {
+    // A call the person starts (not the one retry after a refused voice) may retry once again.
+    if (!this.voiceFallbackOnce) this.voiceRetried = false;
     if (this.call) {
       this.call.hangUp();
       return;
@@ -4778,7 +4808,10 @@ export class ChatView extends ItemView implements MirrorSource {
        hand, or AI Chat reloaded): no call starts from a tab that is gone, or
        it would talk on with no way to hang it up. */
     if (this.closing || this.call) return;
-    const botVoice = bot.voice ?? { id: voice.state.defaultVoiceId, name: voice.state.defaultVoiceName, speed: 1, language: 'auto' };
+    const fallback = { id: voice.state.defaultVoiceId, name: voice.state.defaultVoiceName, speed: 1, language: 'auto' };
+    // 2.0.8: after ElevenLabs refused the bot's own voice, this call goes on with the default voice once.
+    const botVoice = this.voiceFallbackOnce ? { ...fallback, speed: bot.voice?.speed ?? 1, language: bot.voice?.language ?? 'auto' } : (bot.voice ?? fallback);
+    this.voiceFallbackOnce = false;
     const call = new VoiceCall(url, { botName: bot.name, botLine: bot.description, voice: botVoice, firstMessage: `Hi, it's ${bot.name}.` }, {
       phase: (phase) => this.paintCallPhase(phase),
       line: (line) => this.paintCallLine(line),
@@ -4787,6 +4820,8 @@ export class ChatView extends ItemView implements MirrorSource {
       askBot: (request) => this.askFromCall(request),
       error: (message) => new Notice(message),
       ended: (lines, startedAt, endedAt) => void this.callEnded(lines, startedAt, endedAt),
+      voiceRefused: () => this.voiceRefused(bot.name, botVoice.id),
+      microphoneHelp: () => microphoneHelp(Platform.isMacOS ? 'mac' : Platform.isWin ? 'win' : 'other'),
     });
     this.call = call;
     this.plugin.bots.setOnCall(bot.id, true);

@@ -108,6 +108,52 @@ export function splitFrontmatter(text: string): { yaml: string | null; body: str
   return { yaml: m[1] ?? '', body: text.slice(m[0].length) };
 }
 
+/**
+ * A bot note written by hand or by an AI often has a plain line such as
+ * `description: Builds the app: the site, the plugins`. YAML refuses it (a
+ * second ": " inside a plain value), so the note read as no properties at all
+ * and every write to it (colour, eyes, shape) failed (2.0.7). This quotes only
+ * the top-level values that break that way and returns the repaired block,
+ * or null when the block is fine as it is or still does not parse.
+ */
+export function repairFrontmatter(yaml: string, parse: (yaml: string) => unknown): string | null {
+  const parses = (y: string): boolean => {
+    try {
+      parse(y);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (parses(yaml)) return null;
+  let changed = false;
+  const lines = yaml.split(/\r?\n/).map((line) => {
+    const m = /^([A-Za-z_][\w -]*?):[ \t]+(\S.*?)[ \t]*$/.exec(line);
+    if (!m) return line;
+    const [, key, value] = m as unknown as [string, string, string];
+    // Quoted, flow, block, anchor, alias, tag or comment values are left as they are.
+    if (/^["'[{|>&*!#%@`]/.test(value)) return line;
+    if (!/: |:$| #/.test(value)) return line;
+    changed = true;
+    return `${key}: ${JSON.stringify(value)}`;
+  });
+  if (!changed) return null;
+  const fixed = lines.join(yaml.includes('\r\n') ? '\r\n' : '\n');
+  return parses(fixed) ? fixed : null;
+}
+
+/** A bot note's properties, read even when a plain value breaks YAML (see repairFrontmatter); null when none can be read. */
+export function readFrontmatter(yaml: string | null, parse: (yaml: string) => unknown): Record<string, unknown> | null {
+  if (!yaml) return null;
+  const asRecord = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
+  try {
+    return asRecord(parse(yaml));
+  } catch {
+    const fixed = repairFrontmatter(yaml, parse);
+    return fixed === null ? null : asRecord(parse(fixed));
+  }
+}
+
 /** The same file with a new body and its frontmatter untouched. */
 export function replaceBody(text: string, body: string): string {
   const m = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
