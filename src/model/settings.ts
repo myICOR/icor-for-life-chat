@@ -65,7 +65,7 @@ export interface ChatSettings {
   /** Computer use where the app offers it (1.8.0-test.15, ICOR-35): Codex's Computer Use app, each step asked first.
    *  Off until the person turns it on: it works in their own apps. */
   computerUse: boolean;
-  /** During a call, a small island at the top of the screen (round the notch on a Mac) with the bot, the words and the controls (0.36.0). */
+  /** During a call, a small island above every app with the bot, the words and the controls (0.36.0); it can be dragged anywhere (2.0.6). */
   callIsland: boolean;
   /** The composer's details: which AI and model answer, how long it thinks, and the usage readouts. Off for a new member, one click away (1.3.0, the release check's F8). */
   showComposerDetails: boolean;

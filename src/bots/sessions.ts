@@ -15,6 +15,7 @@
  * Everything here is pure, so it is tested without a window. */
 
 import { slugify } from '../icor-kit/fresh';
+import { GOAL_MAX } from './goal';
 
 export interface NestedSession {
   /** Unique among the bot's sessions: a slug of its name. */
@@ -55,27 +56,16 @@ export interface SessionStoreData {
   groups: Group[];
   /** Each session's goal (1.8.0-test.3, `/goal`), by its key: the bot, `<bot>#<session>`, or `group:<id>`. */
   goals?: Record<string, string>;
+  /** The last goal each session reached (2.0.7), for `/goal` alone once it cleared itself, as Claude Code shows it. */
+  goalsReached?: Record<string, { goal: string; why: string; at: number }>;
   /** Pinned sessions (1.8.0-test.24, ICOR-73), by key, with when they were pinned: they sort first. */
   pinned?: Record<string, number>;
   /** Archived nested sessions (1.8.0-test.24), by key, with when: off the lists, restorable from the Bots tab. */
   archived?: Record<string, number>;
 }
 
-/** The longest goal kept (1.8.0-test.7; it was cut at 200 characters). */
-export const GOAL_MAX = 2000;
-
-/** What `/goal` in the message box means: set the goal (its words), clear it (nothing after it), or null when the message is not a goal. */
-export function goalCommand(text: string): { goal: string | null } | null {
-  const m = /^\/goal(?:\s+([\s\S]*))?$/i.exec(text.trim());
-  if (!m) return null;
-  const goal = (m[1] ?? '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
-  return { goal: goal ? goal.slice(0, GOAL_MAX) : null };
-}
-
-/** The person's message that starts the work on a goal they just set (1.8.0-test.7: /goal also starts the work). */
-export function goalStartMessage(goal: string): string {
-  return `The goal of this session: ${goal}\n\nStart on it.`;
-}
+/* /goal (2.0.7): its command, its end line and its loop live in goal.ts; re-exported here, where they were. */
+export { GOAL_MAX, goalCommand, goalStartMessage } from './goal';
 
 /** What the bot's set_session_goal tool does with what it was given: a new goal, a clear, or a refusal in words. */
 export function goalFromTool(args: { goal?: string | null; clear?: boolean | null }): { goal: string | null } | { refuse: string } {
@@ -233,8 +223,14 @@ export function sessionNoteHead(h: { day: string; provider: string; botLink: str
 export function readStore(raw: unknown): SessionStoreData {
   const out: SessionStoreData = { nested: [], groups: [], goals: {} };
   if (!raw || typeof raw !== 'object') return out;
-  const r = raw as { nested?: unknown; groups?: unknown; goals?: unknown; pinned?: unknown; archived?: unknown };
+  const r = raw as { nested?: unknown; groups?: unknown; goals?: unknown; goalsReached?: unknown; pinned?: unknown; archived?: unknown };
   if (r.goals && typeof r.goals === 'object') for (const [k, v] of Object.entries(r.goals as Record<string, unknown>)) if (typeof v === 'string' && v.trim()) out.goals![k] = v;
+  if (r.goalsReached && typeof r.goalsReached === 'object') {
+    for (const [k, v] of Object.entries(r.goalsReached as Record<string, unknown>)) {
+      const g = v as { goal?: unknown; why?: unknown; at?: unknown } | null;
+      if (g && typeof g.goal === 'string' && g.goal.trim()) (out.goalsReached ??= {})[k] = { goal: g.goal, why: typeof g.why === 'string' ? g.why : '', at: typeof g.at === 'number' ? g.at : 0 };
+    }
+  }
   for (const field of ['pinned', 'archived'] as const) {
     const map = r[field];
     if (!map || typeof map !== 'object') continue;

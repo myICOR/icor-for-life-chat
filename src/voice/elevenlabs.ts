@@ -14,6 +14,7 @@ import { requestUrl, normalizePath } from 'obsidian';
 import type { App } from 'obsidian';
 import { effectiveBackend, loadOwnKeySettings, readEnvKey, secretStorageOf, writeEnvKey } from '../engine';
 import { VOICE_AGENT_NAME, VOICE_AGENT_VERSION, askBotToolConfig, pickDefaultVoice, voiceAgentConfig, voiceRefusedByAgents } from './protocol';
+import { islandPlaceFrom, type IslandPlace } from './islandModel';
 
 const API = 'https://api.elevenlabs.io';
 /** Where a person makes an API key in their ElevenLabs account. */
@@ -41,10 +42,14 @@ export interface VoiceState {
   agentVersion: number;
   voices: VoiceInfo[];
   voicesAt: number;
+  /** Where the person left the call island (2.0.6); null: the top centre. Kept here, not in the settings: it is where they put it, not a choice on the settings page. */
+  islandPlace: IslandPlace | null;
+  /** The island's transcript was open when the last call ended (2.0.6). */
+  islandTranscript: boolean;
 }
 
 export const EMPTY_VOICE_STATE: VoiceState = {
-  enabled: false, defaultVoiceId: '', defaultVoiceName: '', agentId: '', toolId: '', agentVersion: 0, voices: [], voicesAt: 0,
+  enabled: false, defaultVoiceId: '', defaultVoiceName: '', agentId: '', toolId: '', agentVersion: 0, voices: [], voicesAt: 0, islandPlace: null, islandTranscript: false,
 };
 
 export class VoiceSetupError extends Error {}
@@ -67,6 +72,8 @@ export class VoiceService {
       if (typeof raw.agentVersion === 'number') s.agentVersion = raw.agentVersion;
       if (Array.isArray(raw.voices)) s.voices = raw.voices.filter((v): v is VoiceInfo => !!v && typeof v.id === 'string' && typeof v.name === 'string');
       if (typeof raw.voicesAt === 'number') s.voicesAt = raw.voicesAt;
+      s.islandPlace = islandPlaceFrom(raw.islandPlace);
+      if (typeof raw.islandTranscript === 'boolean') s.islandTranscript = raw.islandTranscript;
       this.state = s;
     } catch {
       this.state = { ...EMPTY_VOICE_STATE };

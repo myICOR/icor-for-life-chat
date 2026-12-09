@@ -3,7 +3,13 @@
  * whichever runtime answers. */
 
 import { SECRET_STOP_RULE, reachesOutside } from '../safety/browserSecrets';
-import { claimsHelper, goalCommand, goalStartMessage, handoverTurns, stripHidden, switchedFrom, wrapHidden } from '../bots/sessions';
+import { claimsHelper, handoverTurns, stripHidden, switchedFrom, wrapHidden } from '../bots/sessions';
+import {
+  GOAL_CONTINUE_DELAY_MS, GOAL_REACHED_MS, afterTurn, continueNow, goalCommand, goalContinueMessage, goalContinuePrompt, goalSetNote, goalShort,
+  goalOfContinue, goalStartMessage, goalStateDetail, goalStateLabel, goalStatusText, openedGoal, pauseGoal, personWrote, readGoalLine, resumeGoal,
+  startGoal, stripGoalLine,
+} from '../bots/goal';
+import type { GoalRun, GoalVerdict } from '../bots/goal';
 import { GoalModal } from './GoalModal';
 import { can } from '../provider/capabilities';
 import { nestedKey, sessionName } from '../bots/sessions';
@@ -107,7 +113,7 @@ import type IcorChatPlugin from '../main';
 import type { ActionTarget, StreamFace } from './stream/StreamRenderer';
 import { bindActions } from './actions';
 import type { Bot } from '../bots/format';
-import { BOT_PERMISSIONS } from '../bots/format';
+import { BOT_PERMISSIONS, voiceFields } from '../bots/format';
 import { maskSecrets } from '../safety/secrets';
 import { RECENT_CAP, assignedSkills, botInstructions, firstMessagePreamble, leadAgents } from '../bots/instructions';
 import type { LeadAgent } from '../bots/instructions';
@@ -119,13 +125,13 @@ import { VoiceCall, microphoneHelp } from '../voice/call';
 import type { CallPhase } from '../voice/call';
 import { obsidianBridge } from '../obsidian/bridge';
 import { inTabArea } from '../obsidian/windows';
-import { ASK_BOT_WAIT_MS, renderCall, spokenPart, spokenRequest, voiceReply } from '../voice/protocol';
+import { ASK_BOT_WAIT_MS, clampSpeed, renderCall, spokenPart, spokenRequest, voiceReply } from '../voice/protocol';
 import { peerSessionName } from '../bots/sessions';
 import { deliveredText, mentionNote, mentionTargets, newExchangeId, parseDelivered, pinnedText, refFor, replyText, resolveTarget, sameParty, sessionLabel, sideThreadNote, threadCallout } from '../bots/botMessages';
 import type { MentionTarget, Party } from '../bots/botMessages';
 import { BotTalkView } from './BotTalkView';
 import { shapeOfTool } from '../bots/work';
-import type { CallLine, CallRecord } from '../voice/protocol';
+import type { BotVoice, CallLine, CallRecord } from '../voice/protocol';
 import { CallIsland } from '../voice/island';
 import { KEY_STORE_CHOICES, connectorBots, connectorProblem, connectorWhere, keyStoreNote, keyStoreOf, keyWhere, perBotName, whoCanUse } from '../connectors/connectors';
 import { macKeychainName } from '../connectors/macKeychain';
@@ -144,7 +150,8 @@ import type { UsageBilling } from '../usage/usage';
 import { botColour, botShape, faceIconSvg } from '../bots/face';
 import { callContext, callLength, callRecapPrompt, cleanRecap, splitCallContext } from '../voice/protocol';
 import type { ReplyAction, ReplyActionContext } from './actions';
-import { cleanQuote, joinQuotes, quoteNote, splitQuotes } from './stream/quotes';
+import { cleanQuote, draftIsEmpty, joinQuoteRows, rowsNote, splitQuoteRows } from './stream/quotes';
+import type { QuoteRow } from './stream/quotes';
 
 /** The newest slice of a stored conversation painted on resume. */
 const REPLAY_CAP = 400;
@@ -156,10 +163,10 @@ const ARCHIVE_READ_CAP = 5000;
 interface SubmitOptions {
   relayed?: boolean;
   phone?: { context: NoteContext | null };
-  /** Parts of answers the message quotes, as the person picked them. */
-  quotes?: string[];
-  /** Set once the quotes are in the text: how many there were, for the bot's hidden note. */
-  quoteCount?: number;
+  /** The rows the message carries: parts of answers or of notes, each with the person's reply (2.0.6-comments). */
+  quotes?: QuoteRow[];
+  /** Set once the rows are in the text: the rows, for the bot's hidden note. */
+  quoteRows?: QuoteRow[];
 }
 
 interface TranscriptEntry {
@@ -172,6 +179,9 @@ interface TranscriptEntry {
   via?: string;
 }
 
+/** Numbers the chats that have no session yet, for the comment box's list. */
+let viewSeq = 0;
+
 /** How long the lead waits for a bot it asked (ask_bot) before leaving it to finish in its own chat. */
 const ASK_OTHER_WAIT_MS = 4 * 60 * 1000;
 
@@ -181,6 +191,12 @@ const REMOTE_CONTROL_BANNER_TEXT =
 /** 14:05, for a line in a bot's conversation note. */
 /** How much of a conversation travels to another AI app when it takes over (1.8.0-test.3). */
 const HANDOVER_CHARS = 40_000;
+
+/** The commands this plugin answers itself (2.0.7), as the slash menu offers them. */
+const PLUGIN_COMMANDS: ReadonlyArray<{ name: string; detail: string }> = [
+  { name: 'goal', detail: 'Set a goal; the bot works until it is reached. Alone: show it' },
+  { name: 'goal clear', detail: 'Clear the goal' },
+];
 
 function hhmm(ms: number): string {
   const d = new Date(ms);
@@ -391,6 +407,9 @@ export class ChatView extends ItemView implements MirrorSource {
   private callFace: BotFace | null = null;
   /** The call at the top of the screen, while one is on (the Call at the top of the screen setting). */
   private island: CallIsland | null = null;
+  /** The island's id for each transcript line, so a corrected line changes in place there too (2.0.6). */
+  private islandIds = new WeakMap<CallLine, string>();
+  private islandSeq = 0;
   /** Set when the tab closes: a call still starting stops there. */
   private closing = false;
   private callTimer: number | null = null;
@@ -647,7 +666,8 @@ export class ChatView extends ItemView implements MirrorSource {
   private sessionCommands: string[] = [];
   private refreshSlashCommands(): void {
     const runtime = this.engine === 'own-key' ? [] : this.sessionCommands.length ? this.sessionCommands : this.plugin.commandsFor(this.provider);
-    this.composer?.setSlashCommands([...runtime, ...this.vaultContext.skills.map((s) => s.name)]);
+    // The plugin's own commands first (2.0.7), with what they do; the runtime's own /goal is this one.
+    this.composer?.setSlashCommands([...PLUGIN_COMMANDS.map((c) => c.name), ...runtime, ...this.vaultContext.skills.map((s) => s.name)], PLUGIN_COMMANDS);
   }
 
   /** The runtime's command list, asked for as soon as its process is up. */
@@ -1023,7 +1043,7 @@ export class ChatView extends ItemView implements MirrorSource {
         simple: this.plugin.settings.simpleMode === true,
       },
       callbacks: {
-        onSubmit: (text, attachments, quotes) => void this.submit(text, attachments, { quotes }),
+        onSubmit: (text, attachments, rows) => void this.submit(text, attachments, { quotes: rows }),
         onStop: () => void this.stop(),
         onModeChange: (mode) => void this.changeMode(mode),
         onModelChange: (model) => void this.changeModel(model),
@@ -1132,14 +1152,12 @@ export class ChatView extends ItemView implements MirrorSource {
         }
         this.session?.answerApproval(toolUseId, choice);
       },
-      onReply: (text) => {
-        // The message as a quote at the top of the box (1.8.0-test.11); the reply is the person's to write.
-        const quote = cleanQuote(splitQuotes(text).body);
-        if (quote) this.composer?.addQuote(quote);
-      },
-      // Select words in an answer: Quote puts them at the top of the box, Reply here sends a reply about them (1.8.0-test.11).
+      /* QUOTE AND REPLY, ONE WAY (2.0.6-comments; Tom, 9 Dec 2026): a message's "Quote and reply", the bar over
+         selected words and the command all add a row to the box with its reply field open; nothing is sent until
+         the person sends. Several rows stack, and they go together. */
+      onReply: (text) => this.quoteAndReply(text),
       onQuote: (quote) => this.composer?.addQuote(quote),
-      onReplyQuote: (quote, words) => void this.submit(words, [], { quotes: [quote] }),
+      onOpenSource: (src) => void this.plugin.comments?.openSource(src),
       botName: () => this.bot?.name ?? null,
       quoteKey: () => this.plugin.commandKey('quote-selection'),
       onQuestionState: (open) => this.composer?.setPlaceholder(open ? 'Type your answer, or ask something else' : null),
@@ -1340,6 +1358,13 @@ export class ChatView extends ItemView implements MirrorSource {
         },
       },
       {
+        /* QUOTE AND REPLY (2.0.6-comments): the answer goes into the box as a row, its reply field open. The same
+           as the bar over selected words and the command; nothing is sent until the person sends. */
+        id: 'quote-reply', icon: 'reply', label: 'Quote and reply', section: 'more',
+        when: (ctx) => ctx.role === 'assistant',
+        run: (ctx) => ctx.view.quoteAndReply(ctx.text),
+      },
+      {
         id: 'insert-at-cursor', icon: 'text-cursor-input', label: 'Insert at cursor', section: 'more',
         when: (ctx) => ctx.role === 'assistant',
         run: (ctx) => ctx.view.insertAtCursor(ctx.text),
@@ -1466,6 +1491,12 @@ export class ChatView extends ItemView implements MirrorSource {
   /** The keys of the person's messages, in order. */
   transcriptKeys(): string[] {
     return this.transcript.filter((t) => t.role === 'user').map((t) => String(t.index));
+  }
+
+  /** A whole message as a row in the box, its reply field open (2.0.6-comments). */
+  quoteAndReply(text: string): void {
+    const quote = cleanQuote(splitQuoteRows(text).body || text);
+    if (quote) this.composer?.addQuote(quote);
   }
 
   /** The keyboard way to quote (the command, 1.8.0-test.11): words selected in an answer go to the top of the box. */
@@ -2317,6 +2348,7 @@ export class ChatView extends ItemView implements MirrorSource {
       this.pins = pinsFromState((state as { pins?: unknown }).pins);
       this.renderPins();
     }
+    this.takeDraft();
     await super.setState(state, result as Parameters<ItemView['setState']>[1]);
     // A pane restored still handed off to Remote Control repaints its history
     // and its banner - READ ONLY - rather than starting a second live writer
@@ -2346,6 +2378,8 @@ export class ChatView extends ItemView implements MirrorSource {
 
   private async teardown(): Promise<void> {
     this.closing = true;
+    this.keepDraft();
+    this.cancelGoalTimers();
     if (this.chipTick !== null) window.clearTimeout(this.chipTick);
     this.chipTick = null;
     this.helperView?.close();
@@ -2681,6 +2715,9 @@ export class ChatView extends ItemView implements MirrorSource {
       for (const call of said?.calls ?? []) this.paintCallCard(call);
       // The CLI's own note that a turn was stopped (Stop, Send now) is not the person's words (1.8.0-test.7).
       const spoken = said && said.rest && !/^\[Request interrupted by user[^\]]*\]$/.test(said.rest.trim()) ? said.rest : null;
+      // The goal's own "Keep going" (2.0.7): a quiet line, as it was live.
+      const continued = entry.spoken !== null ? goalOfContinue(entry.spoken) : null;
+      if (continued !== null) this.stream?.note(goalContinueMessage(goalShort(continued)));
       if (spoken !== null) {
         const key = String(this.turnCounter);
         // The note the message was about goes back to being its chip; the words are the message.
@@ -2694,6 +2731,8 @@ export class ChatView extends ItemView implements MirrorSource {
         this.turnCounter += 1;
       }
       for (const event of entry.events) {
+        // A goal's end line, read back: not shown, not kept (2.0.7).
+        if (event.kind === 'text-final' && event.stream === null) event.text = stripGoalLine(event.text);
         this.events.push(event);
         this.routeSubagent(event);
         if (event.kind === 'text-final' && event.stream === null && isShownReply(event.text)) {
@@ -2999,46 +3038,46 @@ export class ChatView extends ItemView implements MirrorSource {
     /* A MESSAGE ABOUT PART OF AN ANSWER (1.8.0-test.11): the quotes go first as `> ` lines, the person's words under
        them. That is what the chat draws, what the note keeps and what a reload reads back; the bot is also told, in a
        hidden line, that the quote is part of its own answer. */
-    const quoted = opts.quotes?.filter((q) => q.trim()).length ?? 0;
-    if (quoted) {
-      text = joinQuotes(opts.quotes ?? [], text);
-      opts = { ...opts, quotes: [], quoteCount: quoted };
+    const rows = (opts.quotes ?? []).filter((r) => r.quote.trim());
+    if (rows.length) {
+      text = joinQuoteRows(rows, text);
+      opts = { ...opts, quotes: [], quoteRows: rows };
     }
     /* A QUESTION IS WAITING: the words in the box are its answer, here and on a
        phone alike (the card's own answer path reaches the session, or the
        computer). Pictures can't answer a question, so a message with one goes
        as a message. */
-    if (!opts.relayed && !opts.phone && !opts.quoteCount && attachments.length === 0 && text.trim() && this.stream?.answerOpenQuestion(text.trim())) {
+    if (!opts.relayed && !opts.phone && !opts.quoteRows && attachments.length === 0 && text.trim() && this.stream?.answerOpenQuestion(text.trim())) {
       this.composer?.setStreaming(true);
       return;
     }
-    /* /goal <words> sets the session's goal, /goal alone clears it (1.8.0-test.3). It stays in the plugin: the AI is
-       told the goal with the next message, not the command. */
-    const goalCmd = !opts.relayed && !opts.quoteCount && attachments.length === 0 ? goalCommand(text) : null;
+    /* /goal AS IN CLAUDE CODE (2.0.7, feedback 9 Dec 2026): `/goal <words>` sets or replaces the goal and starts the
+       work, `/goal clear` (stop, off…) clears it at once, `/goal` alone shows it. The person's, at any time. */
+    const goalCmd = !opts.relayed && !opts.quoteRows && attachments.length === 0 ? goalCommand(text) : null;
     if (goalCmd) {
-      this.composer?.setStreaming(false);
-      const key = this.goalKey;
-      const existing = key ? this.plugin.bots.goal(key) : null;
-      /* SET ONCE, THEN THE BOT'S (1.8.0-test.7, feedback): a goal that is set is
-         changed or cleared by the bot when the person asks it, never by typing
-         /goal again. */
-      if (existing) {
-        const who = this.bot?.name ?? 'the AI';
-        new Notice(`This session already has a goal. Ask ${who} to change or clear it.`);
-        return;
-      }
-      if (!goalCmd.goal) {
-        new Notice('Write the goal after /goal, for example: "/goal a shed plan I can build from".');
-        return;
-      }
+      this.composer?.setStreaming(this.isBusy);
       this.composer?.setText('');
-      if (!(await this.setGoal(goalCmd.goal))) return;
-      /* AND THE WORK STARTS (1.8.0-test.7, feedback): the goal goes to the AI as the
-         person's own message, which the chat shows as theirs. */
-      this.goalOwed = null;
-      await this.nameFromFirstMessage(goalCmd.goal, opts);
-      await this.submitTurn(goalStartMessage(goalCmd.goal), [], opts);
+      if (goalCmd.kind === 'show') {
+        this.showGoal();
+        return;
+      }
+      if (goalCmd.kind === 'clear') {
+        const was = this.currentGoal();
+        if (!was) {
+          new Notice('No goal set.');
+          return;
+        }
+        await this.setGoal(null);
+        this.stream?.note(`Goal cleared: ${goalShort(was)}`);
+        return;
+      }
+      await this.startGoalWork(goalCmd.goal, opts);
       return;
+    }
+    /* The person writes: a paused goal works again, and its count of automatic continues starts over (2.0.7). */
+    if (!opts.relayed && this.goalRun) {
+      this.goalRun = personWrote(this.goalRun);
+      this.paintGoal();
     }
     // On the phone, the paired computer answers: the message goes there, and its chat comes back here.
     if (this.mirror && !opts.relayed) return this.submitToComputer(text, attachments);
@@ -3149,7 +3188,7 @@ export class ChatView extends ItemView implements MirrorSource {
       outgoing = `${outgoing}\n\n${wrapHidden(sideThreadNote(this.sideThreads))}`;
       this.sideThreads = [];
     }
-    if (opts.quoteCount) outgoing = `${outgoing}\n\n${wrapHidden(quoteNote(opts.quoteCount, this.bot?.name ?? null))}`;
+    if (opts.quoteRows?.length) outgoing = `${outgoing}\n\n${wrapHidden(rowsNote(opts.quoteRows, this.bot?.name ?? null))}`;
     // Calls since the last message go along with this one: the bot learns of them, and a replay draws them here.
     if (this.botId) {
       const calls = this.plugin.bots.callsFor(this.botId);
@@ -3381,6 +3420,8 @@ export class ChatView extends ItemView implements MirrorSource {
   private stopRequested = false;
 
   private async stop(): Promise<void> {
+    // Stop and Esc pause a goal at work (2.0.7): no automatic continue after this turn; the bar offers Resume.
+    if (this.isBusy || this.goalTimer !== null) this.pauseGoalOnStop();
     if (this.isBusy) {
       this.stopRequested = true;
       this.stream?.markStopRequested();
@@ -3565,42 +3606,231 @@ export class ChatView extends ItemView implements MirrorSource {
   /** What the AI hears with the next message after the goal changed. */
   private goalOwed: string | null = null;
   private goalEl: HTMLElement | null = null;
+  /** The goal at work in this chat (2.0.7): working, paused or reached, and the automatic continues it used. */
+  private goalRun: GoalRun | null = null;
+  /** A goal set before a plain chat has a session id to keep it under: held here, saved once it has one. */
+  private goalUnsaved: string | null = null;
+  /** What this turn's last line said about the goal. */
+  private goalVerdict: GoalVerdict | null = null;
+  /** The automatic continue, due shortly after a turn's end. */
+  private goalTimer: number | null = null;
+  /** "Reached" shows for a moment, then the goal clears itself. */
+  private goalReachedTimer: number | null = null;
 
   /** The key the goal is kept under: the bot, `<bot>#<session>`, or this chat's own session id for a plain chat. */
   private get goalKey(): string | null {
     return this.activityKey ?? (this.store.state.sessionId ? `chat:${this.store.state.sessionId}` : null);
   }
 
-  /** Set or clear the session's goal: pinned on top in gold, kept with the session, told to the AI with the next message. */
-  async setGoal(goal: string | null): Promise<boolean> {
+  /** The goal as it stands: kept with the session, or (a plain chat before its first answer) held here. */
+  private currentGoal(): string | null {
     const key = this.goalKey;
-    if (!key) {
-      new Notice('Send a first message, then set the goal of this conversation.');
-      return false;
-    }
-    await this.plugin.bots.setGoal(key, goal);
-    this.goalOwed = wrapHidden(goal ? `The person set the goal of this session: "${goal}". Keep to it and say when the work is done.` : 'The person cleared the goal of this session.');
+    return key ? this.plugin.bots.goal(key) : this.goalUnsaved;
+  }
+
+  /** The run of the goal that is set. A goal found set with no run here (the chat was just opened) waits: nothing runs yet. */
+  private syncGoalRun(): GoalRun | null {
+    const goal = this.currentGoal();
+    if (!goal) this.goalRun = null;
+    else if (!this.goalRun || this.goalRun.goal !== goal) this.goalRun = openedGoal(goal);
+    return this.goalRun;
+  }
+
+  private cancelGoalTimers(): void {
+    if (this.goalTimer !== null) window.clearTimeout(this.goalTimer);
+    if (this.goalReachedTimer !== null) window.clearTimeout(this.goalReachedTimer);
+    this.goalTimer = null;
+    this.goalReachedTimer = null;
+  }
+
+  /** Set, replace or clear the session's goal (the person's: /goal, the bar, its dialog). The AI is told with the next message. */
+  async setGoal(goal: string | null): Promise<boolean> {
+    this.cancelGoalTimers();
+    const key = this.goalKey;
+    if (key) await this.plugin.bots.setGoal(key, goal);
+    else this.goalUnsaved = goal;
+    this.goalRun = goal ? startGoal(goal) : null;
+    this.goalOwed = wrapHidden(goal ? goalSetNote(goal) : 'The person cleared the goal of this session. Stop working toward it, and leave out the goal line from now on.');
     this.paintGoal();
     return true;
   }
 
-  /** The bot's set_session_goal tool: the goal changed or cleared because the person asked; the result is what it is now. */
+  /** `/goal <words>` (or Save in the goal's dialog): the goal set or replaced, and the work starts on it at once, as the person's message. */
+  private async startGoalWork(goal: string, opts: SubmitOptions = {}): Promise<void> {
+    await this.setGoal(goal);
+    await this.nameFromFirstMessage(goal, opts);
+    await this.submitTurn(goalStartMessage(goal), [], opts);
+  }
+
+  /** `/goal` alone: the goal and where it stands, in full in its dialog; a hint when there is none. */
+  private showGoal(): void {
+    const run = this.syncGoalRun();
+    if (!run) {
+      const key = this.goalKey;
+      new Notice(goalStatusText(null, key ? this.plugin.bots.lastGoalReached(key) : null), 8000);
+      return;
+    }
+    this.openGoalModal(false);
+  }
+
+  private openGoalModal(edit: boolean): void {
+    const run = this.syncGoalRun();
+    if (!run) return;
+    const detail = goalStateDetail(run);
+    const next = run.phase === 'working' && run.note ? ` Next: ${run.note}` : '';
+    new GoalModal(this.app, {
+      goal: run.goal,
+      status: `${[goalStateLabel(run), detail].filter(Boolean).join(' · ')}${next}`,
+      edit,
+      onSave: (goal) => void this.startGoalWork(goal),
+      onClear: () => void this.clearGoalByPerson(),
+      onResume: run.phase === 'paused' ? () => this.resumeGoalWork() : null,
+    }).open();
+  }
+
+  /** The bar's ✕, the dialog's Clear goal: as /goal clear. */
+  private async clearGoalByPerson(): Promise<void> {
+    const was = this.currentGoal();
+    if (!was) return;
+    await this.setGoal(null);
+    this.stream?.note(`Goal cleared: ${goalShort(was)}`);
+  }
+
+  /** The bar's Resume: a paused goal works again, with a fresh count, and goes on now when nothing runs. */
+  private resumeGoalWork(): void {
+    const run = this.syncGoalRun();
+    if (!run || run.phase !== 'paused') return;
+    this.goalRun = resumeGoal(run);
+    this.paintGoal();
+    this.scheduleGoalContinue(0);
+  }
+
+  /** The bot's set_session_goal tool: the goal changed or cleared; the result is what it is now. */
   private async setGoalByBot(goal: string | null): Promise<string> {
     const key = this.goalKey;
-    if (!key) return 'Nothing changed: this conversation has no session yet.';
+    if (!key) return 'This chat has no session to keep a goal for yet.';
+    this.cancelGoalTimers();
     await this.plugin.bots.setGoal(key, goal);
+    this.goalRun = goal ? (this.goalRun?.goal === goal ? this.goalRun : startGoal(goal)) : null;
     this.paintGoal();
     return goal ? `The goal of this session is now: ${goal}` : 'The goal of this session is cleared.';
   }
 
-  /** The goal bar on top of the session, and the gold mark in the tab's header. */
+  /** The person pressed Stop or Esc: a goal at work pauses (the bar offers Resume). */
+  private pauseGoalOnStop(): void {
+    if (this.goalRun?.phase !== 'working') return;
+    if (this.goalTimer !== null) window.clearTimeout(this.goalTimer);
+    this.goalTimer = null;
+    this.goalRun = pauseGoal(this.goalRun, 'stopped');
+    this.paintGoal();
+  }
+
+  /** An answer is complete: its goal line is read and leaves the shown text (2.0.7). */
+  private readGoalVerdict(event: ChatEvent): void {
+    if (event.kind !== 'text-final' || event.stream !== null) return;
+    const read = readGoalLine(event.text);
+    if (!read.verdict) return;
+    this.goalVerdict = read.verdict;
+    event.text = read.text;
+  }
+
+  /** A turn ended (2.0.7): the goal is reached, paused, or the work goes on by itself. */
+  private goalAfterTurn(event: ChatEvent): void {
+    if (event.stream !== null || this.mirror) return;
+    if (event.kind !== 'turn-end' && event.kind !== 'aborted' && event.kind !== 'error') return;
+    const verdict = this.goalVerdict;
+    this.goalVerdict = null;
+    this.syncGoalRun();
+    const { run, step } = afterTurn(this.goalRun, {
+      verdict,
+      error: event.kind === 'error' || (event.kind === 'turn-end' && event.isError),
+      stopped: event.kind === 'aborted',
+    });
+    this.goalRun = run;
+    if (step.do === 'reached') this.goalReached(step.why);
+    else if (step.do === 'continue') this.scheduleGoalContinue();
+    this.paintGoal();
+  }
+
+  /** The automatic continue, shortly after the turn's end: a message the person sent meanwhile goes first. */
+  private scheduleGoalContinue(delay = GOAL_CONTINUE_DELAY_MS): void {
+    if (this.goalTimer !== null) window.clearTimeout(this.goalTimer);
+    this.goalTimer = window.setTimeout(() => {
+      this.goalTimer = null;
+      const { run, send } = continueNow(this.goalRun, {
+        busy: this.isBusy || this.composer?.isStreaming === true,
+        needsPerson: this.stream?.hasOpenQuestion() === true || this.stream?.hasPendingApproval() === true,
+        personWaiting: this.heldTurns.length > 0,
+      });
+      this.goalRun = run;
+      this.paintGoal();
+      if (send && run) void this.sendGoalContinue(run);
+    }, delay);
+  }
+
+  /** "Keep going toward the goal": the plugin's own turn, a quiet line in the chat, never the person's words. */
+  private async sendGoalContinue(run: GoalRun): Promise<void> {
+    const line = `${goalContinueMessage(goalShort(run.goal))} (${run.continues} of ${run.cap})`;
+    const prompt = this.takeHandover(wrapHidden(goalContinuePrompt(run.goal)));
+    const index = this.turnCounter;
+    const turn: ChatEvent = { kind: 'user-turn', text: line, quiet: true, contextNote: null, contextPath: null, images: [], contexts: [], key: String(index), stream: null };
+    if (this.engine === 'own-key') {
+      this.turnCounter += 1;
+      this.store.apply(turn);
+      const next = this.ownKeyChain.then(() => {
+        return this.runOwnKeyTurnNow(prompt);
+      });
+      this.ownKeyChain = next.catch(() => undefined);
+      await next;
+      return;
+    }
+    const session = this.ensureSession();
+    if (!session) {
+      this.goalRun = pauseGoal(run, 'error');
+      this.paintGoal();
+      return;
+    }
+    this.turnCounter += 1;
+    this.store.apply(turn);
+    session.send(prompt, [], { key: String(index) });
+    this.scrollToBottom();
+  }
+
+  /** Reached: "Reached" with the why for a moment, a line in the chat, then the goal clears itself (kept as the last goal reached). */
+  private goalReached(why: string): void {
+    const run = this.goalRun;
+    if (!run) return;
+    if (this.goalTimer !== null) window.clearTimeout(this.goalTimer);
+    this.goalTimer = null;
+    this.stream?.note(why ? `Goal reached: ${why}` : 'Goal reached');
+    if (this.goalReachedTimer !== null) window.clearTimeout(this.goalReachedTimer);
+    this.goalReachedTimer = window.setTimeout(() => {
+      this.goalReachedTimer = null;
+      if (this.goalRun?.phase !== 'reached' || this.goalRun.goal !== run.goal) return;
+      const key = this.goalKey;
+      if (key) void this.plugin.bots.goalReached(key, why);
+      else this.goalUnsaved = null;
+      this.goalRun = null;
+      this.goalOwed = wrapHidden('The goal of this session was reached and is cleared. Leave out the goal line from now on.');
+      // On record in the conversation note too, after the answer that reached it.
+      const bot = this.bot;
+      const nested = this.nested;
+      const provider = this.engine === 'own-key' ? 'own-key' : this.provider;
+      const entry = `> Goal reached: ${goalShort(run.goal, 200)}${why ? ` (${why})` : ''} · ${hhmm(Date.now())}\n`;
+      if (bot && nested) void this.plugin.bots.appendNestedLine(bot, nested, entry, provider);
+      else if (bot && !this.nestedId) void this.plugin.bots.appendBlock(bot, entry, Date.now(), provider);
+      this.paintGoal();
+    }, GOAL_REACHED_MS);
+  }
+
+  /** The goal bar on top of the session (its text, its state, edit and ✕), and the gold mark in the tab's header. */
   private paintGoal(): void {
     // The session's key may be known now: its Running row with it (restored after a reload).
     this.renderRunning();
-    const key = this.goalKey;
-    const goal = key ? this.plugin.bots.goal(key) : null;
+    const run = this.syncGoalRun();
+    const goal = run?.goal ?? null;
     const root = this.contentEl.querySelector<HTMLElement>('.aic-root') ?? this.contentEl;
-    if (!goal) {
+    if (!run || !goal) {
       this.goalEl?.remove();
       this.goalEl = null;
     } else {
@@ -3613,13 +3843,34 @@ export class ChatView extends ItemView implements MirrorSource {
       }
       const el = this.goalEl;
       el.empty();
-      setIcon(el.createSpan({ cls: 'aic-goal__icon' }), 'target');
-      /* Two lines, then "…"; a click opens the whole goal to read (1.8.0-test.7).
-         It is not edited here: the bot changes or clears it when asked. */
-      const text = el.createEl('button', { cls: 'aic-goal__text', type: 'button', text: goal });
+      el.toggleClass('is-paused', run.phase === 'paused');
+      el.toggleClass('is-reached', run.phase === 'reached');
+      setIcon(el.createSpan({ cls: 'aic-goal__icon' }), run.phase === 'reached' ? 'check' : 'target');
+      const body = el.createDiv({ cls: 'aic-goal__body' });
+      // Two lines, then "…"; a click opens the whole goal, with where it stands (1.8.0-test.7).
+      const text = body.createEl('button', { cls: 'aic-goal__text', type: 'button', text: goal });
       text.setAttr('aria-label', `Goal: ${goal}. Read it in full`);
       setTooltip(text, 'The goal of this session. Click to read it in full.');
-      text.addEventListener('click', () => new GoalModal(this.app, goal, this.bot?.name ?? null).open());
+      text.addEventListener('click', () => this.openGoalModal(false));
+      const detail = goalStateDetail(run);
+      if (detail) body.createDiv({ cls: 'aic-goal__detail', text: detail });
+      const state = el.createSpan({ cls: 'aic-goal__state', text: goalStateLabel(run) });
+      if (run.phase === 'working' && run.note) setTooltip(state, `Next: ${run.note}`);
+      state.setAttr('aria-live', 'polite');
+      if (run.phase === 'paused') {
+        const resume = el.createEl('button', { cls: 'ik-btn ik-btn--sm aic-goal__resume', type: 'button', text: 'Resume' });
+        resume.addEventListener('click', () => this.resumeGoalWork());
+      }
+      if (run.phase !== 'reached') {
+        const edit = el.createEl('button', { cls: 'clickable-icon aic-goal__edit', type: 'button', attr: { 'aria-label': 'Edit the goal' } });
+        setIcon(edit, 'pencil');
+        setTooltip(edit, 'Edit the goal');
+        edit.addEventListener('click', () => this.openGoalModal(true));
+      }
+      const clear = el.createEl('button', { cls: 'clickable-icon aic-goal__clear', type: 'button', attr: { 'aria-label': 'Clear the goal' } });
+      setIcon(clear, 'x');
+      setTooltip(clear, 'Clear the goal (/goal clear)');
+      clear.addEventListener('click', () => void this.clearGoalByPerson());
     }
     if (this.tabHead) {
       this.tabHead.el.querySelector('.aic-tabhead__goal')?.remove();
@@ -3641,6 +3892,8 @@ export class ChatView extends ItemView implements MirrorSource {
       this.onMirrorEvent(event);
       return;
     }
+    // The goal's end line is read and leaves the answer before anything shows or keeps it (2.0.7).
+    this.readGoalVerdict(event);
     this.guardHelperClaims(event);
     this.events.push(event);
     for (const fn of [...this.mirrorListeners]) fn();
@@ -3726,6 +3979,12 @@ export class ChatView extends ItemView implements MirrorSource {
     if (event.kind === 'user-turn') this.startTicking();
     if (event.kind === 'aborted' || event.kind === 'error') this.stopTicking();
     if (event.kind === 'turn-end') this.stopTicking();
+    // A goal set before this plain chat had a session id is kept with it now (2.0.7).
+    if (event.kind === 'session' && this.goalUnsaved && this.goalKey) {
+      const goal = this.goalUnsaved;
+      this.goalUnsaved = null;
+      void this.plugin.bots.setGoal(this.goalKey, goal);
+    }
     if (event.kind === 'session' && event.sessionId && !this.sessionIds.includes(event.sessionId)) {
       this.sessionIds.push(event.sessionId);
     }
@@ -3748,6 +4007,7 @@ export class ChatView extends ItemView implements MirrorSource {
       void this.archive();
     }
     this.trackBot(event);
+    this.goalAfterTurn(event);
     this.maybeRelease(event);
     this.statusline?.render(this.store.state);
     // A message just sent: the view goes to it, wherever it was scrolled.
@@ -4573,6 +4833,7 @@ export class ChatView extends ItemView implements MirrorSource {
 
   /** What a pane on the phone does with an event from the computer: draw it, nothing else. */
   private onMirrorEvent(event: ChatEvent): void {
+    if (event.kind === 'text-final' && event.stream === null) event.text = stripGoalLine(event.text);
     this.events.push(event);
     this.routeSubagent(event);
     if (event.kind === 'text-final' && event.stream === null && isShownReply(event.text)) {
@@ -4827,16 +5088,69 @@ export class ChatView extends ItemView implements MirrorSource {
     this.plugin.bots.setOnCall(bot.id, true);
     this.renderCallBar();
     if (this.plugin.settings.callIsland && Platform.isDesktopApp) {
+      const state = voice.state;
+      this.islandIds = new WeakMap();
       this.island = CallIsland.open({
         botName: bot.name,
         faceSvg: faceIconSvg(bot.name, bot.face, bot.color, bot.eyes, bot.lead),
         colour: botColour(bot.name, bot.color, botShape(bot.name, bot.face, bot.lead), bot.lead),
+        place: state.islandPlace,
+        transcriptOpen: state.islandTranscript,
+        voices: state.voices.map((v) => ({ id: v.id, name: v.traits ? `${v.name} · ${v.traits}` : v.name })),
+        voiceId: botVoice.id,
+        speed: clampSpeed(botVoice.speed),
         onMute: () => this.toggleCallMute(),
         onHangUp: () => this.call?.hangUp(),
+        onVoice: (id) => void this.changeCallVoice({ id }),
+        onSpeed: (speed) => void this.changeCallVoice({ speed }),
+        onPlace: (place) => {
+          state.islandPlace = place;
+          void voice.save().catch(() => undefined);
+        },
+        onTranscript: (open) => {
+          state.islandTranscript = open;
+          void voice.save().catch(() => undefined);
+        },
       });
+      this.island?.voiceState(botVoice.id, clampSpeed(botVoice.speed), `Saved to ${bot.name}'s voice; it changes in this call.`);
     }
     this.paintCallButton();
     await call.connect();
+  }
+
+  /**
+   * A NEW VOICE OR SPEED FROM THE ISLAND (2.0.6). Saved to the bot's voice on
+   * its note (`voice_id`, `voice`, `voice_speed`, as its settings page does),
+   * then the call switches to it at once: a fresh address for the call, and
+   * the call moves over when the voice has finished its sentence. When no
+   * address can be had, the choice is kept for the next call and the island
+   * says so.
+   */
+  private async changeCallVoice(change: { id?: string; speed?: number }): Promise<void> {
+    const bot = this.bot;
+    const call = this.call;
+    const voice = this.plugin.voice;
+    if (!bot || !call) return;
+    const now = call.voice;
+    const id = change.id ?? now.id;
+    const next: BotVoice = { id, name: voice.voiceName(id), speed: clampSpeed(change.speed ?? now.speed), language: now.language };
+    if (next.id === now.id && next.speed === now.speed) return;
+    this.island?.voiceState(next.id, next.speed, 'Switching voice…');
+    try {
+      await this.plugin.bots.update(bot, voiceFields(next));
+    } catch (error) {
+      new Notice(`Could not save the voice: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    let url: string;
+    try {
+      url = await voice.signedUrl();
+    } catch {
+      this.island?.voiceState(next.id, next.speed, 'Saved. It changes from the next call.');
+      return;
+    }
+    if (this.call !== call) return;
+    call.switchVoice(next, url);
+    this.island?.voiceState(next.id, next.speed, `Saved to ${bot.name}'s voice; it changes in this call.`);
   }
 
   /** A request the voice passed on: sent here like a typed one, answered back to be spoken. */
@@ -4937,11 +5251,11 @@ export class ChatView extends ItemView implements MirrorSource {
     if (phase) this.callPhase = phase;
     const bar = this.callBar;
     if (!bar) return;
-    const words: Record<CallPhase, string> = { connecting: 'Connecting…', listening: 'Listening', thinking: 'Working on it', speaking: 'Speaking', ended: 'Call ended' };
+    const words: Record<CallPhase, string> = { connecting: 'Connecting…', listening: 'Listening', thinking: 'Working on it', speaking: 'Speaking', switching: 'Switching voice…', ended: 'Call ended' };
     const time = bar.getAttr('data-time');
     bar.querySelector('.aic-call-bar__status')?.setText(time ? `${words[this.callPhase]} · ${time}` : words[this.callPhase]);
     this.island?.phase(this.callPhase, time ?? '', this.call?.isMuted ?? false);
-    const face: Record<CallPhase, FaceState> = { connecting: 'rest', listening: 'idle', thinking: 'think', speaking: 'work', ended: 'rest' };
+    const face: Record<CallPhase, FaceState> = { connecting: 'rest', listening: 'idle', thinking: 'think', speaking: 'work', switching: 'think', ended: 'rest' };
     this.callFace?.setState(face[this.callPhase]);
   }
 
@@ -4950,6 +5264,16 @@ export class ChatView extends ItemView implements MirrorSource {
 
   /** A final line: its own row (the draft of that side goes), or, when it was corrected, its row repainted. */
   private paintCallLine(line: CallLine): void {
+    // The island's transcript gets the same lines, from the same events (2.0.6).
+    if (this.island) {
+      let id = this.islandIds.get(line);
+      if (!id) {
+        id = `l${++this.islandSeq}`;
+        this.islandIds.set(line, id);
+        this.island.drop(`d-${line.who}`);
+      }
+      this.island.line(id, line.who, line.text, false);
+    }
     const list = this.callBar?.querySelector<HTMLElement>('.aic-call-live__list');
     if (!list) return;
     const known = this.callLines.get(line);
@@ -4966,6 +5290,8 @@ export class ChatView extends ItemView implements MirrorSource {
 
   /** Words still being spoken: one lighter row per side at the end, replaced by the final line. */
   private paintCallDraft(who: CallLine['who'], text: string | null): void {
+    if (text === null) this.island?.drop(`d-${who}`);
+    else this.island?.line(`d-${who}`, who, text, true);
     const list = this.callBar?.querySelector<HTMLElement>('.aic-call-live__list');
     if (!list) return;
     let row = list.querySelector<HTMLElement>(`.aic-call-live__row.is-draft[data-who="${who}"]`);
@@ -5130,6 +5456,48 @@ export class ChatView extends ItemView implements MirrorSource {
     // The view's own title row, which reads getDisplayText only when it is drawn.
     (this as unknown as { titleEl?: HTMLElement }).titleEl?.setText(this.getDisplayText());
     this.paintTabHead();
+  }
+
+  /* THE BOX'S DRAFT GOES WITH ITS SESSION (2.0.6-comments): its words and its quote rows, with their replies, are
+     kept by the plugin when this view ends (its tab shows another session, or closes), and given back when a view
+     opens on the same session. A tab in the background keeps its box as it is. */
+  private get draftKey(): string | null {
+    return this.heldBotId ?? this.hostKey;
+  }
+
+  private keepDraft(): void {
+    const key = this.draftKey;
+    const d = this.composer?.draft();
+    if (!key || !d) return;
+    if (draftIsEmpty(d)) this.plugin.drafts.delete(key);
+    else this.plugin.drafts.set(key, d);
+  }
+
+  private takeDraft(): void {
+    const key = this.draftKey;
+    const d = key ? this.plugin.drafts.get(key) : undefined;
+    if (!key || !d || !this.composer) return;
+    this.plugin.drafts.delete(key);
+    this.composer.restoreDraft(d);
+  }
+
+  /* COMMENTS ON OPEN CONTENT (2.0.6-comments). A comment the person sends from a note or a canvas goes like a typed
+     message, through the same send: while a turn runs it is queued for the next one, as a typed message is. */
+  /** Who this chat is, for the comment box's "To:" list; null when it cannot take a comment (a phone's mirror). */
+  get commentKey(): string | null {
+    return this.draftKey ?? (this.commentSeq ??= `view:${++viewSeq}`);
+  }
+
+  private commentSeq: string | null = null;
+
+  /** Send these rows now (or queued behind the running turn), with no other words. */
+  async sendComment(rows: QuoteRow[]): Promise<void> {
+    await this.submit('', [], { quotes: rows });
+  }
+
+  /** Put a row, its reply written, into this chat's box to be sent with others. */
+  addCommentRow(row: QuoteRow): void {
+    this.composer?.addQuote(row, { open: false });
   }
 
   /** Words typed into the composer, ready to send or edit (a request handed over by the Bots tab). */

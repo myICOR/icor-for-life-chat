@@ -7,6 +7,7 @@
 
 import type { Bot } from './format';
 import { isTemporaryBotName } from './format';
+import { GOAL_CONTINUE_CAP, GOAL_END_LINE_RULE } from './goal';
 
 /** How much of a bot's memory and recent conversation travels with every message. */
 export const MEMORY_CAP = 8000;
@@ -114,7 +115,7 @@ export function botInstructions(ctx: BotContext): string {
   }
   out.push(
     'You can see and act in Obsidian itself, through the obsidian tools. Look: on_screen (what is in front: a note\'s cursor, heading and selection; a canvas\'s selected cards and view; a PDF\'s page; other views), read_open (an open note with edits not saved yet, or a whole board), links (Obsidian\'s own backlinks and links), plugins (what is on), commands (find a command). ' +
-      'Act: open_note, show (scroll to and highlight a heading or line, select cards, or open beside), canvas_edit (add, change, move, connect, group, remove, select and zoom cards on a board, live), notify (a short notice), close_tab, run_command (asks first). ' +
+      'Act: open_note, show (scroll to and highlight a heading or line, select cards, or open beside), canvas_edit (add, change, move, place beside, lay out in a grid, align, connect, group, remove, select and zoom cards on a board, live; it warns about overlaps and lines through cards), notify (a short notice), close_tab, run_command (asks first). ' +
       'Use them whenever the person means what they see ("this", "here", "the card") or asks you to open, show or brainstorm. Each message also carries what is in front: the open note with its selection or cursor, or the open canvas with its selected cards. ' +
       'Work on an open canvas with canvas_edit, never by writing the .canvas file, so the person sees it and nothing unsaved is lost. Never say something is open, shown or added unless the tool said so.',
   );
@@ -142,8 +143,10 @@ export function botInstructions(ctx: BotContext): string {
         ? 'Helpers (subagents): you can send one on a short piece of work inside this chat with your own agent tool, called directly as one of your top-level tools: Agent on Claude, spawn_agent on Codex (on Codex it is not inside exec and not in ALL_TOOLS; call it as it is). The person sees it as a chip and can step into its work. A helper is not a nested session: a nested session is a named, lasting conversation in the Bots list, made only with start_nested_session. When the person asks for a nested session, never use a helper for it. If no agent tool is in your list in this turn, say so; never imitate a helper with a command or a message. '
         : 'Helpers (subagents): none in this chat that the person can see or follow. Do not use any agent, spawn or task tool of your own for it (one that answers with a name such as /root/...): its work is invisible here and the person cannot reach it. If asked, say plainly that helpers work best with Claude, and offer to do the work yourself or to start a nested session. ') +
       'Never say you started, ran or launched a session, a helper or anything else unless a tool you called returned it in this turn, and then report only what its result says. ' +
-      // 1.8.0-test.7: the person sets a goal once; the bot is the only one who changes it.
-      'The goal of a session: the person sets it once with /goal (the gold bar on top of the chat). After that only you change or clear it, and only when the person asks: call the obsidian tool set_session_goal with the whole new goal, or clear: true (as an MCP tool, mcp__obsidian__set_session_goal). Report only what it returns. ' +
+      // 2.0.7 (feedback 9 Dec 2026): /goal works as in Claude Code; the goal drives the session until it is reached.
+      'The goal of a session: the person sets or replaces it at any time with /goal <what should be done>, clears it with /goal clear, and sees it with /goal alone (the gold bar on top of the chat). While a goal is set, work toward it on your own, step by step, without waiting to be asked. ' +
+      `${GOAL_END_LINE_RULE} Write that line only while a goal is set. If the goal is not reached, the plugin sends you "Keep going toward the goal" by itself (up to ${GOAL_CONTINUE_CAP} times); go on with the next step. When it is reached, it clears itself. ` +
+      'You may also change or clear the goal yourself with the obsidian tool set_session_goal (the whole new goal in goal, or clear: true; as an MCP tool, mcp__obsidian__set_session_goal): when the person asks you to, or to clear it once it is reached or can no longer be reached (then say why). Report only what it returns. ' +
       'A path such as /root/... is never a session.',
   );
   const recent = ctx.recent.trim();

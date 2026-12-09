@@ -12,7 +12,7 @@ import { goalFromTool } from '../../bots/sessions';
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
 import * as z from 'zod/mini';
 import type { ObsidianBridge } from '../types';
-import type { CanvasAction } from '../../obsidian/canvasData';
+import { toCanvasActions } from '../../obsidian/canvasData';
 
 export const OBSIDIAN_SERVER = 'obsidian';
 const name = (t: string) => `mcp__${OBSIDIAN_SERVER}__${t}`;
@@ -24,15 +24,25 @@ export const MESSAGE_BOT_TOOL = name('message_bot');
 export const ADD_CONNECTOR_TOOL = name('add_connector');
 /** Every bot's way to ask for an API key (1.8.0-test.34, ICOR-81): it only shows the person a box, so it is allowed without asking. */
 export const ADD_KEY_TOOL = name('add_key');
-/** The session's goal, changed or cleared when the person asks (1.8.0-test.7): only this session's own goal, so allowed without asking. */
+/** The session's goal, changed or cleared by the bot (2.0.7: also once it is reached): only this session's own goal, so allowed without asking. */
 export const SET_GOAL_TOOL = name('set_session_goal');
 
 const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
 // Loaded with the session, not found through a tool search first: the first open in a call took 20 s that way (0.23.1).
 const now = { alwaysLoad: true };
 
+const side = z.optional(z.enum(['top', 'right', 'bottom', 'left']));
+const place = z.object({
+  right_of: z.optional(z.string()),
+  left_of: z.optional(z.string()),
+  below: z.optional(z.string()),
+  above: z.optional(z.string()),
+  gap: z.optional(z.number()),
+  align: z.optional(z.enum(['start', 'center', 'end'])),
+});
+
 const action = z.object({
-  op: z.enum(['add_text', 'add_note', 'add_link', 'update_text', 'color', 'move', 'connect', 'group', 'remove', 'select', 'zoom']),
+  op: z.enum(['add_text', 'add_note', 'add_link', 'update_text', 'color', 'move', 'connect', 'group', 'grid', 'align', 'remove', 'select', 'zoom']),
   text: z.optional(z.string()),
   path: z.optional(z.string()),
   url: z.optional(z.string()),
@@ -42,67 +52,22 @@ const action = z.object({
   to: z.optional(z.string()),
   label: z.optional(z.string()),
   near: z.optional(z.string()),
+  place: z.optional(place),
   color: z.optional(z.string()),
   x: z.optional(z.number()),
   y: z.optional(z.number()),
   width: z.optional(z.number()),
   height: z.optional(z.number()),
+  fromSide: side,
+  toSide: side,
+  columns: z.optional(z.number()),
+  gap: z.optional(z.number()),
+  align: z.optional(z.enum(['top', 'center', 'bottom'])),
+  axis: z.optional(z.enum(['x', 'y'])),
 });
 
-type RawAction = z.infer<typeof action>;
-
-/** The loose tool input as the typed actions, or a sentence saying which one is missing what. */
-export function toCanvasActions(raw: readonly RawAction[]): CanvasAction[] | string {
-  const out: CanvasAction[] = [];
-  for (const [i, a] of raw.entries()) {
-    const need = (what: string) => `Action ${i + 1} (${a.op}) needs ${what}.`;
-    switch (a.op) {
-      case 'add_text':
-        if (!a.text) return need('text');
-        out.push({ op: 'add_text', text: a.text, near: a.near, color: a.color });
-        break;
-      case 'add_note':
-        if (!a.path) return need('path');
-        out.push({ op: 'add_note', path: a.path, near: a.near, color: a.color });
-        break;
-      case 'add_link':
-        if (!a.url) return need('url');
-        out.push({ op: 'add_link', url: a.url, near: a.near, color: a.color });
-        break;
-      case 'update_text':
-        if (!a.id || a.text === undefined) return need('id and text');
-        out.push({ op: 'update_text', id: a.id, text: a.text });
-        break;
-      case 'color':
-        if (!a.ids?.length || !a.color) return need('ids and color');
-        out.push({ op: 'color', ids: a.ids, color: a.color });
-        break;
-      case 'move':
-        if (!a.id || a.x === undefined || a.y === undefined) return need('id, x and y');
-        out.push({ op: 'move', id: a.id, x: a.x, y: a.y, width: a.width, height: a.height });
-        break;
-      case 'connect':
-        if (!a.from || !a.to) return need('from and to');
-        out.push({ op: 'connect', from: a.from, to: a.to, label: a.label });
-        break;
-      case 'group':
-        if (!a.ids?.length) return need('ids');
-        out.push({ op: 'group', ids: a.ids, label: a.label });
-        break;
-      case 'remove':
-        if (!a.ids?.length) return need('ids');
-        out.push({ op: 'remove', ids: a.ids });
-        break;
-      case 'select':
-        out.push({ op: 'select', ids: a.ids ?? [] });
-        break;
-      case 'zoom':
-        out.push({ op: 'zoom', ids: a.ids });
-        break;
-    }
-  }
-  return out;
-}
+/** The loose tool input as the typed actions (in canvasData.ts since 2.0.7, so the tests reach it without the SDK). */
+export { toCanvasActions };
 
 export function obsidianServer(bridge: ObsidianBridge): ReturnType<typeof createSdkMcpServer> {
   const messageBot = bridge.messageBot?.bind(bridge);
@@ -152,7 +117,7 @@ export function obsidianServer(bridge: ObsidianBridge): ReturnType<typeof create
       ),
       tool(
         'canvas_edit',
-        'Work on a canvas board through its open view, so the person sees each change appear and nothing they have not saved is lost (one step on the board\'s undo). Without path, the canvas in front. Actions, in order: add_text {text, near?, color?}, add_note {path, near?}, add_link {url, near?}, update_text {id, text} (a group\'s label too), color {ids, color: "1"-"6" or "#hex"}, move {id, x, y, width?, height?}, connect {from, to, label?}, group {ids, label?}, remove {ids}, select {ids}, zoom {ids?}. near is a card id or "selection" or "view"; new cards go beside it, stacked. New cards are selected afterwards. Read the board first with on_screen or read_open for ids.',
+        'Work on a canvas board through its open view, so the person sees each change appear and nothing they have not saved is lost (one step on the board\'s undo). Without path, the canvas in front. Actions, in order: add_text {text, width?}, add_note {path}, add_link {url}, each with place?, near?, color?; update_text {id, text} (a group\'s label too); color {ids, color: "1"-"6" or "#hex", "" or "none" clears it}; move {id, x, y, width?, height?}; connect {from, to, label?, fromSide?, toSide?} (top, right, bottom or left; left out, they follow where the cards are); group {ids, label?, place?}; grid {ids, columns, gap? (40), x?, y?, align?: top|center|bottom (center)}: cards in columns with equal gaps, from x,y or where they are; align {ids, axis: x|y, to: start|center|end}: lines up edges or centres (center: on the biggest card\'s centre); remove {ids}; select {ids}; zoom {ids?}. place: {right_of|left_of|below|above: id, gap? (40), align?: start|center|end (start: the top or left edge)}; without it, near (a card id, "selection" or "view") stacks new cards beside it. A card made earlier in this call is "#n" (its action number). Text cards are sized to their text, and the answer gives each size. It warns about cards that overlap and lines that pass through a card: fix those with move, grid or align. New cards are selected afterwards. Read the board first with on_screen or read_open for ids.',
         { path: z.optional(z.string()), actions: z.array(action) },
         async (args) => {
           const actions = toCanvasActions(args.actions);
@@ -210,7 +175,7 @@ export function obsidianServer(bridge: ObsidianBridge): ReturnType<typeof create
         ? [
             tool(
               'set_session_goal',
-              'Change or clear the goal of this session (the gold bar on top of the chat), only when the person asks you to. The person sets a goal once with /goal; after that you are the only one who changes it. Give the whole new goal in goal (it replaces the old one), or clear: true to remove it. The result says what the goal is now; report only that.',
+              'Change or clear the goal of this session (the gold bar on top of the chat): when the person asks you to, or clear it once it is reached or can no longer be reached. The person sets, replaces and clears goals themselves with /goal at any time. Give the whole new goal in goal (it replaces the old one), or clear: true to remove it. The result says what the goal is now; report only that.',
               { goal: z.optional(z.string()), clear: z.optional(z.boolean()) },
               async (args) => {
                 const next = goalFromTool(args);

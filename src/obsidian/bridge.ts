@@ -15,7 +15,7 @@
 import { MarkdownView, Notice, TFile, normalizePath } from 'obsidian';
 import type { App, WorkspaceLeaf } from 'obsidian';
 import type { ObsidianBridge, ShowInput } from '../provider/types';
-import { applyCanvasActions, cardSummary, describeCanvas, newCanvasId } from './canvasData';
+import { applyCanvasActions, cardSummary, describeCanvas, layoutWarnings, newCanvasId } from './canvasData';
 import type { Box, CanvasAction, CanvasData, CanvasNodeData } from './canvasData';
 import { chatTab, fileOf, frontTab, layoutOf, placeNewTab, tabsShowing, typeOf, whereText } from './windows';
 import type { Layout, TabInfo } from './windows';
@@ -24,9 +24,24 @@ const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n -
 
 /* ---------------------------------------------------------- the canvas */
 
+/** An element as far as measuring it goes: layout sizes, which the board's zoom does not scale. */
+interface ElLike {
+  scrollHeight: number;
+  clientHeight: number;
+  offsetHeight?: number;
+  querySelector?(selector: string): ElLike | null;
+}
+
+/** A card on the live board. Not public API. */
+interface LiveNode {
+  getData?: () => CanvasNodeData;
+  contentEl?: ElLike;
+  moveAndResize?(box: { x: number; y: number; width: number; height: number }): void;
+}
+
 /** The parts of Obsidian's canvas this file uses. Not public API. */
 interface CanvasLike {
-  nodes: Map<string, { getData?: () => CanvasNodeData }>;
+  nodes: Map<string, LiveNode>;
   selection: Set<{ getData?: () => CanvasNodeData; id?: string }>;
   getData(): CanvasData;
   setData?(data: CanvasData): void;
@@ -64,6 +79,61 @@ function viewportOf(c: CanvasLike): Box | null {
   } catch {
     return null;
   }
+}
+
+/** A moment for the board to draw what it was given: a text card's words render after setData. */
+const settle = (ms = 120): Promise<void> => new Promise((done) => window.setTimeout(done, ms));
+
+function paddingY(el: ElLike): number {
+  try {
+    const view = (el as unknown as { ownerDocument?: Document }).ownerDocument?.defaultView;
+    if (!view) return 0;
+    const st = view.getComputedStyle(el as unknown as Element);
+    return (parseFloat(st.paddingTop) || 0) + (parseFloat(st.paddingBottom) || 0);
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * The height a rendered text card needs to show all of its text, or null when it is not drawn (out of view, not
+ * mounted yet). Obsidian drew text cards taller than the height set, over the row below (9 Dec 2026), so the card
+ * is measured as rendered: what overflows its scroll area is added; a card with room to spare shrinks to its text.
+ */
+export function measuredTextHeight(node: LiveNode | undefined, current: number): number | null {
+  const content = node?.contentEl;
+  if (!content) return null;
+  const scroller = content.querySelector?.('.markdown-preview-view') ?? content;
+  if (!scroller.clientHeight) return null;
+  const chrome = current - scroller.clientHeight;
+  if (scroller.scrollHeight > scroller.clientHeight + 1) return Math.ceil(current + scroller.scrollHeight - scroller.clientHeight);
+  const sizer = scroller.querySelector?.('.markdown-preview-sizer');
+  if (!sizer?.offsetHeight) return null;
+  return Math.ceil(chrome + sizer.offsetHeight + paddingY(scroller));
+}
+
+/** Brings the live board to `after`: each card that moved or changed size, through the card itself (no redraw, no
+ *  undo step); the whole board again only when a line changed or a card cannot be reached. */
+function reshape(c: CanvasLike, before: CanvasData, after: CanvasData): void {
+  const old = new Map(before.nodes.map((n) => [n.id, n]));
+  const sameLines = before.edges.length === after.edges.length && after.edges.every((e, i) => before.edges[i]?.id === e.id && before.edges[i]?.fromSide === e.fromSide && before.edges[i]?.toSide === e.toSide);
+  const moves: Array<[LiveNode, CanvasNodeData]> = [];
+  let whole = !sameLines || before.nodes.length !== after.nodes.length;
+  for (const n of after.nodes) {
+    const o = old.get(n.id);
+    if (!o) whole = true;
+    else if (o.x !== n.x || o.y !== n.y || o.width !== n.width || o.height !== n.height) {
+      const live = c.nodes.get(n.id);
+      if (live && typeof live.moveAndResize === 'function') moves.push([live, n]);
+      else whole = true;
+    }
+  }
+  if (whole) {
+    if (typeof c.setData === 'function') c.setData(after);
+    else c.importData?.(after, true);
+    return;
+  }
+  for (const [live, n] of moves) live.moveAndResize?.({ x: n.x, y: n.y, width: n.width, height: n.height });
 }
 
 /* ------------------------------------------------------- the workspace */
@@ -409,24 +479,35 @@ export function obsidianBridge(app: App, options: BridgeOptions = {}): ObsidianB
       const found = await findCanvas(path);
       if (typeof found === 'string') return found;
       const { c, file } = found;
+      const made: string[] = [];
+      const opts = { selected: selectedIds(c), viewport: viewportOf(c) };
+      let before: CanvasData;
       let result;
       try {
-        result = applyCanvasActions(c.getData(), actions, { selected: selectedIds(c), viewport: viewportOf(c), newId: () => newCanvasId() });
+        before = c.getData();
+        result = applyCanvasActions(before, actions, {
+          ...opts,
+          newId: () => {
+            const id = newCanvasId();
+            made.push(id);
+            return id;
+          },
+        });
       } catch (error) {
         return `The board could not be read: ${error instanceof Error ? error.message : String(error)}`;
       }
+      /** The same actions again with measured heights, making the same ids. */
+      const again = (heights: ReadonlyMap<string, number>) => {
+        let i = 0;
+        return applyCanvasActions(before, actions, { ...opts, heights, newId: () => made[i++] ?? newCanvasId() });
+      };
+      let warnings: string[] = [];
       try {
+        const steps = c.history?.data?.length ?? -1;
         if (result.changed) {
-          const steps = c.history?.data?.length ?? -1;
           if (typeof c.setData === 'function') c.setData(result.data);
           else if (typeof c.importData === 'function') c.importData(result.data, true);
           else return 'This Obsidian has no way to change the board in place; nothing was changed.';
-          /* Exactly one step on the board's own undo. Measured on Obsidian 1.15:
-             requestSave() records a step at once and another when its timer
-             fires, so one edit took two undos; setData may record one itself.
-             So: a step only if setData did not, then a save that records none. */
-          if ((c.history?.data?.length ?? -1) === steps) c.pushHistory?.(c.getData());
-          c.requestSave?.(false);
         }
         const select = result.select?.filter((id) => c.nodes.has(id)) ?? [];
         if (select.length) {
@@ -439,10 +520,35 @@ export function obsidianBridge(app: App, options: BridgeOptions = {}): ObsidianB
           for (const id of result.zoom) c.select?.(c.nodes.get(id));
           c.zoomToSelection?.();
         } else if (select.length) c.zoomToSelection?.();
+        if (result.changed && result.autoHeight.some((id) => c.nodes.get(id)?.contentEl)) {
+          /* Text cards sized to their text as Obsidian drew it (2.0.7): measured once they are on screen, then the
+             same actions again with those heights, so what was placed below or beside them moves too. */
+          await settle();
+          const heights = new Map<string, number>();
+          for (const id of result.autoHeight) {
+            const card = result.data.nodes.find((n) => n.id === id);
+            const h = card ? measuredTextHeight(c.nodes.get(id), card.height) : null;
+            if (h && h > 20) heights.set(id, h);
+          }
+          if (heights.size) {
+            const second = again(heights);
+            reshape(c, result.data, second.data);
+            result = second;
+          }
+        }
+        if (result.changed) {
+          /* Exactly one step on the board's own undo. Measured on Obsidian 1.15:
+             requestSave() records a step at once and another when its timer
+             fires, so one edit took two undos; setData may record one itself.
+             So: a step only if setData did not, then a save that records none. */
+          if ((c.history?.data?.length ?? -1) === steps) c.pushHistory?.(c.getData());
+          c.requestSave?.(false);
+          warnings = layoutWarnings(c.getData(), result.touched);
+        }
       } catch (error) {
         return `The board did not take the change: ${error instanceof Error ? error.message : String(error)}`;
       }
-      return [`${file.path}:`, ...result.report].join('\n');
+      return [`${file.path}:`, ...result.report, ...(warnings.length ? ['Check the layout:', ...warnings.map((w) => `- ${w}`)] : [])].join('\n');
     },
 
     links(path: string): string {

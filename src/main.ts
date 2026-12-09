@@ -26,6 +26,8 @@ import { PhoneClient } from './phone/client';
 import { PAIR_ACTION, offerFromParams } from './phone/protocol';
 import type { WorkspaceLeaf, WorkspaceParent } from 'obsidian';
 import { keyLabel } from './view/stream/quotes';
+import type { ComposerDraft } from './view/stream/quotes';
+import { CommentController } from './comments/CommentController';
 /* No Node module is imported at module scope on purpose (2026-09-06, mobile
  * hardening; 2.0.2): this file is the plugin's entry point, loaded on every
  * platform including Obsidian mobile, which has no Node runtime at all.
@@ -179,6 +181,10 @@ export default class IcorChatPlugin extends Plugin {
   readonly host = new SessionHost<ChatView>();
   /* WHAT RUNS IN THE BACKGROUND, per session (1.8.0-test.17, ICOR-57): the "Running" row's list, kept for the plugin's
      lifetime and written to the plugin's folder, so a reload brings it back (what the reload stopped, as stopped). */
+  /** Comments on open notes, canvases and PDFs, sent to a chat (2.0.6-comments). */
+  comments: CommentController | null = null;
+  /** Each session's unsent box (its words and quote rows), kept while no view shows it (2.0.6-comments). */
+  readonly drafts = new Map<string, ComposerDraft>();
   readonly background = new BackgroundRegistry(`${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, {
     read: async () => {
       const file = this.backgroundFile;
@@ -487,7 +493,7 @@ export default class IcorChatPlugin extends Plugin {
        Offered only while words in an answer are selected. */
     this.addCommand({
       id: 'quote-selection',
-      name: 'Quote the selected words in your message',
+      name: 'Quote and reply to the selected words',
       checkCallback: (checking) => {
         const view = this.quotableChat();
         if (!view) return false;
@@ -495,6 +501,11 @@ export default class IcorChatPlugin extends Plugin {
         return true;
       },
     });
+
+    /* COMMENT ON THE SELECTION (2.0.6-comments): words in a note, cards on a canvas or words in a PDF, sent to a chat
+       with their place. A command with no default key, an item in the editor's menu, and a button by the selection. */
+    this.comments = new CommentController(this);
+    this.comments.register();
 
     /* THE HAND-OFF TO THE TERMINAL (contract: icor-terminal/docs/handoff.md).
        Enabled only when the active chat can be handed over; the reason it

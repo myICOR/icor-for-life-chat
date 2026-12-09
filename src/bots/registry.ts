@@ -1152,6 +1152,19 @@ export class BotRegistry extends Events {
     await this.saveNested();
   }
 
+  /** The goal was reached (2.0.7): it clears, and stays on record as the session's last goal reached. */
+  async goalReached(key: string, why: string): Promise<void> {
+    const goal = this.sessionData.goals?.[key];
+    if (goal) (this.sessionData.goalsReached ??= {})[key] = { goal, why, at: Date.now() };
+    if (this.sessionData.goals) delete this.sessionData.goals[key];
+    await this.saveNested();
+  }
+
+  /** The last goal this session reached, or null. */
+  lastGoalReached(key: string): { goal: string; why: string } | null {
+    return this.sessionData.goalsReached?.[key] ?? null;
+  }
+
   /** One line into a nested session's note for today (a switch of AI app). */
   async appendNestedLine(bot: Bot, n: NestedSession, line: string, provider: string): Promise<void> {
     await this.appendNestedConversation(bot, n, [], provider);

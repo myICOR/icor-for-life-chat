@@ -1,27 +1,44 @@
-/* THE CALL AT THE TOP OF THE SCREEN (0.36.0). Feedback, 2026-11-30: "what if we
- * would add the notch overlay? especially if in a call?" While a call is on,
- * a small black island sits at the top centre of the screen, round the
- * notch on a Mac that has one: the bot's face, its name, what the call is
- * doing and for how long, the words being spoken, mute and hang up. It stays
- * above every app and every desktop, so the call can be followed and ended
- * while Obsidian is behind other windows.
+/* THE CALL ISLAND (0.36.0; floating, 2.0.6). Feedback, 2026-11-30: "what if we
+ * would add the notch overlay? especially if in a call?" While a call is on, a
+ * small black island floats above every app and every desktop: the bot's face,
+ * its name, what the call is doing and for how long, the words being spoken,
+ * and four buttons: voice and speed, the transcript, mute, hang up.
+ *
+ * Tom, 9 Dec 2026: "can we make the voice change and talking speed and live
+ * transcription accessible through the nodge? also can we make it floating so
+ * I could move it around and it stays on top even if I minimize Obsidian?"
+ * So since 2.0.6 the person drags it anywhere (a double-click puts it back at
+ * the top centre), it opens where they left it, and under the pill it shows
+ * one panel at a time: the live transcript, or the voice and speed.
  *
  * Obsidian's desktop app hands plugins Electron's `remote` module, so this is
  * an ordinary frameless, transparent, always-on-top window of Obsidian's own:
- * no helper app, no signing. Where `remote` is missing (mobile, a future
- * Obsidian), `CallIsland.open` returns null and the call goes on in the chat.
- * The page is a data URL written here; it gets text only through `textContent`
- * and talks back by changing its title, so it needs no Node and no preload. */
+ * no helper app, no signing. It has no parent window, so minimizing or hiding
+ * Obsidian's window leaves it on screen, and nothing here hides it on blur.
+ * Where `remote` is missing (mobile, a future Obsidian), `CallIsland.open`
+ * returns null and the call goes on in the chat.
+ *
+ * The page is a data URL (islandModel.ts); it gets text only through
+ * `textContent` and talks back by changing its title, so it needs no Node and
+ * no preload. A drag is the page asking for a new top left, frame by frame
+ * (the page's own pointer events rather than a native drag region: a drag
+ * region swallows the double-click that brings the island home). */
 
 import { Platform } from 'obsidian';
 import { isIslandWindow, type CallLine } from './protocol';
 import type { CallPhase } from './call';
+import {
+  ISLAND_WIDTH, clampOnto, homePlace, islandLine, islandPage, islandSize, parseIslandCommand, placeIsland,
+  type IslandDisplay, type IslandPanel, type IslandPlace,
+} from './islandModel';
 
 /** The parts of Electron's `remote` this uses, typed loosely (it is not in the plugin's types). */
+interface Bounds { x: number; y: number; width: number; height: number }
 interface RemoteWindow {
   setAlwaysOnTop(flag: boolean, level?: string): void;
   setVisibleOnAllWorkspaces(flag: boolean, opts?: Record<string, boolean>): void;
-  setBounds(b: { x: number; y: number; width: number; height: number }): void;
+  setBounds(b: Bounds): void;
+  getBounds(): Bounds;
   loadURL(url: string): Promise<void>;
   showInactive(): void;
   destroy(): void;
@@ -29,11 +46,13 @@ interface RemoteWindow {
   getTitle(): string;
   webContents: { executeJavaScript(code: string): Promise<unknown>; on(event: string, cb: (...args: unknown[]) => void): void; getURL(): string };
 }
+interface RemoteDisplay { id: number; bounds: Bounds }
 interface Remote {
   BrowserWindow: (new (opts: Record<string, unknown>) => RemoteWindow) & { getAllWindows(): RemoteWindow[] };
   screen: {
     getCursorScreenPoint(): { x: number; y: number };
-    getDisplayNearestPoint(p: { x: number; y: number }): { bounds: { x: number; y: number; width: number; height: number }; workArea: { y: number } };
+    getDisplayNearestPoint(p: { x: number; y: number }): RemoteDisplay;
+    getAllDisplays?(): RemoteDisplay[];
   };
 }
 
@@ -48,8 +67,7 @@ function remote(): Remote | null {
   }
 }
 
-const WIDTH = 400;
-const HEIGHT = 92;
+const asDisplay = (d: RemoteDisplay): IslandDisplay => ({ id: d.id, bounds: { ...d.bounds } });
 
 export interface IslandSetup {
   botName: string;
@@ -57,8 +75,21 @@ export interface IslandSetup {
   faceSvg: string;
   /** Its colour, for the ring that shows it speaking. */
   colour: string;
+  /** Where the person left it last time; null for the top centre. */
+  place: IslandPlace | null;
+  /** The transcript was open when the last call ended. */
+  transcriptOpen: boolean;
+  /** The person's ElevenLabs voices, for the voice list. */
+  voices: ReadonlyArray<{ id: string; name: string }>;
+  voiceId: string;
+  speed: number;
   onMute(): void;
   onHangUp(): void;
+  onVoice(id: string): void;
+  onSpeed(speed: number): void;
+  /** Dragged somewhere (null: put back at the top centre). */
+  onPlace(place: IslandPlace | null): void;
+  onTranscript(open: boolean): void;
 }
 
 export class CallIsland {
@@ -88,20 +119,27 @@ export class CallIsland {
   private win: RemoteWindow | null;
   private ready = false;
   private queued: Record<string, unknown> | null = null;
+  private ops: unknown[][] = [];
   private pushAt = 0;
   private pushTimer = 0;
+  private panel: IslandPanel;
+  private transcriptOpen: boolean;
+  /** The top the person chose: an open panel near the bottom of a screen lifts the window, closing it lets it back down. */
+  private anchor: { x: number; y: number };
 
-  private constructor(win: RemoteWindow, setup: IslandSetup) {
+  private constructor(private readonly r: Remote, win: RemoteWindow, private readonly setup: IslandSetup, at: { x: number; y: number }) {
     this.win = win;
+    this.anchor = at;
+    this.transcriptOpen = setup.transcriptOpen;
+    this.panel = setup.transcriptOpen ? 'transcript' : 'none';
     win.webContents.on('page-title-updated', (_e: unknown, title: unknown) => {
-      if (typeof title !== 'string') return;
-      if (title.startsWith('aic:mute')) setup.onMute();
-      else if (title.startsWith('aic:end')) setup.onHangUp();
+      if (typeof title === 'string') this.command(title);
     });
-    void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(page(setup))}`).then(() => {
+    this.push({ panel: this.panel, voices: setup.voices.map((v) => ({ id: v.id, name: v.name })), voice: setup.voiceId, speed: setup.speed });
+    void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(islandPage(setup))}`).then(() => {
       this.ready = true;
       win.showInactive();
-      if (this.queued) this.flush();
+      this.flush();
     });
   }
 
@@ -110,19 +148,22 @@ export class CallIsland {
     const r = remote();
     if (!r) return null;
     try {
-      // On the screen the pointer is on: the one the person is looking at.
-      const display = r.screen.getDisplayNearestPoint(r.screen.getCursorScreenPoint());
-      const { bounds } = display;
+      // On the screen the pointer is on (the one the person is looking at), unless they left it somewhere.
+      const current = asDisplay(r.screen.getDisplayNearestPoint(r.screen.getCursorScreenPoint()));
+      const displays = typeof r.screen.getAllDisplays === 'function' ? r.screen.getAllDisplays().map(asDisplay) : [current];
+      const size = islandSize(setup.transcriptOpen ? 'transcript' : 'none');
+      const at = placeIsland(setup.place, displays, current, size);
       const win = new r.BrowserWindow({
-        x: Math.round(bounds.x + (bounds.width - WIDTH) / 2),
-        y: bounds.y,
-        width: WIDTH,
-        height: HEIGHT,
+        x: at.x,
+        y: at.y,
+        width: size.width,
+        height: size.height,
         show: false,
         frame: false,
         transparent: true,
         hasShadow: false,
         resizable: false,
+        // The page moves it (a drag asks for a new place); the system never does.
         movable: false,
         minimizable: false,
         maximizable: false,
@@ -137,24 +178,159 @@ export class CallIsland {
         ...(Platform.isMacOS ? { type: 'panel' } : {}),
         webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, javascript: true },
       });
-      // Above the menu bar, on every desktop and over full-screen apps.
+      // Above the menu bar, on every desktop and over full-screen apps; no parent, so Obsidian minimized or hidden leaves it.
       win.setAlwaysOnTop(true, 'screen-saver');
       win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
-      win.setBounds({ x: Math.round(bounds.x + (bounds.width - WIDTH) / 2), y: bounds.y, width: WIDTH, height: HEIGHT });
-      return new CallIsland(win, setup);
+      win.setBounds({ x: at.x, y: at.y, ...size });
+      return new CallIsland(r, win, setup, { x: at.x, y: at.y });
     } catch (error) {
       console.warn('[icor-for-life-chat] the call island could not open', error);
       return null;
     }
   }
 
+  /* ------------------------------------------------------------ from the page */
+
+  private command(title: string): void {
+    const c = parseIslandCommand(title);
+    if (!c) return;
+    switch (c.kind) {
+      case 'mute':
+        this.setup.onMute();
+        return;
+      case 'end':
+        this.setup.onHangUp();
+        return;
+      case 'voice':
+        this.setup.onVoice(c.id);
+        return;
+      case 'speed':
+        this.setup.onSpeed(c.speed);
+        return;
+      case 'transcript':
+        this.transcriptOpen = this.panel !== 'transcript';
+        this.setup.onTranscript(this.transcriptOpen);
+        this.show(this.transcriptOpen ? 'transcript' : 'none');
+        return;
+      case 'settings':
+        this.show(this.panel === 'settings' ? (this.transcriptOpen ? 'transcript' : 'none') : 'settings');
+        return;
+      case 'move':
+        this.moveTo(c.x, c.y, false);
+        return;
+      case 'moved':
+        this.moveTo(c.x, c.y, true);
+        return;
+      case 'home': {
+        const display = this.displayOf();
+        if (!display) return;
+        const home = homePlace(display, ISLAND_WIDTH);
+        this.anchor = home;
+        this.setBounds(clampOnto(home, islandSize(this.panel), display));
+        this.setup.onPlace(null);
+        return;
+      }
+    }
+  }
+
+  /** One panel under the pill, or none: the window grows before a panel shows and shrinks after it went. */
+  private show(panel: IslandPanel): void {
+    if (panel === this.panel) return;
+    const growing = islandSize(panel).height > islandSize(this.panel).height;
+    this.panel = panel;
+    if (growing) {
+      this.fit();
+      this.push({ panel });
+    } else {
+      this.push({ panel });
+      window.setTimeout(() => this.fit(), 160);
+    }
+  }
+
+  /** The window at the person's place, at the size of what is open, wholly on its screen. */
+  private fit(): void {
+    const display = this.displayOf(this.anchor);
+    const size = islandSize(this.panel);
+    const at = display ? clampOnto(this.anchor, size, display) : this.anchor;
+    this.setBounds({ ...at });
+  }
+
+  private moveTo(x: number, y: number, done: boolean): void {
+    const win = this.win;
+    if (!win || win.isDestroyed()) return;
+    const size = islandSize(this.panel);
+    if (!done) {
+      this.setBounds({ x, y });
+      return;
+    }
+    // Let go: pulled wholly onto the screen it is on, and remembered for the next call.
+    const displays = this.displays();
+    const current = this.displayOf({ x, y });
+    if (!current) return;
+    const at = placeIsland({ x, y }, displays, current, size);
+    this.anchor = { x: at.x, y: at.y };
+    this.setBounds({ x: at.x, y: at.y });
+    this.setup.onPlace({ x: at.x, y: at.y, displayId: at.displayId });
+  }
+
+  private setBounds(at: { x: number; y: number }): void {
+    const win = this.win;
+    if (!win || win.isDestroyed()) return;
+    try {
+      win.setBounds({ x: Math.round(at.x), y: Math.round(at.y), ...islandSize(this.panel) });
+    } catch {
+      // Closing.
+    }
+  }
+
+  private displays(): IslandDisplay[] {
+    try {
+      const all = this.r.screen.getAllDisplays?.();
+      if (all?.length) return all.map(asDisplay);
+    } catch {
+      // Asked while a screen was unplugged.
+    }
+    const one = this.displayOf();
+    return one ? [one] : [];
+  }
+
+  /** The display under a point of the island (its pill's centre), or the one it is on now. */
+  private displayOf(at?: { x: number; y: number }): IslandDisplay | null {
+    try {
+      const b = at ?? this.win?.getBounds();
+      if (!b) return null;
+      return asDisplay(this.r.screen.getDisplayNearestPoint({ x: Math.round(b.x + ISLAND_WIDTH / 2), y: Math.round(b.y + 40) }));
+    } catch {
+      return null;
+    }
+  }
+
+  /* ------------------------------------------------------------ to the page */
+
   phase(phase: CallPhase, time: string, muted: boolean): void {
     this.push({ phase, time, muted });
   }
 
-  /** The words to show: the newest line, or the words still being spoken. */
+  /** The words in the pill: the newest line, or the words still being spoken. */
   words(who: CallLine['who'] | null, text: string, draft: boolean): void {
-    this.push({ who, text, draft });
+    this.push({ who, text: who ? islandLine(who, text) : text, draft });
+  }
+
+  /** A line of the transcript, new or changed (`draft`: words still being spoken). */
+  line(id: string, who: CallLine['who'], text: string, draft: boolean): void {
+    this.ops.push(['put', id, who, islandLine(who, text), draft]);
+    this.push({});
+  }
+
+  /** A line that went (a draft replaced by its final line). */
+  drop(id: string): void {
+    this.ops.push(['del', id]);
+    this.push({});
+  }
+
+  /** The voice and speed the call uses now, and a line under them. */
+  voiceState(voiceId: string, speed: number, note?: string): void {
+    this.push({ voice: voiceId, speed, ...(note !== undefined ? { note } : {}) });
   }
 
   private push(patch: Record<string, unknown>): void {
@@ -169,10 +345,13 @@ export class CallIsland {
     this.pushTimer = 0;
     const win = this.win;
     const patch = this.queued;
+    const ops = this.ops;
     this.queued = null;
-    if (!win || !patch || win.isDestroyed()) return;
+    this.ops = [];
+    if (!win || (!patch && !ops.length) || win.isDestroyed()) return;
     this.pushAt = Date.now();
-    void win.webContents.executeJavaScript(`window.__aic && window.__aic(${JSON.stringify(patch)})`).catch(() => undefined);
+    const all = { ...(patch ?? {}), ...(ops.length ? { ops } : {}) };
+    void win.webContents.executeJavaScript(`window.__aic && window.__aic(${JSON.stringify(all)})`).catch(() => undefined);
   }
 
   close(): void {
@@ -185,57 +364,4 @@ export class CallIsland {
       // Already gone.
     }
   }
-}
-
-/** The island's page: a black shape hanging from the top edge, its parts filled by `__aic`. */
-function page(setup: IslandSetup): string {
-  const name = setup.botName.replace(/[<>&"]/g, '');
-  const colour = /^#[0-9a-f]{3,8}$/i.test(setup.colour) ? setup.colour : '#888888';
-  return `<!doctype html><html><head><meta charset="utf-8"><title>Call</title><style>
-html,body{margin:0;background:transparent;overflow:hidden;font:13px/1.35 -apple-system,BlinkMacSystemFont,"Inter",system-ui,sans-serif;color:#F2EFE8;-webkit-user-select:none;cursor:default}
-.isl{position:absolute;left:0;right:0;top:0;height:${HEIGHT - 6}px;background:#000;border-radius:0 0 26px 26px;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:12px;padding:6px 14px 6px 14px;box-sizing:border-box}
-.face{position:relative;width:42px;height:42px}
-.face svg{width:42px;height:42px;display:block}
-.ring{position:absolute;inset:-4px;border-radius:50%;border:2px solid ${colour};opacity:0;transition:opacity .2s}
-.speaking .ring{opacity:.9;animation:p 1s ease-in-out infinite}
-.thinking .ring{opacity:.45}
-@keyframes p{0%,100%{transform:scale(.92)}50%{transform:scale(1.06)}}
-.mid{min-width:0}
-.top{display:flex;gap:8px;align-items:baseline}
-.name{font-weight:600}
-.st{color:#9A978F;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
-.words{margin-top:2px;color:#D9D6CE;font-size:12.5px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.words.draft{color:#9A978F}
-.who{color:#9A978F;margin-right:4px}
-.btns{display:flex;gap:8px}
-button{width:34px;height:34px;border-radius:50%;border:0;display:grid;place-items:center;cursor:pointer;padding:0}
-.mute{background:#2A2A2A;color:#F2EFE8}.mute.on{background:#F2EFE8;color:#000}
-.end{background:#E5484D;color:#fff}
-button svg{width:17px;height:17px}
-@media (prefers-reduced-motion:reduce){.speaking .ring{animation:none}}
-</style></head><body>
-<div class="isl" id="isl">
-  <div class="face"><svg viewBox="0 0 100 100" aria-hidden="true">${setup.faceSvg}</svg><div class="ring"></div></div>
-  <div class="mid"><div class="top"><span class="name">${name}</span><span class="st" id="st">Connecting…</span></div><div class="words" id="w"></div></div>
-  <div class="btns">
-    <button class="mute" id="m" title="Mute"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4"/></svg></button>
-    <button class="end" id="e" title="Hang up"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15c5-5 13-5 18 0l-2.5 2.5-3-2V12a11 11 0 0 0-7 0v3.5l-3 2Z"/></svg></button>
-  </div>
-</div>
-<script>
-const W={connecting:'Connecting…',listening:'Listening',thinking:'Working on it',speaking:'Speaking',ended:'Call ended'};
-let n=0;const st={phase:'connecting',time:'',muted:false};
-const tap=(w)=>{document.title='aic:'+w+':'+(++n)};
-document.getElementById('m').onclick=()=>tap('mute');
-document.getElementById('e').onclick=()=>tap('end');
-window.__aic=(p)=>{
-  Object.assign(st,p);
-  const isl=document.getElementById('isl');isl.className='isl '+st.phase;
-  document.getElementById('st').textContent=(st.muted?'Muted':(W[st.phase]||''))+(st.time?' · '+st.time:'');
-  document.getElementById('m').className='mute'+(st.muted?' on':'');
-  if('text' in p){const w=document.getElementById('w');w.textContent='';w.className='words'+(p.draft?' draft':'');
-    if(p.who){const s=document.createElement('span');s.className='who';s.textContent=p.who==='you'?'You':${JSON.stringify(name)};w.appendChild(s);}
-    w.appendChild(document.createTextNode(p.text||''));}
-};
-</script></body></html>`;
 }

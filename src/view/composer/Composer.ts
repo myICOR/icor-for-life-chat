@@ -43,6 +43,8 @@ import { applyBotMention, applyMention, applyWikilink, filterMentions, mentionQu
 import type { MentionFile } from './mention';
 import { baseOf, folderOf } from '../../model/context';
 import type { ContextPick } from '../../model/context';
+import { addQuoteRow, copyDraft, rowLine } from '../stream/quotes';
+import type { ComposerDraft, QuoteRow } from '../stream/quotes';
 
 const MODES: Array<{ id: PermissionModeName; label: string; plain: string }> = [
   { id: 'plan', label: 'Plan', plain: 'Plan: it reads your notes and plans with you. It changes nothing.' },
@@ -157,8 +159,8 @@ const MENU_LIMIT = 40;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
 export interface ComposerCallbacks {
-  /** The message, its attachments, and the parts of answers it quotes (1.8.0-test.11; empty when none). */
-  onSubmit: (text: string, attachments: Attachment[], quotes: string[]) => void;
+  /** The message, its attachments, and its quote rows, each with the person's reply (2.0.6-comments; empty when none). */
+  onSubmit: (text: string, attachments: Attachment[], rows: QuoteRow[]) => void;
   onStop: () => void;
   onModeChange: (mode: PermissionModeName) => void;
   onModelChange: (model: string) => void;
@@ -263,9 +265,11 @@ export function shortModel(label: string): string {
 export class Composer {
   readonly el: HTMLElement;
   private readonly thumbsEl: HTMLElement;
-  /** The quotes waiting at the top of the box (1.8.0-test.11): parts of answers the message will be about. */
+  /** The quote rows waiting at the top of the box (2.0.6-comments): each a quote and the person's reply to it. */
   private readonly quotesEl: HTMLElement;
-  private quotes: string[] = [];
+  private quotes: QuoteRow[] = [];
+  /** The row whose reply field is open; -1 for none. */
+  private openRow = -1;
   private readonly trayEl: HTMLElement;
   private readonly textarea: HTMLTextAreaElement;
   private readonly modeEl: HTMLElement;
@@ -335,6 +339,8 @@ export class Composer {
     this.closeMenu(false);
   };
   private slashNames: string[] = [];
+  /** What a command does, for the plugin's own commands (2.0.7: /goal, /goal clear); the runtime's carry no words. */
+  private slashDetails = new Map<string, string>();
   /* ONE PICKER, TWO SOURCES. `/` and `@` differ only in where the query comes
      from and what accepting one types; everything about opening, filtering,
      arrowing and dismissing is identical. Two pickers would be two places for
@@ -942,8 +948,9 @@ export class Composer {
   /* ----------------------------------------------------------- the pickers */
 
   /** The provider's own command list, from the session event. Never invented. */
-  setSlashCommands(names: readonly string[]): void {
+  setSlashCommands(names: readonly string[], details: ReadonlyArray<{ name: string; detail: string }> = []): void {
     this.slashNames = normalizeCommands(names);
+    this.slashDetails = new Map(details.map((d) => [d.name, d.detail]));
   }
 
   /** The vault's own notes. Never a list assembled here. */
@@ -998,7 +1005,7 @@ export class Composer {
     if (command !== null && this.slashNames.length > 0) {
       this.pickerKind = 'slash';
       return filterCommands(this.slashNames, command).map((name) => ({
-        id: name, label: name, detail: '', prefix: '/', path: null,
+        id: name, label: name, detail: this.slashDetails.get(name) ?? '', prefix: '/', path: null,
       }));
     }
     /* `[[` before `@`: a link's query may contain a space and an `@`, while a
@@ -1180,8 +1187,9 @@ export class Composer {
     if (!text && !this.attachments.length && !this.quotes.length) return;
     const attachments = this.attachments;
     this.attachments = [];
-    const quotes = this.quotes;
+    const quotes = this.quotes.map((r) => ({ ...r, reply: r.reply.trim() }));
     this.quotes = [];
+    this.openRow = -1;
     this.renderQuotes();
     this.textarea.value = '';
     this.cb.onTextChange?.('');
@@ -1401,39 +1409,134 @@ export class Composer {
     });
   }
 
-  /* A QUOTE AT THE TOP OF THE BOX (1.8.0-test.11). Several can wait; each has its × and goes with the next message
-     as `> ` lines above the words. The words are the person's to write under them. */
-  addQuote(quote: string): void {
-    const q = quote.trim();
-    if (!q) return;
-    if (!this.quotes.includes(q)) this.quotes.push(q);
+  /* QUOTE ROWS AT THE TOP OF THE BOX (2.0.6-comments; 1.8.0-test.11 held bare quotes). Several can wait; each is a
+     row with its quote on one line, "With reply" once something is said to it, and its ×. A click opens the row's
+     own reply field under it; Enter there sends the whole message, Shift+Enter is a new line, Escape closes the field.
+     The box below stays for a general message. All of it goes as one message, each quote with its reply, in order. */
+  addQuote(quote: string | QuoteRow, opts: { open?: boolean } = {}): void {
+    const row: QuoteRow = typeof quote === 'string' ? { quote, reply: '' } : quote;
+    const { rows, index } = addQuoteRow(this.quotes, row);
+    if (index < 0) return;
+    this.quotes = rows;
+    this.openRow = opts.open === false ? -1 : index;
     this.renderQuotes();
     this.syncSend();
-    this.textarea.focus();
+    // An open row's field takes the focus as it is drawn; a row added from elsewhere (a comment on a note) never takes it.
   }
 
-  /** The quotes waiting, as they will go. */
-  get pendingQuotes(): string[] {
-    return [...this.quotes];
+  /** The rows waiting, as they will go. */
+  get pendingQuotes(): QuoteRow[] {
+    return this.quotes.map((r) => ({ ...r }));
+  }
+
+  /** The box's words and rows, for keeping while its tab shows another session. */
+  draft(): ComposerDraft {
+    return copyDraft({ text: this.textarea.value, rows: this.quotes });
+  }
+
+  /** A kept draft back in the box: its rows (no field open) and, when the box is empty, its words. */
+  restoreDraft(d: ComposerDraft): void {
+    const kept = copyDraft(d);
+    for (const r of kept.rows) this.quotes = addQuoteRow(this.quotes, r).rows;
+    this.openRow = -1;
+    this.renderQuotes();
+    if (kept.text && !this.textarea.value.trim()) {
+      this.textarea.value = kept.text;
+      this.cb.onTextChange?.(kept.text);
+      this.autoGrow();
+    }
+    this.syncSend();
+    this.paint();
   }
 
   private renderQuotes(): void {
     this.quotesEl.empty();
     this.quotesEl.toggleClass('is-empty', this.quotes.length === 0);
-    this.quotes.forEach((q, i) => {
-      const cell = this.quotesEl.createDiv({ cls: 'aic-cquote' });
-      cell.createDiv({ cls: 'aic-cquote__text', text: q });
-      const x = cell.createEl('button', { cls: 'aic-cquote__x', type: 'button' });
+    if (this.openRow >= this.quotes.length) this.openRow = -1;
+    this.quotes.forEach((r, i) => {
+      const open = i === this.openRow;
+      const cell = this.quotesEl.createDiv({ cls: `aic-cquote${open ? ' is-open' : ''}` });
+      cell.setAttr('role', 'group');
+      const head = cell.createDiv({ cls: 'aic-cquote__head' });
+      const main = head.createEl('button', { cls: 'aic-cquote__main', type: 'button' });
+      main.setAttr('aria-expanded', open ? 'true' : 'false');
+      const where = r.source ? `${(r.source.path.split('/').pop() ?? r.source.path).replace(/\.md$/i, '')}${r.source.where ? `, ${r.source.where}` : ''}` : '';
+      if (where) {
+        const src = main.createSpan({ cls: 'aic-cquote__src' });
+        setIcon(src.createSpan({ cls: 'aic-cquote__src-icon' }), 'message-square');
+        src.createSpan({ text: where });
+      }
+      main.createSpan({ cls: 'aic-cquote__text', text: rowLine(r.quote) });
+      const said = r.reply.trim().length > 0;
+      if (said) main.createSpan({ cls: 'aic-cquote__tag', text: 'With reply' });
+      const label = `${where ? `Comment on ${where}: ` : 'Quote: '}${rowLine(r.quote, 80)}${said ? ', with reply' : ''}. ${open ? 'Close the reply' : 'Write a reply to it'}`;
+      main.setAttr('aria-label', label);
+      setTooltip(main, open ? 'Close the reply' : said ? 'Change your reply to this quote' : 'Reply to this quote');
+      main.addEventListener('click', () => {
+        this.openRow = open ? -1 : i;
+        this.renderQuotes();
+        if (open) this.focusRow(i);
+      });
+      const x = head.createEl('button', { cls: 'aic-cquote__x', type: 'button' });
       setIcon(x, 'x');
       x.setAttr('aria-label', 'Remove this quote');
       setTooltip(x, 'Remove this quote');
       x.addEventListener('click', () => {
         this.quotes.splice(i, 1);
+        if (this.openRow === i) this.openRow = -1;
+        else if (this.openRow > i) this.openRow -= 1;
         this.renderQuotes();
         this.syncSend();
         this.textarea.focus();
       });
+      if (!open) return;
+      const field = cell.createEl('textarea', { cls: 'aic-cquote__reply' });
+      field.rows = 1;
+      field.value = r.reply;
+      field.placeholder = r.source ? 'Your comment' : 'Your reply to this quote';
+      field.setAttr('aria-label', r.source ? 'Your comment on this quote' : 'Your reply to this quote');
+      const grow = (): void => {
+        field.setCssStyles({ height: 'auto' });
+        field.setCssStyles({ height: `${Math.min(field.scrollHeight, 160)}px` });
+      };
+      field.addEventListener('input', () => {
+        const before = this.quotes[i]?.reply.trim().length ?? 0;
+        const row = this.quotes[i];
+        if (row) row.reply = field.value;
+        grow();
+        // The tag follows what is written, without redrawing the field being typed in.
+        if ((before > 0) !== (field.value.trim().length > 0)) {
+          const tag = main.querySelector('.aic-cquote__tag');
+          if (field.value.trim() && !tag) main.createSpan({ cls: 'aic-cquote__tag', text: 'With reply' });
+          if (!field.value.trim()) tag?.remove();
+        }
+        this.syncSend();
+      });
+      field.addEventListener('keydown', (ev: KeyboardEvent) => {
+        // The field's own keys, only while it has the focus: Enter sends everything, Shift+Enter is a new line, Escape closes it.
+        if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
+          ev.preventDefault();
+          this.fire();
+        } else if (ev.key === 'Escape' && !ev.isComposing) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          this.openRow = -1;
+          this.renderQuotes();
+          this.focusRow(i);
+        }
+      });
+      window.setTimeout(() => {
+        if (!field.isConnected) return;
+        grow();
+        field.focus();
+        field.setSelectionRange(field.value.length, field.value.length);
+      }, 0);
     });
+  }
+
+  /** The keyboard back on a row's own button. */
+  private focusRow(i: number): void {
+    this.quotesEl.querySelectorAll<HTMLElement>('.aic-cquote__main')[i]?.focus();
   }
 
   private removeAttachment(id: string): void {
