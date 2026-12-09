@@ -13,7 +13,7 @@
 
 import {
   ASK_BOT_TOOL, audioChunk, voiceReply, contextualUpdate, floatToPcm16Base64, initiationMessage, parseIncoming, pcm16Base64ToFloat, pong, resample,
-  sampleRateOf, toolResult, userMessage,
+  sampleRateOf, toolResult, userMessage, isModeratedVoiceRefusal,
 } from './protocol';
 import type { CallLine, CallSetup } from './protocol';
 
@@ -30,6 +30,10 @@ export interface CallHandlers {
   askBot(request: string): Promise<string>;
   error(message: string): void;
   ended(lines: CallLine[], startedAt: number, endedAt: number): void;
+  /** ElevenLabs refused the voice (live moderation, 2.0.8): true when the chat calls again with another voice. */
+  voiceRefused?(): boolean;
+  /** Where to allow the microphone on this system (Obsidian's Platform, which this file does not import). */
+  microphoneHelp?(): string;
 }
 
 const WORKLET = `class AicVoiceCapture extends AudioWorkletProcessor {
@@ -81,7 +85,7 @@ export class VoiceCall {
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
       });
     } catch {
-      this.fail('Obsidian may not use the microphone. Allow it in your system settings, then call again.');
+      this.fail(this.on.microphoneHelp?.() ?? microphoneHelp('other'));
       return;
     }
     /* Hung up while the microphone was being asked for (the chat closed, or
@@ -106,12 +110,20 @@ export class VoiceCall {
     });
     socket.addEventListener('close', (ev: CloseEvent) => {
       if (this.over) return;
-      if (ev.code !== 1000 && ev.reason) this.on.error(`The call ended: ${ev.reason}`);
+      if (ev.code !== 1000 && ev.reason && isModeratedVoiceRefusal(ev.reason)) {
+        // The chat calls again with a voice calls may use, and says why; else the person is told what to change.
+        if (!this.on.voiceRefused?.()) this.on.error(this.moderatedVoiceWords());
+      } else if (ev.code !== 1000 && ev.reason) this.on.error(`The call ended: ${ev.reason}`);
       this.finish();
     });
     socket.addEventListener('error', () => {
       if (!this.over) this.on.error('The voice connection failed.');
     });
+  }
+
+  /** The voice was refused for live moderation: name the bot and where to pick another (2.0.8). */
+  private moderatedVoiceWords(): string {
+    return `ElevenLabs does not let calls use ${this.setup.voice.name || 'this voice'}: its owner turned on live moderation. Pick another voice for ${this.setup.botName} in its settings (Bots, ${this.setup.botName}, Voice), then call again.`;
   }
 
   private send(message: unknown): void {
@@ -230,6 +242,9 @@ export class VoiceCall {
       source.connect(node);
       this.nodes.push(node);
     } catch {
+      /* 2.0.8: the call ended while the microphone was starting (ElevenLabs refused the voice, the person hung up):
+         closing the audio made this fail, and the person got a second, wrong notice about the microphone. */
+      if (this.over || ctx.state === 'closed') return;
       // Every Obsidian from the plugin's floor (1.8.7) has AudioWorklet; if it still cannot load, say so and end.
       this.on.error('The microphone could not be read here, so the call cannot hear you. Try again, or restart Obsidian.');
       this.hangUp();
@@ -332,4 +347,11 @@ export class VoiceCall {
     this.on.phase('ended');
     this.on.ended(this.lines, this.startedAt, Date.now());
   }
+}
+
+/** Where to allow the microphone, in the words of the system Obsidian runs on (2.0.8; the chat passes Obsidian's Platform). */
+export function microphoneHelp(os: 'mac' | 'win' | 'other'): string {
+  if (os === 'mac') return 'Obsidian may not use the microphone. Allow it in System Settings, Privacy & Security, Microphone, Obsidian; then quit and reopen Obsidian and call again.';
+  if (os === 'win') return 'Obsidian may not use the microphone. Allow it in Settings, Privacy & security, Microphone ("Let desktop apps access your microphone"), then call again.';
+  return 'Obsidian may not use the microphone. Allow it in your system\'s privacy settings for the microphone, then call again.';
 }
