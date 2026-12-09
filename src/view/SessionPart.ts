@@ -31,6 +31,7 @@ export function startSessionPart(plugin: IcorChatPlugin): ContextPartHandle {
     if (f instanceof TFile) { await plugin.app.workspace.getLeaf('tab').openFile(f); return; }
     new Notice(`${path} is not there yet.`);
   };
+  let lastRows: Awaited<ReturnType<typeof plugin.usage.rows>> | null = null;
   const part = contextPart(plugin, {
     id: 'chat-session', label: 'Session', views: [VIEW_TYPE_CHAT, VIEW_TYPE_GROUP], order: 10, replaces: [VIEW_TYPE_BOT_DETAILS],
     label2: (ctx) => { const b = plugin.bots.byId(botOf(ctx)); return b ? `Session · ${b.name}` : 'Session'; },
@@ -51,14 +52,36 @@ export function startSessionPart(plugin: IcorChatPlugin): ContextPartHandle {
       if (newest) fileRow('conversation', 'Its conversation', newest.path, 'messages-square');
       const week = kitGroup(el, { id: 'chat-session-week', title: 'This week' });
       const box = week.rows.createDiv({ cls: 'aic-usage aic-session-usage' });
-      void plugin.usage.rows().then((rows) => { renderWeek(box, rows, bot.id); });
+      // The week as it was last read, drawn at once (no empty chart for a moment), then read again.
+      if (lastRows) renderWeek(box, lastRows, bot.id);
+      void plugin.usage.rows().then((rows) => { lastRows = rows; box.empty(); renderWeek(box, rows, bot.id); });
       kitRow(el, { id: 'session:details', title: 'All details', glyph: { icon: 'settings-2' }, kind: 'add', hints: '↵:open;esc:back',
         onOpen: () => void plugin.app.workspace.getLeaf('tab').setViewState({ type: VIEW_TYPE_BOT_DETAILS, active: true, state: { bot: id } }) });
     },
   });
-  const again = () => part.refresh();
+  /* NO FLICKER WHILE A BOT WORKS (hotfix, Tom 9 Dec 2026: "while the ICOR Agents bots are working there is always a
+     flickering of the right sidebar context"): a bot's activity fires on every step of a turn (thinking, each tool,
+     each piece of text), and every one redrew the whole panel, the week's chart included, which comes back a moment
+     later. The panel only shows the state as one of four words, so it redraws when that word changes; other changes
+     (a bot edited, a journal written) come together into one redraw. */
+  const shown = new Map<string, string>();
+  const stateChanged = (): boolean => {
+    let changed = false;
+    for (const b of plugin.bots.bots) {
+      const words = sessionWords(plugin.bots.activity.get(b.id)?.state);
+      if (shown.get(b.id) !== words) { shown.set(b.id, words); changed = true; }
+    }
+    return changed;
+  };
+  stateChanged();
+  let timer: number | null = null;
+  const again = () => {
+    if (timer !== null) return;
+    timer = window.setTimeout(() => { timer = null; part.refresh(); }, 400);
+  };
+  plugin.register(() => { if (timer !== null) window.clearTimeout(timer); });
   plugin.registerEvent(plugin.bots.on('changed', again));
   plugin.registerEvent(plugin.bots.on('journal', again));
-  plugin.registerEvent(plugin.bots.on('activity', again));
+  plugin.registerEvent(plugin.bots.on('activity', () => { if (stateChanged()) again(); }));
   return part;
 }

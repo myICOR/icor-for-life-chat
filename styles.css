@@ -4176,6 +4176,8 @@ body.icor-an-has-marker .workspace-tab-header-inner-icon .aic-ico.is-marker .aic
 .aic-bot-row__day { font-size: var(--ik-t-meta, 12px); color: var(--aic-faint); }
 .aic-bot-row__more { position: absolute; right: 4px; top: 4px; opacity: 0; }
 .aic-bot-row:hover .aic-bot-row__more, .aic-bot-row__more:focus-visible { opacity: 1; }
+/* Hotfix (9 Dec 2026): the dots sat on top of the time; while they show, the time steps aside (the badge stays). */
+body:not(.is-mobile) .aic-bot-row:hover .aic-bot-row__day, body:not(.is-mobile) .aic-bot-row:focus-within .aic-bot-row__day { visibility: hidden; }
 /* On a touch screen a tap is also a hover: a button that a hover fades in made
    the first tap on a bot only show it, and a second tap open the bot (an
    iPhone, 2026-12-02). There, the button is always shown, quietly, so a tap
