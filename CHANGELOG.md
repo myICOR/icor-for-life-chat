@@ -2,6 +2,13 @@
 
 All notable changes to ICOR AI Chat. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.1.5] - 2026-12-09
+
+- **The quote bar goes the moment you click away.** It hides with the selection: a click outside it, an empty selection, or another window in front. A click that leaves the selection as it was (on a button, beside the text) no longer brings it back.
+- **The quote bar no longer covers words.** It sits after the end of the selection when nothing follows on that line, else in the space beside the text, level with the selection; only in a narrow chat with no space beside the text does it go above the words.
+- **Select while a bot is still writing.** Words you select in an answer that is still coming in stay selected, and the bar stays with them; the rest of the answer catches up as soon as you let go.
+- **No flicker when you click into another window or tab.** The context chips under the message box, and the week's chart in Session, are drawn again only when they change.
+
 ## [2.1.4] - 2026-12-09
 
 - **See what a session last got done.** In the Bots list and the session switcher, a working session's second line shows its last finished step in a few words ("Tests 1184/1184 passed", "Pushed fix/2.1.3", "Edited Planner.ts") instead of "Working", with a small breathing mark and the time since that step. A session with no new step for 15 minutes reads "no new step" with a dashed mark, so one that stopped moving is seen at once.
