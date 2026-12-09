@@ -221,6 +221,22 @@ export function kindOf(opts: { handover?: boolean; done?: boolean }): ExchangeKi
   return opts.done ? 'done' : opts.handover ? 'handover' : 'ask';
 }
 
+/* A COMPLETION REPORT NAMES ITS EVIDENCE (2.1.1, found live: a handover closed with "Done." while half of it was not
+ * built). done: true carries what was done, something to check it by (a link, a file or note, a version, a commit, a
+ * test result) and what is still open (or that nothing is). */
+
+/** Why a completion report is refused, or [] when it carries its substance. */
+export function completionProblems(text: string): string[] {
+  const t = text.trim();
+  const out: string[] = [];
+  const words = t.split(/\s+/).filter(Boolean).length;
+  if (words < 15) out.push('it is only a few words: say what was done');
+  const evidence = /\[\[[^\]]+\]\]|https?:\/\/\S+|\b\d+\.\d+\.\d+\b|\b[0-9a-f]{7,40}\b|(?:^|\s)[\w.-]+\/[\w./ -]+|\b\w+\.(?:md|ts|js|json|css|py|html|png|pdf)\b|#\d+\b|\b\d+\s*(?:\/|of)\s*\d+\s*(?:tests?|pass)/i;
+  if (!evidence.test(t)) out.push('it names no evidence: a link, a note or file, a version, a commit, a pull request or a test result');
+  if (!/\b(open|left|still|remain|remaining|next|todo|to do|not yet|missing|nothing else|waits?|pending)\b/i.test(t)) out.push('it does not say what is still open (or that nothing is)');
+  return out;
+}
+
 /** A card's heading: "Forge needs you", "Forge finished", … */
 export function personCardTitle(kind: CardKind, fromName: string): string {
   switch (kind) {
@@ -298,7 +314,7 @@ export function deliveredNote(m: DeliveredMessage, where: string): string {
     case 'done':
       return `${m.fromName} reports the work you handed over${m.re ? ` (${m.re})` : ''} as finished, from ${where}. The person sees it as a card. Take it into your work; nothing goes back by itself. ${forYou}`;
     case 'handover':
-      return `${threadSystemNote(m.fromName, where)} This is work handed over to you: say in your answer what you take on. It stays open until you report back: when it is finished, in this turn or many turns or days later, send one completion with message_bot (${reach}, reply_to "${m.id}", done: true): what was done, links, what is still open. ${forYou} Start a nested session of your own when the work needs its own focus.`;
+      return `${threadSystemNote(m.fromName, where)} This is work handed over to you: say in your answer what you take on. It stays open until you report back: when it is finished, in this turn or many turns or days later, send one completion with message_bot (${reach}, reply_to "${m.id}", done: true): what was done, its evidence (links, notes or files, versions, commits, test results) and what is still open. A bare "Done." is refused. ${forYou} Start a nested session of your own when the work needs its own focus.`;
     default:
       return `${threadSystemNote(m.fromName, where)} ${forYou}`;
   }
@@ -353,7 +369,7 @@ export interface Reply {
 export function replyText(r: Reply, toName: string): string {
   const head = `<icor-reply id="${attr(r.id)}" to="${attr(r.to.bot)}"${r.to.session ? ` to-session="${attr(r.to.session)}"` : ''} state="${r.state}">`;
   const said =
-    r.state === 'answered' ? `${toName} answered:\n\n${r.text.trim() || 'Done.'}`
+    r.state === 'answered' ? `${toName} answered:\n\n${r.text.trim() || '(no words)'}`
     : r.state === 'delivered' ? `Delivered to ${toName} (message ${r.id}). It is worked on in its own chat; its answer comes into this chat later as a message of its own. Carry on now: don't wait for it and don't say it has answered.`
     : r.state === 'waiting' ? `${toName} has the message and is still working on it in its own chat. Tell the person its answer will come; it is shown here when it does.`
     : `The message did not reach ${toName}: ${r.text}`;

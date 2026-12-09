@@ -127,7 +127,7 @@ import { obsidianBridge } from '../obsidian/bridge';
 import { inTabArea } from '../obsidian/windows';
 import { ASK_BOT_WAIT_MS, clampSpeed, renderCall, spokenPart, spokenRequest, voiceReply } from '../voice/protocol';
 import { peerSessionName } from '../bots/sessions';
-import { answersGoBack, personCardTitle, kindOf, mentionNote, mentionTargets, openJobsNote, parseDelivered, pinnedText, refFor, replyText, resolveTarget, sameParty, sessionLabel, sideThreadNote, threadCallout, threadGist } from '../bots/botMessages';
+import { answersGoBack, completionProblems, personCardTitle, kindOf, mentionNote, mentionTargets, openJobsNote, parseDelivered, pinnedText, refFor, replyText, resolveTarget, sameParty, sessionLabel, sideThreadNote, threadCallout, threadGist } from '../bots/botMessages';
 import type { DeliveredMessage, MentionTarget, Party } from '../bots/botMessages';
 import { BotTalkView } from './BotTalkView';
 import { shapeOfTool } from '../bots/work';
@@ -4345,6 +4345,9 @@ export class ChatView extends ItemView implements MirrorSource {
       if (!re) return 'done: true needs reply_to: the id of the work that was handed to you.';
       if (re.kind !== 'handover' || !sameParty(re.to, from)) return 'Only work handed over to this session (handover) can be reported finished from here.';
       if (re.state === 'done') return 'That work is already reported finished.';
+      // A report names its evidence (2.1.1): a bare "Done." is refused, and the work stays open.
+      const problems = completionProblems(text);
+      if (problems.length) return `Not sent: a completion report needs its substance, and ${problems.join('; ')}. The work stays open. Write what was done, the evidence (links, notes, versions, commits, test results) and what is still open, then send it again with done: true.`;
       to = re.from;
     } else {
       const target = resolveTarget({ bot: botName, session: sessionName }, registry.bots, registry.sessionData.nested);

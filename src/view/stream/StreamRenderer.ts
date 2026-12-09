@@ -3457,6 +3457,11 @@ export class StreamRenderer {
         if (state === 'done' && call.thread.state === 'open') this.paintThread(call.thread, 'done');
         continue;
       }
+      // Work handed over, open, with no answer yet (2.1.1): its word only; the answer, if one comes, is drawn then.
+      if (state === 'open' && !answer.trim()) {
+        this.paintThread(call.thread, 'open');
+        continue;
+      }
       if (state === 'failed') this.failThread(call, answer, true);
       else this.placeReply(call, answer, state);
       this.keepWorkingLast();
