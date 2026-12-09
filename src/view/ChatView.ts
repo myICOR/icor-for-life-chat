@@ -1178,9 +1178,11 @@ export class ChatView extends ItemView implements MirrorSource {
     this.composer?.setProviders(this.plugin.detectedProviders(), this.plugin.missingProviders());
     this.composer?.setModeDetail(this.runtime?.modeLabel?.(this.permissionMode) ?? null);
     if (!this.runtime) this.requireRuntime();
-    this.stream.renderEmptyState();
+    /* A SESSION WITH HISTORY NEVER OPENS ON THE WELCOME (2.0.4): its shape shows while its messages are read. */
+    if (this.historyPending) this.stream.renderLoading();
+    else this.stream.renderEmptyState();
     this.renderBotIntro();
-    this.paintStarters();
+    if (!this.historyPending) this.paintStarters();
     this.renderPins();
     this.paintSetup();
     this.register(this.plugin.onDetections(() => {
@@ -2178,6 +2180,8 @@ export class ChatView extends ItemView implements MirrorSource {
     }
     const id = this.adoptNestedRecord();
     if (id && this.stream && this.app.workspace.layoutReady) await this.resume(id);
+    // The records are read: a tab with no session to resume is an empty chat, with its welcome (2.0.4).
+    else if (!this.resuming && (this.app.workspace.layoutReady || !this.resumeSessionId)) this.settleHistory();
   }
 
   /**
@@ -2192,12 +2196,42 @@ export class ChatView extends ItemView implements MirrorSource {
     this.app.workspace.onLayoutReady(() => {
       this.restoreQueued = false;
       const id = this.adoptNestedRecord() ?? this.resumeSessionId;
-      if (!id || this.session || !this.stream || this.transcript.length > 0 || this.remoteControlHandedOff) return;
+      if (!id || this.session || !this.stream || this.transcript.length > 0 || this.remoteControlHandedOff) {
+        // A nested record still unknown waits for the bots (adoptNestedRecordAndResume); anything else settles now.
+        if (!(this.nestedId && !this.plugin.bots.isLoaded)) this.settleHistory();
+        return;
+      }
       void this.resume(id, { start: false });
     });
   }
 
   private restoreQueued = false;
+
+  /** A session with history is on its way into this tab: the stream shows its shape, not the welcome (2.0.4). */
+  private historyPending = false;
+
+  /**
+   * THE TAB KNOWS IT HAS HISTORY BEFORE IT HAS READ IT (2.0.4). Called before the view opens (a session opened from
+   * the Bots list) or the moment its state names a session (a tab restored with the window): the welcome of an
+   * empty chat never shows over a conversation that is still being read.
+   */
+  expectHistory(): void {
+    if (this.session || this.transcript.length > 0) return;
+    this.historyPending = true;
+    // Only into a stream with nothing in it: never under a note or an error already shown.
+    if (this.stream && this.stream.isEmpty && !this.column?.querySelector('.aic-note, .aic-error')) this.stream.renderLoading();
+  }
+
+  /** The history came, or turned out not to come: the loading shape gives way, to the welcome when nothing was drawn. */
+  private settleHistory(): void {
+    if (!this.historyPending) return;
+    this.historyPending = false;
+    if (!this.stream?.isLoading) return;
+    this.stream.renderEmptyState();
+    this.stream.renderEmptyVault(vaultContextParts(this.vaultContext));
+    this.renderBotIntro();
+    this.paintStarters();
+  }
 
   override async setState(state: unknown, result: unknown): Promise<void> {
     let arrivedId: string | null = null;
@@ -2271,6 +2305,10 @@ export class ChatView extends ItemView implements MirrorSource {
         this.remoteControlSessionId = heldId;
       }
     }
+    /* Before anything is awaited, so no frame shows the welcome: a session id means history to read; so does a
+       nested session whose record is not read yet (the bots are read a moment after the window opens). */
+    if (!this.session && !this.remoteControlHandedOff
+      && (arrivedId || this.resumeSessionId || (this.nestedId && !this.plugin.bots.isLoaded))) this.expectHistory();
     if (state && typeof state === 'object' && 'pins' in state) {
       /* Read back before the replay runs, so the replay finds pins already
          there and leaves the first-prompt rule alone: the stored tray is the
@@ -2522,6 +2560,7 @@ export class ChatView extends ItemView implements MirrorSource {
     // launcher's own call) is one resume, never a Notice.
     if (this.resuming && this.resuming.id === sessionId) return this.resuming.done;
     if (this.session) {
+      this.settleHistory();
       if (this.heldSessionId === sessionId) return;
       new Notice('This tab already has a conversation. Open a new tab to resume another.');
       return;
@@ -2532,6 +2571,7 @@ export class ChatView extends ItemView implements MirrorSource {
       const held = terminalLeafFor(this.app, sessionId);
       if (held) await this.app.workspace.revealLeaf(held);
       new Notice('This session is open in a terminal pane');
+      this.settleHistory();
       return;
     }
     /* THE SAME GUARD FOR REMOTE CONTROL (Vex H1): an id the plugin-level
@@ -2543,8 +2583,10 @@ export class ChatView extends ItemView implements MirrorSource {
        the original pane shows, not a dead end. */
     if (this.provider === 'claude' && heldSessionsHas(this.plugin.remoteControlHeld, sessionId)) {
       await this.showHandoffReadOnly(sessionId);
+      this.settleHistory();
       return;
     }
+    this.expectHistory();
     const done = (async (): Promise<void> => {
     const store = this.sessionStore;
     if (!store || !(await store.exists(sessionId, this.plugin.vaultPath))) {
@@ -2589,6 +2631,7 @@ export class ChatView extends ItemView implements MirrorSource {
       await done;
     } finally {
       if (this.resuming?.id === sessionId) this.resuming = null;
+      this.settleHistory();
     }
   }
 
@@ -2682,6 +2725,8 @@ export class ChatView extends ItemView implements MirrorSource {
     // Calls since the last message, not yet sent along with one, come last.
     if (this.botId) for (const call of this.plugin.bots.callsFor(this.botId)) this.paintCallCard(call);
     this.stream?.sealReplay();
+    // Drawn: the loading shape is gone (a replay with nothing to show ends on the welcome, as before).
+    this.settleHistory();
     this.scrollToEnd();
   }
 

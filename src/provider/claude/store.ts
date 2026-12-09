@@ -15,6 +15,7 @@ import { nodeModules } from '../../desktop/node';
 
 import { Normalizer, userTextOf } from './normalize';
 import { spliceHelper } from './helperRounds';
+import { ReplayCache } from '../replayCache';
 import type { SessionReplay, SessionStore, SessionSummary } from '../types';
 import type { ChatEvent } from '../../model/types';
 
@@ -214,7 +215,14 @@ async function spliceHelpers(sessionId: string, dir: string, entries: Array<{ ev
   } catch {
     return;
   }
+  /* ONLY THE HELPERS THE REPLAY SHOWS ARE READ (2.0.4). A long session keeps hundreds of helper transcripts (242 in
+     one of Forge's, read in 2.5 s while its tab showed nothing); the replay holds its newest messages only, and a
+     helper started before them has no row to go under (spliceHelper drops it). Its start is in its small
+     .meta.json, read first; a helper without one is read whole, as before. */
+  const shown = startedHelpers(entries);
   for (const agent of ids) {
+    const known = readHelperParent(sessionId, dir, agent);
+    if (known && !shown.has(known)) continue;
     let raws: unknown[] = [];
     try {
       raws = await getSubagentMessages(sessionId, agent, { dir });
@@ -229,6 +237,50 @@ async function spliceHelpers(sessionId: string, dir: string, entries: Array<{ ev
   }
 }
 
+/** The tool uses that started a helper in these entries: the helpers the replay has a row for. */
+export function startedHelpers(entries: ReadonlyArray<{ events: readonly ChatEvent[] }>): Set<string> {
+  const ids = new Set<string>();
+  for (const e of entries) for (const ev of e.events) if (ev.kind === 'subagent-start') ids.add(ev.agentId);
+  return ids;
+}
+
+/** Where the CLI keeps its sessions: its config folder (CLAUDE_CONFIG_DIR when set), then ~/.claude. */
+function configRoots(): string[] {
+  const { os: { homedir }, path: paths } = nodeModules();
+  return [process.env.CLAUDE_CONFIG_DIR, paths.join(homedir(), '.claude')].filter((r): r is string => typeof r === 'string' && r.length > 0);
+}
+
+/** Where the CLI keeps a helper's transcript, or null when it is not on this computer. */
+function helperFilePath(sessionId: string, dir: string, agentId: string): string | null {
+  const { fs: { existsSync, readdirSync }, path: paths } = nodeModules();
+  const join = (...parts: string[]): string => paths.join(...parts);
+  const name = `agent-${agentId}.jsonl`;
+  for (const root of configRoots()) {
+    const projects = join(root, 'projects');
+    const guess = join(projects, dir.replace(/[^a-zA-Z0-9]/g, '-'), sessionId, 'subagents', name);
+    if (existsSync(guess)) return guess;
+    if (!existsSync(projects)) continue;
+    for (const folder of readdirSync(projects)) {
+      const p = join(projects, folder, sessionId, 'subagents', name);
+      if (existsSync(p)) return p;
+    }
+  }
+  return null;
+}
+
+/** The tool use that started a helper, from its .meta.json beside the transcript; null when there is none to read. */
+function readHelperParent(sessionId: string, dir: string, agentId: string): string | null {
+  try {
+    const path = helperFilePath(sessionId, dir, agentId);
+    if (!path) return null;
+    const meta: unknown = JSON.parse(nodeModules().fs.readFileSync(path.replace(/\.jsonl$/, '.meta.json'), 'utf8'));
+    const id = meta && typeof meta === 'object' ? (meta as { toolUseId?: unknown }).toolUseId : null;
+    return typeof id === 'string' ? id : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * A helper's whole file, as the CLI wrote it: `<config>/projects/<the folder>/<session>/subagents/agent-<id>.jsonl`,
  * its messages in the order written, and the tool use that started it (its `.meta.json`). Null when it cannot be
@@ -236,22 +288,8 @@ async function spliceHelpers(sessionId: string, dir: string, entries: Array<{ ev
  */
 function readHelperFile(sessionId: string, dir: string, agentId: string): { records: unknown[]; parent: string | null } | null {
   try {
-    const { fs: { existsSync, readdirSync, readFileSync }, os: { homedir }, path: paths } = nodeModules();
-    const join = (...parts: string[]): string => paths.join(...parts);
-    const name = `agent-${agentId}.jsonl`;
-    const roots = [process.env.CLAUDE_CONFIG_DIR, join(homedir(), '.claude')].filter((r): r is string => typeof r === 'string' && r.length > 0);
-    let path: string | null = null;
-    for (const root of roots) {
-      const projects = join(root, 'projects');
-      const guess = join(projects, dir.replace(/[^a-zA-Z0-9]/g, '-'), sessionId, 'subagents', name);
-      if (existsSync(guess)) { path = guess; break; }
-      if (!existsSync(projects)) continue;
-      for (const folder of readdirSync(projects)) {
-        const p = join(projects, folder, sessionId, 'subagents', name);
-        if (existsSync(p)) { path = p; break; }
-      }
-      if (path) break;
-    }
+    const { fs: { readFileSync } } = nodeModules();
+    const path = helperFilePath(sessionId, dir, agentId);
     if (!path) return null;
     const records: unknown[] = [];
     const seen = new Set<string>();
@@ -299,8 +337,63 @@ export const claudeStore: SessionStore = {
   list: (cwd, limit) => listVaultSessions(cwd, limit),
   createdAt: (sessionId, cwd) => sessionCreatedAt(sessionId, cwd),
   exists: (sessionId, cwd) => sessionExists(sessionId, cwd),
-  read: (sessionId, cwd, cap) => readSessionReplay(sessionId, cwd, cap),
+  read: (sessionId, cwd, cap) => readKeptReplay(sessionId, cwd, cap),
   fork: (sessionId, cwd, upToMessageId) => forkVaultSession(sessionId, cwd, upToMessageId),
   rename: (sessionId, cwd, title) => renameVaultSession(sessionId, cwd, title),
-  delete: (sessionId, cwd) => deleteVaultSession(sessionId, cwd),
+  delete: async (sessionId, cwd) => {
+    for (const key of replays.keys()) if (key.includes(`\u0000${sessionId}\u0000`)) replays.drop(key);
+    await deleteVaultSession(sessionId, cwd);
+  },
 };
+
+/* The replays read in this window (2.0.4): a session opened again with its file unchanged draws at once. */
+const replays = new ReplayCache<SessionReplay>(6);
+
+async function readKeptReplay(sessionId: string, cwd: string, cap: number): Promise<SessionReplay> {
+  const key = `${cwd}\u0000${sessionId}\u0000${cap}`;
+  const stamp = sessionStamp(sessionId, cwd);
+  const kept = replays.get(key, stamp);
+  if (kept) return kept;
+  const fresh = await readSessionReplay(sessionId, cwd, cap);
+  // A session with nothing in it is not kept: its first message may be a moment away.
+  if (fresh.entries.length === 0) return fresh;
+  // Nor one with a helper still at work: its own file grows while the session's does not, and the stamp would not see it.
+  if (helperAtWork(fresh.entries)) return fresh;
+  // Stamped again after the read: a file that grew while it was read is not kept under the older stamp.
+  const after = sessionStamp(sessionId, cwd);
+  if (after !== null && after === stamp) replays.set(key, stamp, fresh);
+  return fresh;
+}
+
+/** A helper started in these entries that has not ended (and was not stopped): its work may still be coming. */
+export function helperAtWork(entries: ReadonlyArray<{ events: readonly ChatEvent[] }>): boolean {
+  const open = new Set<string>();
+  for (const e of entries) {
+    for (const ev of e.events) {
+      if (ev.kind === 'subagent-start' || ev.kind === 'subagent-resume') open.add(ev.agentId);
+      else if (ev.kind === 'subagent-end') open.delete(ev.agentId);
+    }
+  }
+  return open.size > 0;
+}
+
+/**
+ * A stored session's stamp: its file's size and time, and the time of its helpers' folder (a helper added). Null when
+ * the file is not where the CLI keeps it for this folder, and then nothing is kept.
+ */
+export function sessionStamp(sessionId: string, dir: string): string | null {
+  try {
+    const { fs: { statSync }, path: paths } = nodeModules();
+    for (const root of configRoots()) {
+      const base = paths.join(root, 'projects', dir.replace(/[^a-zA-Z0-9]/g, '-'), sessionId);
+      let file: { size: number; mtimeMs: number };
+      try { file = statSync(`${base}.jsonl`); } catch { continue; }
+      let helpers = 0;
+      try { helpers = statSync(paths.join(base, 'subagents')).mtimeMs; } catch { helpers = 0; }
+      return `${file.size}:${file.mtimeMs}:${helpers}`;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}

@@ -2,6 +2,12 @@
 
 All notable changes to ICOR AI Chat. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.0.4] - 2026-12-09
+
+- **A session with history opens on its history, never on the welcome of an empty chat.** Opening a bot's session (a nested session from the Bots list, or a tab that comes back with Obsidian) showed the face, Call, the vault line and the three starters for a few seconds, and only then the conversation, so it looked empty. While its messages are read the chat now shows the quiet shape of a conversation (no starters, no buttons), and the conversation replaces it.
+- **Long sessions open much faster.** Reading a session no longer reads the work of every helper it ever ran, only of the helpers in the messages the chat shows (a session with 240 helpers: 6.5 s down to under half a second).
+- **A session you opened before in this window opens at once** when nothing was said in it since: the last few conversations read are kept in memory, against their file's size and time, and read again when they changed.
+
 ## [2.0.3] - 2026-12-09
 
 - **Slack and other apps that need a registered app now connect with one short step and a browser sign-in.** Slack lets only apps registered in your workspace sign in, and asking for it used to end in "Connection failed" with no browser. Now "Connect an app" shows a card instead: for Slack, one button creates the Slack app from a prefilled manifest; you paste its Client ID and sign in in your browser. For any other such app (Asana, GitHub) the card shows the exact redirect address to register, with Copy. The Client ID, and a secret if you give one, are kept in Obsidian's keychain with the sign-in, never in a note.

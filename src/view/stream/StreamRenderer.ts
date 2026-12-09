@@ -304,6 +304,8 @@ export class StreamRenderer {
   /** Approval cards by tool-use id (1.8.0-test.18): the card is the control, the row in the block the record. */
   private readonly approvalCards = new Map<string, { el: HTMLElement; choose: (c: ApprovalChoice) => void }>();
   private emptyEl: HTMLElement | null = null;
+  /** The shape of a conversation being read (2.0.4), in place of the welcome. */
+  private loadingEl: HTMLElement | null = null;
   /** The Remote Control hand-off's own banner, appended as the transcript's own last block. */
   private handoffBannerEl: HTMLElement | null = null;
   /* THE WORKING INDICATOR, one per renderer, reused for the whole turn.
@@ -437,6 +439,7 @@ export class StreamRenderer {
 
   /** The empty state is typography: kicker, display line, one hand note. */
   renderEmptyState(): void {
+    this.clearLoading();
     if (this.emptyEl) return;
     const wrap = this.column.createDiv({ cls: 'aic-empty' });
     // The suite's eyebrow, in sentence case like the other plugins' (1.5.3, design review N4).
@@ -542,9 +545,40 @@ export class StreamRenderer {
     }
   }
 
+  /**
+   * A CONVERSATION ON ITS WAY (2.0.4). A tab that opens a session with history shows the shape of that history
+   * while it is read, never the welcome of an empty chat (Tom, 9 Dec 2026: the welcome made a long session look
+   * empty). INKLINE's skeleton: two exchanges, a message in its well and the reply's lines, breathing in the fill.
+   * No starters, no face, no words but the ones a screen reader hears. Whatever the stream draws next removes it.
+   */
+  renderLoading(): void {
+    if (this.loadingEl) return;
+    this.emptyEl?.remove();
+    this.emptyEl = null;
+    const wrap = this.column.createDiv({ cls: 'aic-loading', attr: { 'aria-busy': 'true', role: 'status', 'aria-label': 'Opening the conversation' } });
+    for (const lines of [3, 2]) {
+      wrap.createDiv({ cls: lines === 3 ? 'aic-loading__well' : 'aic-loading__well aic-loading__well--short' }).createDiv({ cls: 'ik-skel ik-skel--line' });
+      const reply = wrap.createDiv({ cls: 'aic-loading__reply' });
+      for (let i = 0; i < lines; i += 1) reply.createDiv({ cls: 'ik-skel ik-skel--line' });
+    }
+    this.loadingEl = wrap;
+  }
+
+  /** Whether the stream shows the loading shape (and nothing else). */
+  get isLoading(): boolean {
+    return this.loadingEl !== null;
+  }
+
+  /** The loading shape goes, without drawing anything in its place. */
+  clearLoading(): void {
+    this.loadingEl?.remove();
+    this.loadingEl = null;
+  }
+
   private clearEmptyState(): void {
     this.emptyEl?.remove();
     this.emptyEl = null;
+    this.clearLoading();
   }
 
   /**
