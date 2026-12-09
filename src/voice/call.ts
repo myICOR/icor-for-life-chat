@@ -12,12 +12,13 @@
  * once when the person talks over it. */
 
 import {
-  ASK_BOT_TOOL, audioChunk, voiceReply, contextualUpdate, floatToPcm16Base64, initiationMessage, parseIncoming, pcm16Base64ToFloat, pong, resample,
+  ASK_BOT_TOOL, audioChunk, voiceReply, contextualUpdate, callSoFar, floatToPcm16Base64, initiationMessage, parseIncoming, pcm16Base64ToFloat, pong, resample,
   sampleRateOf, toolResult, userMessage, isModeratedVoiceRefusal,
 } from './protocol';
-import type { CallLine, CallSetup } from './protocol';
+import type { BotVoice, CallLine, CallSetup } from './protocol';
 
-export type CallPhase = 'connecting' | 'listening' | 'thinking' | 'speaking' | 'ended';
+/** `switching`: a new voice or speed is being connected mid-call (2.0.6). */
+export type CallPhase = 'connecting' | 'listening' | 'thinking' | 'speaking' | 'switching' | 'ended';
 
 export interface CallHandlers {
   phase(phase: CallPhase): void;
@@ -74,8 +75,19 @@ export class VoiceCall {
   private busy = 0;
   private lastInterruption = -1;
   private nodes: AudioNode[] = [];
+  /** The socket in use has said who it is (its metadata came): only then may it be swapped for another voice. */
+  private live = false;
+  /** A new voice or speed waiting for the voice to finish what it is saying. */
+  private switchTo: { voice: BotVoice; url: string } | null = null;
+  /** The socket in use was opened mid-call for a new voice: it is told the call so far. */
+  private resumed = false;
 
-  constructor(private readonly signedUrl: string, private readonly setup: CallSetup, private readonly on: CallHandlers) {}
+  constructor(private readonly signedUrl: string, private setup: CallSetup, private readonly on: CallHandlers) {}
+
+  /** The voice and speed the call speaks with now. */
+  get voice(): BotVoice {
+    return this.setup.voice;
+  }
 
   async connect(): Promise<void> {
     liveCalls.add(this);
@@ -95,11 +107,20 @@ export class VoiceCall {
       this.stream.getTracks().forEach((t) => t.stop());
       return;
     }
+    this.open(this.signedUrl);
+  }
+
+  /** A socket for the call: the first, or one for a new voice. Only the socket in use is listened to. */
+  private open(url: string): void {
     // The signed URL as it is: ElevenLabs refuses the handshake when another `source` is added (0.22.3).
-    const socket = new WebSocket(this.signedUrl, ['convai']);
+    const socket = new WebSocket(url, ['convai']);
     this.socket = socket;
-    socket.addEventListener('open', () => socket.send(JSON.stringify(initiationMessage(this.setup))));
+    this.live = false;
+    socket.addEventListener('open', () => {
+      if (socket === this.socket) socket.send(JSON.stringify(initiationMessage(this.setup)));
+    });
     socket.addEventListener('message', (ev: MessageEvent) => {
+      if (socket !== this.socket) return;
       let raw: unknown = null;
       try {
         raw = JSON.parse(String(ev.data));
@@ -109,16 +130,54 @@ export class VoiceCall {
       void this.handle(raw);
     });
     socket.addEventListener('close', (ev: CloseEvent) => {
-      if (this.over) return;
-      if (ev.code !== 1000 && ev.reason && isModeratedVoiceRefusal(ev.reason)) {
+      // A socket left behind for a new voice closes quietly.
+      if (this.over || socket !== this.socket) return;
+      if (this.resumed && !this.live) this.on.error('The new voice could not connect, so the call ended. Your choice is saved for the next call.');
+      else if (ev.code !== 1000 && ev.reason && isModeratedVoiceRefusal(ev.reason)) {
         // The chat calls again with a voice calls may use, and says why; else the person is told what to change.
         if (!this.on.voiceRefused?.()) this.on.error(this.moderatedVoiceWords());
       } else if (ev.code !== 1000 && ev.reason) this.on.error(`The call ended: ${ev.reason}`);
       this.finish();
     });
     socket.addEventListener('error', () => {
-      if (!this.over) this.on.error('The voice connection failed.');
+      if (!this.over && socket === this.socket) this.on.error('The voice connection failed.');
     });
+  }
+
+  /**
+   * A NEW VOICE OR SPEED, MID-CALL (2.0.6). ElevenLabs sets both when a
+   * conversation starts, so the call moves to a new conversation: once the
+   * voice has finished what it is saying and no request is with the bot, the
+   * socket is closed, a new one opens with the new voice, and it is told the
+   * call so far. The microphone, the lines, the timer and the call's end stay
+   * the call's own: one call, one record. `url` is a fresh signed address.
+   */
+  switchVoice(voice: BotVoice, url: string): void {
+    if (this.over) return;
+    this.switchTo = { voice, url };
+    this.maybeSwitch();
+  }
+
+  private maybeSwitch(): void {
+    const next = this.switchTo;
+    if (!next || this.over || !this.live || this.busy > 0 || this.sources.length) return;
+    this.switchTo = null;
+    const old = this.socket;
+    this.socket = null;
+    this.stopPlayback();
+    this.pending = [];
+    this.pendingLength = 0;
+    try {
+      old?.close(1000, 'Switching voice');
+    } catch {
+      // Already closed.
+    }
+    // No greeting on the new connection: the call is already going.
+    this.setup = { ...this.setup, voice: next.voice, firstMessage: '' };
+    this.lastInterruption = -1;
+    this.resumed = true;
+    this.on.phase('switching');
+    this.open(next.url);
   }
 
   /** The voice was refused for live moderation: name the bot and where to pick another (2.0.8). */
@@ -137,8 +196,12 @@ export class VoiceCall {
         this.conversationId = e.conversationId;
         this.inputRate = sampleRateOf(e.inputFormat);
         this.outputRate = sampleRateOf(e.outputFormat);
+        this.live = true;
+        // A new voice mid-call hears what was said, so it goes on where the call was.
+        if (this.resumed && this.lines.length) this.send(contextualUpdate(callSoFar(this.setup.botName, this.lines)));
         await this.startAudio();
-        if (!this.over) this.on.phase('listening');
+        if (!this.over) this.on.phase(this.busy ? 'thinking' : 'listening');
+        this.maybeSwitch();
         return;
       case 'audio':
         if (e.eventId <= this.lastInterruption) return;
@@ -204,7 +267,8 @@ export class VoiceCall {
       this.send(toolResult(callId, `That did not work: ${error instanceof Error ? error.message : String(error)}`, true));
     } finally {
       this.busy -= 1;
-      if (!this.busy && !this.over) this.on.phase('listening');
+      if (!this.busy && !this.over && !this.sources.length) this.on.phase('listening');
+      this.maybeSwitch();
     }
   }
 
@@ -296,6 +360,7 @@ export class VoiceCall {
     src.onended = () => {
       this.sources = this.sources.filter((s) => s !== src);
       if (!this.sources.length && !this.over) this.on.phase(this.busy ? 'thinking' : 'listening');
+      this.maybeSwitch();
     };
   }
 
@@ -332,6 +397,7 @@ export class VoiceCall {
     liveCalls.delete(this);
     if (this.over) return;
     this.over = true;
+    this.switchTo = null;
     this.stopPlayback();
     for (const n of this.nodes) {
       try {

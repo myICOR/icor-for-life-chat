@@ -1,24 +1,21 @@
 /* THE QUIET BAR OVER A SELECTION IN AN ANSWER (1.8.0-test.11, Asana "Quote part of an answer").
  *
- * Select words in a bot's answer and a small bar rises over them: "Quote" (the words go to the top of the message
- * box as a quote) and "Reply here" (a small box opens at the words, the quote above it, and what is written there is
- * sent as the next message with the quote). INKLINE's format bar is the pattern: one thin outline like a menu, no
- * shadow, quiet buttons; pressed is never the marker.
+ * Select words in a bot's answer and a small bar rises over them with one button, "Quote and reply": the words go to
+ * the top of the message box as a row with its reply field open (2.0.6-comments). It was two, Quote and Reply here,
+ * and Reply here sent at once: Tom, 9 Dec 2026, "our version is confusing as we have reply which directly sends it,
+ * and quote which doesn't allow to stack answers". INKLINE's format bar is the pattern: one thin outline like a
+ * menu, no shadow, quiet buttons; pressed is never the marker.
  *
  * The bar lives in the scroller, not in the column, so it scrolls with the words it belongs to and is never counted
- * as a message. It never takes a key Obsidian already uses: Escape closes the reply box only while the box has the
- * focus, and the keyboard way to quote is a command people can rebind (main.ts). */
+ * as a message. It never takes a key Obsidian already uses: the row's reply field in the box handles its keys only
+ * while it has the focus, and the keyboard way to quote is a command people can rebind (main.ts). */
 
-import { setIcon, setTooltip } from 'obsidian';
+import { setTooltip } from 'obsidian';
 import { cleanQuote } from './quotes';
 
 export interface QuoteBarCallbacks {
-  /** Quote these words in the message box. */
+  /** Quote these words in the message box, their reply field open. */
   onQuote: (quote: string) => void;
-  /** Send this as the next message, about these words. */
-  onReply: (quote: string, words: string) => void;
-  /** The bot's name for the box's placeholder ("Reply to Holista"); null: "Reply". */
-  botName: () => string | null;
   /** The key that quotes, as Obsidian shows it (⌥⌘Q), or null when none is set. */
   quoteKey?: () => string | null;
 }
@@ -42,7 +39,6 @@ export function selectedAnswerText(column: HTMLElement): { text: string; range: 
 
 export class QuoteBar {
   private bar: HTMLElement | null = null;
-  private box: HTMLElement | null = null;
   private pointerDown = false;
   private timer: number | null = null;
   private readonly doc: Document;
@@ -53,7 +49,7 @@ export class QuoteBar {
     const onSelection = (): void => this.schedule();
     const onDown = (ev: PointerEvent): void => {
       const t = ev.target as Node | null;
-      if (t && (this.bar?.contains(t) || this.box?.contains(t))) return;
+      if (t && this.bar?.contains(t)) return;
       this.pointerDown = true;
       this.hideBar();
     };
@@ -101,8 +97,6 @@ export class QuoteBar {
   }
 
   private evaluate(): void {
-    // While the reply box is open it is the conversation's focus: a selection elsewhere does not move it.
-    if (this.box) return;
     const hit = selectedAnswerText(this.column);
     if (!hit) {
       this.hideBar();
@@ -134,22 +128,14 @@ export class QuoteBar {
       const bar = scroller.createDiv({ cls: 'aic-quotebar' });
       bar.setAttr('role', 'toolbar');
       bar.setAttr('aria-label', 'The selected words');
-      const quote = bar.createEl('button', { cls: 'aic-quotebar__btn', type: 'button', text: 'Quote' });
+      const quote = bar.createEl('button', { cls: 'aic-quotebar__btn', type: 'button', text: 'Quote and reply' });
       const key = this.cb.quoteKey?.() ?? null;
-      setTooltip(quote, key ? `Quote in your message (${key})` : 'Quote in your message');
+      setTooltip(quote, key ? `Quote in your message and reply to it (${key})` : 'Quote in your message and reply to it');
       quote.addEventListener('mousedown', (ev) => ev.preventDefault());
       quote.addEventListener('click', () => {
         const hit = selectedAnswerText(this.column);
         if (hit) this.cb.onQuote(hit.text);
         this.hideBar();
-      });
-      bar.createSpan({ cls: 'aic-quotebar__sep' });
-      const reply = bar.createEl('button', { cls: 'aic-quotebar__btn', type: 'button', text: 'Reply here' });
-      setTooltip(reply, 'Reply to these words right here');
-      reply.addEventListener('mousedown', (ev) => ev.preventDefault());
-      reply.addEventListener('click', () => {
-        const hit = selectedAnswerText(this.column);
-        if (hit) this.openBox(hit.text, hit.range.getBoundingClientRect());
       });
       this.bar = bar;
     }
@@ -161,77 +147,9 @@ export class QuoteBar {
     this.bar = null;
   }
 
-  /** The small reply box at the words: the quote above, a field, send. */
-  openBox(quote: string, rect: DOMRect): void {
-    this.hideBar();
-    this.closeBox();
-    const scroller = this.scroller();
-    const box = scroller.createDiv({ cls: 'aic-replybox' });
-    box.setAttr('role', 'dialog');
-    box.setAttr('aria-label', 'Reply to the selected words');
-    box.createDiv({ cls: 'aic-replybox__quote', text: quote });
-    const row = box.createDiv({ cls: 'aic-replybox__row' });
-    const field = row.createEl('textarea', { cls: 'aic-replybox__input' });
-    field.rows = 1;
-    const who = this.cb.botName();
-    field.placeholder = who ? `Reply to ${who}` : 'Reply';
-    field.setAttr('aria-label', field.placeholder);
-    const send = row.createEl('button', { cls: 'aic-replybox__send', type: 'button' });
-    setIcon(send, 'arrow-up');
-    send.setAttr('aria-label', 'Send');
-    setTooltip(send, 'Send (↵)');
-    send.disabled = true;
-    const grow = (): void => {
-      field.setCssStyles({ height: 'auto' });
-      field.setCssStyles({ height: `${Math.min(field.scrollHeight, 140)}px` });
-      send.disabled = field.value.trim().length === 0;
-    };
-    const go = (): void => {
-      const words = field.value.trim();
-      if (!words) return;
-      this.closeBox();
-      this.doc.getSelection()?.removeAllRanges();
-      this.cb.onReply(quote, words);
-    };
-    field.addEventListener('input', grow);
-    field.addEventListener('keydown', (ev) => {
-      // The box's own keys, only while it has the focus: Enter sends, Shift+Enter is a new line, Escape closes.
-      if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
-        ev.preventDefault();
-        go();
-      } else if (ev.key === 'Escape') {
-        ev.preventDefault();
-        ev.stopPropagation();
-        this.closeBox();
-      }
-    });
-    send.addEventListener('click', go);
-    // A click outside closes it, unless something was written: nothing typed is ever lost to a stray click.
-    const outside = (ev: PointerEvent): void => {
-      if (box.contains(ev.target as Node)) return;
-      if (field.value.trim()) return;
-      this.closeBox();
-    };
-    this.doc.addEventListener('pointerdown', outside, true);
-    this.boxCleanup = () => this.doc.removeEventListener('pointerdown', outside, true);
-    this.box = box;
-    this.place(box, rect, true);
-    window.setTimeout(() => field.focus(), 0);
-  }
-
-  private boxCleanup: (() => void) | null = null;
-
-  closeBox(): void {
-    this.boxCleanup?.();
-    this.boxCleanup = null;
-    this.box?.remove();
-    this.box = null;
-  }
-
   destroy(): void {
     if (this.timer !== null) window.clearTimeout(this.timer);
     this.hideBar();
-    this.closeBox();
     for (const c of this.cleanups) c();
   }
 }

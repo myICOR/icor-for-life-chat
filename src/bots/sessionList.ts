@@ -179,6 +179,7 @@ export function removeSession(data: SessionStoreData, bot: string, id: string): 
   if (data.pinned) delete data.pinned[key];
   if (data.archived) delete data.archived[key];
   if (data.goals) delete data.goals[key];
+  if (data.goalsReached) delete data.goalsReached[key];
   return out;
 }
 

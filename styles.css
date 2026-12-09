@@ -1397,7 +1397,7 @@ body.is-mobile .ik-seg.ik-seg, body.is-mobile .ik-seg.ik-seg.ik-seg--sm { --ik-s
    never carries a colour of its own: no hex here or anywhere below
    (test/kit.test.mjs). The marker is one thing per view: Send. The rooms
    (Ink, Paper) are the theme's business, so the old room split is gone. */
-.aic-root, .aic-settings, .aic-menu, .aic-lightbox, .aic-switcher, .aic-session-menu, .aic-ctx-modal, .aic-bots, .aic-bot-details, .aic-face, .aic-voice-grid, .aic-auth-pop, .aic-usage, .aic-running-card {
+.aic-root, .aic-settings, .aic-menu, .aic-lightbox, .aic-switcher, .aic-session-menu, .aic-ctx-modal, .aic-bots, .aic-bot-details, .aic-face, .aic-voice-grid, .aic-auth-pop, .aic-usage, .aic-running-card, .aic-comment, .aic-commentbtn {
   --aic-marker: var(--ik-marker, var(--interactive-accent));
   --aic-marker-fill: var(--ik-marker, var(--interactive-accent));
   --aic-marker-up: var(--ik-marker-deep, var(--interactive-accent-hover));
@@ -4704,21 +4704,59 @@ button.aic-bot-details__swatch.is-on:not(.clickable-icon) { outline: 2px solid v
 .aic-root.aic-root.aic-root .aic-replybox__send:disabled { color: var(--aic-faint); background: none; cursor: default; }
 .aic-root.aic-root.aic-root .aic-replybox__send .svg-icon { width: 15px; height: 15px; }
 
-/* H.3d THE QUOTES WAITING IN THE BOX: at the top of the card, each a quiet quote with its ×. */
+/* H.3d THE QUOTE ROWS WAITING IN THE BOX (2.0.6-comments): at the top of the card, each a row with its quote on one
+   line, "With reply" once something is said to it, and its ×; a click opens its own reply field under it. */
 .aic-cquotes { display: flex; flex-direction: column; gap: var(--size-2-3, 6px); margin-bottom: var(--size-4-2, 8px); }
 .aic-cquotes.is-empty { display: none; }
-.aic-cquote { display: flex; align-items: flex-start; gap: var(--size-2-3, 6px); padding-left: 10px; border-left: 2px solid var(--aic-hairline-emphasis); }
-.aic-cquote__text {
+.aic-cquote { display: flex; flex-direction: column; gap: var(--size-2-1, 2px); padding-left: 10px; border-left: 2px solid var(--aic-hairline-emphasis); }
+.aic-cquote__head { display: flex; align-items: center; gap: var(--size-2-3, 6px); min-width: 0; }
+.aic-root.aic-root.aic-root .aic-cquote__main {
   flex: 1 1 auto;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: var(--size-2-3, 6px);
+  min-width: 0;
+  height: auto;
+  min-height: 24px;
+  margin: 0;
+  padding: var(--size-2-1, 2px) var(--size-4-1, 4px);
+  border: 0;
+  border-radius: var(--ik-r-chip, 6px);
+  background: none;
+  box-shadow: none;
   color: var(--aic-dim);
+  font-family: var(--aic-body);
+  font-size: var(--ik-t-ui, 13.5px);
+  font-weight: 400;
+  line-height: 1.45;
+  text-align: start;
+  cursor: pointer;
+}
+.aic-root.aic-root.aic-root .aic-cquote__main:hover { background: var(--aic-wash); color: var(--aic-paper); }
+.aic-cquote__text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aic-cquote__src { display: inline-flex; align-items: center; gap: var(--size-4-1, 4px); flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--aic-faint); font-size: var(--ik-t-meta, 12px); }
+.aic-cquote__src-icon { display: inline-flex; flex: none; }
+.aic-cquote__src-icon .svg-icon { width: 12px; height: 12px; }
+.aic-cquote__tag { flex: none; padding: 0 var(--size-2-3, 6px); border-radius: var(--ik-r-chip, 6px); background: var(--aic-wash); color: var(--aic-dim); font-size: var(--ik-t-meta, 12px); line-height: 18px; white-space: nowrap; }
+.aic-root .aic-cquotes textarea.aic-cquote__reply.aic-cquote__reply {
+  width: 100%;
+  min-height: 28px;
+  max-height: 160px;
+  margin: 0;
+  padding: var(--size-4-1, 4px) var(--size-4-2, 8px);
+  border: 0;
+  border-radius: var(--ik-r-row, 8px);
+  background: var(--aic-input);
+  box-shadow: inset 0 0 0 1px var(--aic-hairline);
+  outline: none;
+  /* eslint-disable-next-line css/use-baseline -- Obsidian desktop is a pinned Chromium */
+  resize: none;
+  color: var(--aic-paper);
+  font-family: var(--aic-body);
   font-size: var(--ik-t-ui, 13.5px);
   line-height: 1.45;
-  white-space: pre-wrap;
 }
+.aic-root .aic-cquotes textarea.aic-cquote__reply.aic-cquote__reply:focus { box-shadow: inset 0 0 0 1px var(--aic-focus-edge); }
 .aic-root.aic-root.aic-root .aic-cquote__x {
   display: inline-flex;
   align-items: center;
@@ -4738,6 +4776,116 @@ button.aic-bot-details__swatch.is-on:not(.clickable-icon) { outline: 2px solid v
 }
 .aic-root.aic-root.aic-root .aic-cquote__x:hover { background: var(--aic-wash); color: var(--aic-paper); }
 .aic-root.aic-root.aic-root .aic-cquote__x .svg-icon { width: 12px; height: 12px; }
+/* A sent message's pairs: each reply under its quote line, a smaller bubble; a comment's quote names its file. */
+.aic-root .aic-user-quotes .aic-user-reply { max-width: 100%; }
+.aic-user-quote__src { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--aic-faint); font-size: var(--ik-t-meta, 12px); }
+
+/* H.3e COMMENTS ON OPEN CONTENT (2.0.6-comments): the button beside a selection in a note, a canvas or a PDF, and the
+   box it opens. Both float over the page, so they carry the one floating shadow; neither is the marker. */
+.aic-commentbtn.aic-commentbtn {
+  position: fixed;
+  z-index: var(--layer-popover, 30);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--size-2-3, 6px);
+  height: 28px;
+  min-height: 0;
+  margin: 0;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--ik-r-btn, 10px);
+  background: var(--aic-overlay);
+  box-shadow: inset 0 0 0 1px var(--aic-hairline), var(--aic-float-shadow);
+  color: var(--aic-paper);
+  font-family: var(--aic-body);
+  font-size: var(--ik-t-ui, 13.5px);
+  font-weight: 500;
+  cursor: pointer;
+  /* eslint-disable-next-line css/use-baseline -- Obsidian desktop is a pinned Chromium */
+  user-select: none;
+}
+.aic-commentbtn.aic-commentbtn:hover { background: var(--aic-surface-3); }
+.aic-commentbtn__icon { display: inline-flex; color: var(--aic-dim); }
+.aic-commentbtn__icon .svg-icon { width: 14px; height: 14px; }
+.aic-comment {
+  position: fixed;
+  z-index: var(--layer-popover, 30);
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-2, 8px);
+  width: min(380px, calc(100vw - 16px));
+  padding: var(--size-4-3, 12px);
+  border-radius: var(--ik-r-card, 14px);
+  background: var(--aic-overlay);
+  box-shadow: inset 0 0 0 1px var(--aic-hairline-emphasis), var(--aic-float-shadow);
+  color: var(--aic-paper);
+  font-family: var(--aic-body);
+}
+.aic-comment__where { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--aic-faint); font-size: var(--ik-t-meta, 12px); }
+.aic-comment__quote {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  padding-left: 10px;
+  border-left: 2px solid var(--aic-hairline-emphasis);
+  color: var(--aic-dim);
+  font-size: var(--ik-t-ui, 13.5px);
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+.aic-comment textarea.aic-comment__input.aic-comment__input {
+  width: 100%;
+  min-height: 48px;
+  max-height: 180px;
+  margin: 0;
+  padding: var(--size-4-2, 8px) 10px;
+  border: 0;
+  border-radius: var(--ik-r-btn, 10px);
+  background: var(--aic-input);
+  box-shadow: inset 0 0 0 1px var(--aic-hairline);
+  outline: none;
+  /* eslint-disable-next-line css/use-baseline -- Obsidian desktop is a pinned Chromium */
+  resize: none;
+  color: var(--aic-paper);
+  font-family: var(--aic-body);
+  font-size: var(--ik-t-ui, 13.5px);
+  line-height: 1.45;
+}
+.aic-comment textarea.aic-comment__input.aic-comment__input:focus { box-shadow: inset 0 0 0 1px var(--aic-focus-edge); }
+.aic-comment__foot { display: flex; align-items: center; gap: var(--size-2-3, 6px); }
+.aic-comment__space { flex: 1 1 auto; }
+.aic-comment .aic-comment__to.aic-comment__to { max-width: 55%; gap: var(--size-4-1, 4px); }
+.aic-comment__to-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aic-comment__chev { display: inline-flex; flex: none; }
+.aic-comment__chev .svg-icon { width: 12px; height: 12px; }
+.aic-comment.aic-comment .aic-comment__send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ik-r-row, 8px);
+  background: var(--aic-wash);
+  box-shadow: none;
+  color: var(--aic-paper);
+  cursor: pointer;
+}
+.aic-comment.aic-comment .aic-comment__send:disabled { color: var(--aic-faint); background: none; cursor: default; }
+.aic-comment.aic-comment .aic-comment__send .svg-icon { width: 15px; height: 15px; }
+.aic-comment.aic-comment :focus-visible { outline: 2px solid var(--aic-focus); outline-offset: 1px; }
+/* After a send, the commented words lit faintly for a moment, then fainter, then not at all (never the marker). */
+/* eslint-disable-next-line css/use-baseline -- Obsidian desktop is a pinned Chromium with the Highlight API */
+::highlight(aic-commented) { background-color: color-mix(in srgb, var(--ik-text, var(--text-normal)) 18%, transparent); }
+/* eslint-disable-next-line css/use-baseline -- as above */
+::highlight(aic-commented-fade) { background-color: color-mix(in srgb, var(--ik-text, var(--text-normal)) 8%, transparent); }
+.canvas-node.aic-commented .canvas-node-container { box-shadow: 0 0 0 4px color-mix(in srgb, var(--ik-text, var(--text-normal)) 18%, transparent); }
+.canvas-node.aic-commented-out .canvas-node-container { transition: box-shadow 0.9s ease-out; }
 
 /* H.4 the steps between: a quiet list on the left, no rules across the column. */
 .aic-root .aic-toolgroup { margin-top: var(--size-4-2, 8px); max-width: min(100%, 680px); padding-inline-start: var(--size-4-1, 4px); }
@@ -5134,7 +5282,7 @@ button.aic-bot-details__swatch.is-on:not(.clickable-icon) { outline: 2px solid v
 .aic-goal { flex: none; display: flex; align-items: center; gap: var(--size-4-2, 8px); margin: var(--size-4-2, 8px) var(--size-4-4, 16px) 0; padding: var(--size-2-3, 6px) var(--size-4-2, 8px) var(--size-2-3, 6px) 10px; border-radius: var(--ik-r-row, 8px); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ik-glow-gold, gold) 45%, transparent); background: color-mix(in srgb, var(--ik-glow-gold, gold) 6%, transparent); color: var(--ik-glow-gold, var(--text-accent)); }
 .aic-goal__icon { display: inline-flex; flex: none; }
 .aic-goal__icon .svg-icon { width: 14px; height: 14px; }
-.aic-root.aic-root .aic-goal__text { flex: 1; min-width: 0; height: auto; padding: 0; border: 0; background: none; box-shadow: none; color: inherit; font-family: var(--aic-body); font-size: var(--ik-t-ui, 13.5px); font-weight: 600; line-height: 1.35; text-align: start; white-space: normal; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; cursor: pointer; }
+.aic-root.aic-root .aic-goal__text { min-width: 0; height: auto; padding: 0; border: 0; background: none; box-shadow: none; color: inherit; font-family: var(--aic-body); font-size: var(--ik-t-ui, 13.5px); font-weight: 600; line-height: 1.35; text-align: start; white-space: normal; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; cursor: pointer; }
 /* The goal to read (1.8.0-test.7): the whole text, wrapped, in the reading size; no field, nothing to edit. */
 .aic-goal-modal .modal-title { display: flex; align-items: center; gap: var(--size-4-2, 8px); color: var(--ik-glow-gold, var(--text-accent)); }
 .aic-goal-modal__icon { display: inline-flex; }
@@ -5142,7 +5290,22 @@ button.aic-bot-details__swatch.is-on:not(.clickable-icon) { outline: 2px solid v
 .aic-goal-modal__text { font-family: var(--aic-body); font-size: var(--ik-t-read, 15px); line-height: 1.55; color: var(--aic-paper); white-space: pre-wrap; overflow-wrap: anywhere; }
 .aic-goal-modal__text p { margin: 0 0 var(--size-4-3, 12px); }
 .aic-goal-modal__how { margin-top: var(--size-4-4, 16px); padding-top: var(--size-4-3, 12px); border-top: 1px solid var(--aic-hairline); font-size: var(--ik-t-meta, 12px); color: var(--aic-dim); }
-.aic-goal__clear { flex: none; color: inherit; opacity: 0.7; }
+/* The goal drives the session (2.0.7): its state beside the text (Working · n of 10, Paused, Reached), a quiet second
+   line for why it waits or why it is reached, Resume while paused, and two small controls, edit and clear. Gold only. */
+.aic-goal__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--size-2-1, 2px); }
+.aic-goal__detail { font-size: var(--ik-t-meta, 12px); line-height: 1.35; color: var(--aic-dim); overflow-wrap: anywhere; }
+.aic-goal__state { flex: none; font-size: var(--ik-t-meta, 12px); font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.aic-goal.is-paused .aic-goal__state { color: var(--aic-dim); }
+.aic-root.aic-root .aic-goal__resume { flex: none; }
+.aic-root.aic-root .aic-goal__edit,
+.aic-root.aic-root .aic-goal__clear { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; color: inherit; opacity: 0.7; }
+.aic-root.aic-root .aic-goal__edit:hover,
+.aic-root.aic-root .aic-goal__clear:hover { opacity: 1; }
+.aic-goal__edit .svg-icon,
+.aic-goal__clear .svg-icon { width: 14px; height: 14px; }
+body.is-mobile .aic-root.aic-root .aic-goal__edit,
+body.is-mobile .aic-root.aic-root .aic-goal__clear { width: var(--ik-touch, 44px); height: var(--ik-touch, 44px); }
+.aic-goal-modal__field { width: 100%; min-height: 96px; font-family: var(--aic-body); font-size: var(--ik-t-read, 15px); line-height: 1.5; }
 .aic-tabhead__goal { display: inline-flex; flex: none; color: var(--ik-glow-gold, var(--text-accent)); }
 .aic-tabhead__goal .svg-icon { width: 12px; height: 12px; }
 .aic-switch-card { display: flex; flex-wrap: wrap; align-items: center; gap: var(--size-4-2, 8px); margin-top: 10px; padding: var(--size-4-2, 8px) 10px; border: 1px solid var(--aic-hairline-subtle); border-radius: var(--ik-r-row, 8px); font-size: var(--ik-t-ui, 13.5px); color: var(--aic-dim); }

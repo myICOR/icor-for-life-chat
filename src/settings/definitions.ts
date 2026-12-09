@@ -162,7 +162,7 @@ export function settingDefinitions(input: DefinitionInput): GroupDefinition[] {
         { name: 'Bot faces', sub: 'Each bot as a filled shape or as an outline.', control: { type: 'dropdown', key: 'botFaceLook', options: { filled: 'Filled', outline: 'Outline' } } },
         { name: 'Light on faces', sub: 'Soft light and a shine, so a filled face looks round.', control: { type: 'toggle', key: 'botFaceLight' } },
         { name: 'Shadow under faces', sub: 'A soft shadow, so each face sits on the page.', control: { type: 'toggle', key: 'botFaceShadow' } },
-        { name: 'Call at the top', sub: 'During a voice call, a small island above every app.', info: 'It shows the bot, what it is doing, the words spoken, mute and hang up, round the notch on a Mac. Computers only.', control: { type: 'toggle', key: 'callIsland' } },
+        { name: 'Call at the top', sub: 'During a voice call, a small island above every app.', info: 'It shows the bot, what it is doing and the words spoken, with buttons for voice and speed, the transcript, mute and hang up. Drag it anywhere; double-click it to put it back at the top. Computers only.', control: { type: 'toggle', key: 'callIsland' } },
       ],
     },
     {

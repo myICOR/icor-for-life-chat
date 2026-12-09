@@ -295,6 +295,22 @@ export const audioChunk = (base64: string) => ({ user_audio_chunk: base64 });
 export const userMessage = (text: string) => ({ type: 'user_message', text });
 export const contextualUpdate = (text: string) => ({ type: 'contextual_update', text });
 
+/**
+ * What a new voice is told when the person changed the voice or speed mid-call (2.0.6): the call goes on, and the
+ * words said so far, newest last, so it knows the conversation without saying it again. Kept to the last 4000
+ * characters.
+ */
+export function callSoFar(botName: string, lines: readonly CallLine[]): string {
+  const said = lines.filter((l) => l.text.trim()).map((l) => `${l.who === 'you' ? 'Person' : botName}: ${l.text.trim().replace(/\s+/g, ' ')}`);
+  let words = said.join('\n');
+  if (words.length > 4000) words = `[…]\n${words.slice(-4000).replace(/^[^\n]*\n/, '')}`;
+  return [
+    'The call goes on: the person just changed your voice or speed, so this is a new connection to the same call. Do not greet them again and do not mention the change unless they ask. Wait for them to speak.',
+    'What was said in the call so far, for context only (do not repeat it):',
+    words || '(nothing yet)',
+  ].join('\n');
+}
+
 /** The sample rate of a format like `pcm_16000`; 16 kHz when it says nothing usable. */
 export function sampleRateOf(format: string): number {
   const m = /^pcm_(\d+)$/.exec(format);

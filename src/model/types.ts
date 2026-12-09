@@ -143,6 +143,8 @@ export type ChatEventBody =
       /* Who handed this message over when the person did not type it: another
          ICOR plugin through api.relay (1.4.2). The well says so above the words. */
       via?: string;
+      /* A turn the plugin started by itself (2.0.7: the goal's "Keep going"): `text` is a quiet line, never a well. */
+      quiet?: boolean;
     }
   | { kind: 'text-open'; blockId: string }
   | { kind: 'text-delta'; blockId: string; text: string }

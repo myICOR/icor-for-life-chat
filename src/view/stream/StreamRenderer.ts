@@ -9,6 +9,7 @@
  *     finalize. Code fences and math therefore never re-parse mid-token. */
 
 import { isNoOpReply, mayBecomeNoOp } from '../../state/background';
+import { holdGoalLine, stripGoalLine } from '../../bots/goal';
 import type { FaceState } from '../../bots/faceView';
 import { streamView } from './streamBlocks';
 import { Component, MarkdownRenderer, Menu, TFile, setIcon, setTooltip } from 'obsidian';
@@ -38,7 +39,8 @@ import { linearByline, linearHeadline, parseLinear, resultLine } from '../../lin
 import type { InboxResult, LinearMarker } from '../../linear/inbox';
 import type { DeliveredMessage, Party } from '../../bots/botMessages';
 import { nameColour } from '../../bots/face';
-import { fullTime, locateQuote, relativeTime, splitQuotes } from './quotes';
+import { fullTime, locateQuote, relativeTime, splitQuoteRows } from './quotes';
+import type { QuoteSource } from './quotes';
 import { QuoteBar } from './QuoteBar';
 import { approvalPreview, didClause, liveClock, liveRowsWanted, rowMeta, turnLine } from '../../state/sessionState';
 import type { SessionState } from '../../state/sessionState';
@@ -219,7 +221,7 @@ export interface StreamCallbacks {
      is drawn as a record there, with no controls, rather than with buttons
      that would do nothing. */
   onQuestion?: (toolUseId: string, answer: QuestionAnswer) => void;
-  /** Reply to a message: its words go into the box as a quote. Absent: no Reply in the long-press menu. */
+  /** Quote and reply to a message: its words go into the box as a row, its reply field open. Absent: not in the long-press menu. */
   onReply?: (text: string) => void;
   /** A question card opened or was answered: whether one is still waiting (the box says so in its placeholder). */
   onQuestionState?: (open: boolean) => void;
@@ -249,10 +251,11 @@ export interface StreamCallbacks {
   onOpenContextGroup?: (label: string) => void;
   /** The pin control on a message was clicked. `key` is a user well's transcript index, or an answer's key ("a3.0"); `index` orders it in the tray. */
   onTogglePin?: (key: string, text: string, index: number) => void;
-  /* QUOTING PART OF AN ANSWER (1.8.0-test.11). Absent: no bar over a selection (the subagent view, a replay-only
-     surface). `onQuote` puts the words at the top of the message box; `onReplyQuote` sends a reply about them now. */
+  /* QUOTING PART OF AN ANSWER (1.8.0-test.11; one way since 2.0.6-comments). Absent: no bar over a selection (the
+     subagent view, a replay-only surface). `onQuote` adds the words to the box as a row with its reply field open. */
   onQuote?: (quote: string) => void;
-  onReplyQuote?: (quote: string, words: string) => void;
+  /** A comment's place in a sent message was clicked: open the file there (2.0.6-comments). Absent: not a button. */
+  onOpenSource?: (source: QuoteSource) => void;
   /** The answering bot's name, for "Reply to Holista". */
   botName?: () => string | null;
   /** What became of work from Linear (1.8.0-test.14, ICOR-40): answered on the issue, failed, still working. Absent: no footer. */
@@ -353,12 +356,10 @@ export class StreamRenderer {
     // Any element in the right document will do; the Lightbox mounts on that
     // document's body so a popout window gets its own overlay.
     this.lightbox = new Lightbox(this.column);
-    // Select words in an answer: Quote, Reply here (1.8.0-test.11).
+    // Select words in an answer: Quote and reply (1.8.0-test.11; one button since 2.0.6-comments).
     if (this.callbacks.onQuote) {
       this.quoteBar = new QuoteBar(this.column, {
         onQuote: (q) => this.callbacks.onQuote?.(q),
-        onReply: (q, words) => this.callbacks.onReplyQuote?.(q, words),
-        botName: () => this.callbacks.botName?.() ?? null,
         quoteKey: () => this.callbacks.quoteKey?.() ?? null,
       });
     }
@@ -618,6 +619,12 @@ export class StreamRenderer {
   private applyEvent(event: ChatEvent): void {
     switch (event.kind) {
       case 'user-turn': {
+        // The plugin's own turn (2.0.7, the goal's "Keep going"): a quiet line, not the person's words.
+        if (event.quiet) {
+          if (event.text) this.note(event.text);
+          this.showWorking('working');
+          break;
+        }
         this.wellQueued = event.queued === true;
         const isThread = this.callbacks.party ? parseDelivered(event.text) !== null : false;
         this.appendUserWell(
@@ -646,14 +653,15 @@ export class StreamRenderer {
       case 'text-final':
         /* A WAKE-UP WITH NOTHING TO SAY (1.8.0-test.17, ICOR-57): a reply that is only "No response requested." (or
            nothing at all) is no reply; its block goes, unseen. */
-        if (isNoOpReply(event.text || this.blockText.get(event.blockId) || '')) {
+        /* THE GOAL'S END LINE (2.0.7) is for the plugin: it leaves the shown answer, live and in a replay alike. */
+        if (isNoOpReply(stripGoalLine(event.text || this.blockText.get(event.blockId) || ''))) {
           this.dropBlock(event.blockId);
           break;
         }
         // The row stays for the whole turn (1.8.0-test.7): only its word changes.
         this.relabelWorking('working');
         this.commitThinking();
-        void this.finalizeMarkdown(event.blockId, event.text);
+        void this.finalizeMarkdown(event.blockId, stripGoalLine(event.text || this.blockText.get(event.blockId) || ''));
         // An answer after a failed step means the bot got past it; a replay has no turn end to say so.
         if (event.text.trim()) this.quietRecoveredRows();
         break;
@@ -1008,19 +1016,31 @@ export class StreamRenderer {
     }
     /* A QUOTE OF AN ANSWER (1.8.0-test.11): the `> ` lines at the top are drawn as quiet quote lines above the
        bubble; a click finds the words in the answer they came from and lights them briefly. */
-    const { quotes, body } = splitQuotes(text);
-    if (quotes.length) {
+    /* QUOTE AND REPLY PAIRS (2.0.6-comments): each quote line with the person's reply to it under it, in order,
+       then the general message. A comment's quote names its file and place, and opens it there. */
+    const { rows, body } = splitQuoteRows(text);
+    if (rows.length) {
       const list = well.createDiv({ cls: 'aic-user-quotes' });
-      for (const q of quotes) {
-        const line = list.createEl('button', { cls: 'aic-user-quote', type: 'button' });
-        setIcon(line.createSpan({ cls: 'aic-user-quote__icon' }), 'quote');
+      for (const r of rows) {
+        const q = r.quote;
+        const src = r.source ?? null;
+        const line = list.createEl('button', { cls: `aic-user-quote${src ? ' is-comment' : ''}`, type: 'button' });
+        setIcon(line.createSpan({ cls: 'aic-user-quote__icon' }), src ? 'message-square' : 'quote');
+        if (src) line.createSpan({ cls: 'aic-user-quote__src', text: `${src.path.split('/').pop() ?? src.path}${src.where ? ` · ${src.where}` : ''}` });
         line.createSpan({ cls: 'aic-user-quote__text', text: q.replace(/\s+/g, ' ') });
-        line.setAttr('aria-label', `Show the quoted words in the answer: ${q.slice(0, 80)}`);
-        setTooltip(line, 'Show where this is in the answer');
-        line.addEventListener('click', () => this.showQuoted(q, well));
+        if (src) {
+          line.setAttr('aria-label', `Open ${src.path} where this was commented on: ${q.slice(0, 80)}`);
+          setTooltip(line, 'Open the file at this place');
+          line.addEventListener('click', () => this.callbacks.onOpenSource?.(src));
+        } else {
+          line.setAttr('aria-label', `Show the quoted words in the answer: ${q.slice(0, 80)}`);
+          setTooltip(line, 'Show where this is in the answer');
+          line.addEventListener('click', () => this.showQuoted(q, well));
+        }
+        if (r.reply) this.userText(list.createDiv({ cls: 'aic-user-text aic-user-reply' }), r.reply);
       }
     }
-    const shown = quotes.length ? body : text;
+    const shown = rows.length ? body : text;
     if (shown) this.userText(well.createDiv({ cls: 'aic-user-text' }), shown);
     if (contextNote) {
       const row = well.createDiv({ cls: 'aic-user-context' });
@@ -1122,7 +1142,8 @@ export class StreamRenderer {
         live.dirty = false;
         const el = this.blocks.get(blockId);
         if (!el || live.closed) return;
-        const view = streamView(this.blockText.get(blockId) ?? '');
+        // A last line that is (or may become) the goal's end line is held back while it is written (2.0.7).
+        const view = streamView(holdGoalLine(this.blockText.get(blockId) ?? ''));
         el.addClass('is-live');
         for (let i = live.done.length; i < view.done.length; i += 1) {
           const text = view.done[i]!;
@@ -1460,10 +1481,11 @@ export class StreamRenderer {
      menu with every action named; the row stays for a pointer that hovers. */
   private holdForMenu(host: HTMLElement, actions: BoundAction[], target: ActionTarget): void {
     host.dataset.holdActions = '1';
-    // Reply and Select text first, as on any phone; then the message's own actions, by name.
+    // Quote and reply and Select text first, as on any phone; then the message's own actions, by name.
     const own: BoundAction[] = [];
     if (this.callbacks.onReply) {
-      own.push({ id: 'reply', icon: 'reply', label: 'Reply', section: 'primary', run: () => this.callbacks.onReply?.(target.text) });
+      own.push({ id: 'quote-reply', icon: 'reply', label: 'Quote and reply', section: 'primary', run: () => this.callbacks.onReply?.(target.text) });
+      actions = actions.filter((a) => a.id !== 'quote-reply');
     }
     own.push({
       id: 'select-text', icon: 'text-select', label: 'Select text', section: 'primary',
@@ -1527,7 +1549,6 @@ export class StreamRenderer {
     this.answerRows.clear();
     this.lastWellKey = null;
     this.answersSinceWell = 0;
-    this.quoteBar?.closeBox();
     this.group = null;
     this.turnBlock = null;
     this.approvalCards.clear();
