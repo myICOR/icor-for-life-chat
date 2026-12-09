@@ -2,6 +2,13 @@
 
 All notable changes to ICOR AI Chat. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.1.3] - 2026-12-09
+
+- **A card says what it is.** Every card from the bots starts with one line: Question, Decision, Result, Warning or Note, with its icon explained on hover.
+- **Answer a question on the card.** A question shows the answers the bot offered as buttons (Yes / No for a yes-or-no question) and a short reply field. Your answer goes to the bot that asked, as your own message in its chat, and the card closes. "Got it" stays for cards that only inform; a question can still be dismissed without an answer.
+- **One question, one card.** When a second bot passes on a question that is already a card, it joins that card ("Also passed on by Channela") instead of making another; it hears your answer too.
+- Every button on a card has a label or a tooltip.
+
 ## [2.1.2] - 2026-12-09
 
 - **Quote and reply works on every bot text.** Since 2.1.0 a chat also shows bot-to-bot threads (what was asked, the answer, the report), cards for you and call recaps, but only plain answers could be quoted. Selecting words in any of them now raises Quote and reply.

@@ -32,7 +32,7 @@ import { mcpToolParts, connectorToolLabel } from '../../connectors/toolApps';
 import { shapeOfTool } from '../../bots/work';
 import { paintAppLogo } from '../appLogo';
 import { keyHints, statusGlyph as kitStatusGlyph, typeBadge } from '../../icor-kit';
-import { isMessageBotTool, parseDelivered, parseReply, threadGist, threadStateWord } from '../../bots/botMessages';
+import { andList, isMessageBotTool, parseDelivered, parseReply, threadGist, threadStateWord } from '../../bots/botMessages';
 import type { ThreadState } from '../../bots/botMessages';
 import { parsePickup, pickupLine } from '../../connectors/pickup';
 import { linearByline, linearHeadline, parseLinear, resultLine } from '../../linear/inbox';
@@ -245,7 +245,7 @@ export interface StreamCallbacks {
   partyFace?: (wrap: HTMLElement, bot: string, size: number) => StreamFace | null;
   exchange?: (id: string) => { state: 'waiting' | 'answered' | 'failed' | 'open' | 'done'; answer: string | null } | null;
   /** The person settles a card from a bot-to-bot thread (2.1.0): got it, or a thread's limit go on / stop. */
-  onSettleCard?: (cardId: string, choice: 'ok' | 'go-on' | 'stop') => void;
+  onSettleCard?: (cardId: string, choice: 'ok' | 'go-on' | 'stop' | 'answer', answer?: string) => void;
   onOpenTalk?: (other: Party, exchangeId: string | null, from: HTMLElement) => void;
   /** Retry on a failed side thread (1.8.0-test.25): send the message again. Absent: no Retry. */
   onRetryExchange?: (exchangeId: string) => boolean;
@@ -3495,7 +3495,11 @@ export class StreamRenderer {
    * A card from a bot-to-bot thread for the person: in the main column, never folded, with who it is from, what it
    * says, the way to the whole exchange, and how to settle it. Drawn once per card; `cards` is every unsettled one.
    */
-  paintCards(cards: ReadonlyArray<{ id: string; kind: CardKind; from: Party; text: string; title: string; other: Party }>): void {
+  paintCards(cards: ReadonlyArray<{
+    id: string; kind: CardKind; from: Party; text: string; title: string; other: Party;
+    /** 2.1.3: what the card is in one word, whether it asks, the answers offered, who asked and who passed it on. */
+    kindWord?: string; question?: boolean; options?: string[]; fromName?: string; also?: string[];
+  }>): void {
     const live = new Set(cards.map((c) => c.id));
     for (const [id, el] of this.cardEls) {
       if (live.has(id)) continue;
@@ -3503,38 +3507,95 @@ export class StreamRenderer {
       this.cardEls.delete(id);
     }
     for (const c of cards) {
-      if (this.cardEls.has(c.id)) continue;
+      const known = this.cardEls.get(c.id);
+      // A second bot passed the same question on (2.1.3): the card says so, it is not drawn twice.
+      if (known) {
+        this.paintCardAlso(known, c.also ?? []);
+        continue;
+      }
       this.clearEmptyState();
       this.closeToolGroup();
-      const el = this.column.createDiv({ cls: `aic-pcard is-${c.kind}` });
-      el.setAttr('role', 'status');
+      const el = this.column.createDiv({ cls: `aic-pcard is-${c.kind}${c.question ? ' is-question' : ''}` });
+      el.setAttr('role', c.question ? 'group' : 'status');
+      const who = c.fromName ?? this.partyName(c.from);
+      // WHAT IT IS, in one line (2.1.3): Question, Decision, Result, Warning or Note.
+      const kindRow = el.createDiv({ cls: 'aic-pcard__kind' });
+      const icon = kindRow.createSpan({ cls: 'aic-pcard__icon' });
+      const iconWords: Record<CardKind, string> = {
+        'for-you': c.question ? `${who} needs your answer` : `${who} wants you to know this`,
+        finished: `${who} finished work it was handed`,
+        budget: 'Two bots reached the limit of their thread: decide whether they go on',
+        failed: 'A message between bots did not arrive',
+        stale: `${who} owes a report and went quiet`,
+        overtime: 'A background job runs longer than expected',
+      };
+      setIcon(icon, c.kind === 'finished' ? 'check' : c.kind === 'failed' ? 'circle-alert' : c.kind === 'budget' ? 'pause' : c.kind === 'stale' ? 'moon' : c.kind === 'overtime' ? 'timer' : c.question ? 'message-circle-question' : 'info');
+      icon.setAttr('aria-label', iconWords[c.kind]);
+      setTooltip(icon, iconWords[c.kind]);
+      kindRow.createSpan({ cls: 'aic-kicker aic-pcard__kindword', text: (c.kindWord ?? 'Note').toUpperCase() });
+      kindRow.createSpan({ cls: 'aic-pcard__kindsub', text: c.question ? 'Answer it here; it goes to the bot that asked.' : c.kind === 'budget' ? 'Choose below.' : 'For you to know.' });
       const head = el.createDiv({ cls: 'aic-pcard__head' });
       const face = head.createSpan({ cls: 'aic-pcard__face' });
       const f = this.callbacks.partyFace?.(face, c.from.bot, 20) ?? null;
       if (f) this.b2bFaces.push(f);
       else face.remove();
-      head.createSpan({ cls: 'aic-pcard__title', text: c.title });
-      const icon = head.createSpan({ cls: 'aic-pcard__icon' });
-      setIcon(icon, c.kind === 'finished' ? 'check' : c.kind === 'failed' ? 'circle-alert' : c.kind === 'budget' ? 'pause' : c.kind === 'stale' ? 'moon' : c.kind === 'overtime' ? 'timer' : 'hand');
+      head.createSpan({ cls: 'aic-pcard__title', text: c.question ? `${who} asks` : c.title });
       const body = el.createDiv({ cls: 'aic-pcard__body' });
       body.setText(c.text);
       const whole = body.cloneNode(false) as HTMLElement;
       void this.renderMarkdown(whole, c.text).then(() => {
         body.replaceChildren(...Array.from(whole.childNodes));
       });
+      el.createDiv({ cls: 'aic-pcard__also' });
+      this.paintCardAlso(el, c.also ?? []);
+      const settle = this.callbacks.onSettleCard;
+      // ANSWERED ON THE CARD (2.1.3): the options as buttons, or a short reply; it goes to the bot that asked.
+      if (c.question && settle) {
+        const answer = el.createDiv({ cls: 'aic-pcard__answer' });
+        const send = (words: string): void => {
+          if (!words.trim()) return;
+          for (const b of Array.from(answer.querySelectorAll('button, input'))) (b as HTMLButtonElement).disabled = true;
+          settle(c.id, 'answer', words.trim());
+        };
+        if (c.options?.length) {
+          const opts = answer.createDiv({ cls: 'aic-pcard__options' });
+          for (const o of c.options) {
+            const b = opts.createEl('button', { cls: 'ik-btn ik-btn--sm', type: 'button', text: o });
+            const tip = `Answer ${who}: "${o}"`;
+            b.setAttr('aria-label', tip);
+            setTooltip(b, tip);
+            b.addEventListener('click', () => send(o));
+          }
+        }
+        const reply = answer.createDiv({ cls: 'aic-pcard__reply' });
+        const input = reply.createEl('input', { cls: 'aic-pcard__input', type: 'text' });
+        input.placeholder = c.options?.length ? 'Or answer in your own words…' : `Answer ${who}…`;
+        input.setAttr('aria-label', `Your answer to ${who}`);
+        const go = reply.createEl('button', { cls: 'ik-btn ik-btn--sm', type: 'button', text: 'Send' });
+        setTooltip(go, `Send your answer to ${who} (Enter)`);
+        go.addEventListener('click', () => send(input.value));
+        input.addEventListener('keydown', (ev: KeyboardEvent) => {
+          if (ev.key !== 'Enter' || ev.isComposing) return;
+          ev.preventDefault();
+          send(input.value);
+        });
+      }
       const foot = el.createDiv({ cls: 'aic-pcard__foot' });
       const open = foot.createEl('button', { cls: 'aic-pcard__link', type: 'button', text: 'Open the exchange' });
+      setTooltip(open, 'Show the whole conversation between the bots');
       open.addEventListener('click', () => this.callbacks.onOpenTalk?.(c.other, null, open));
-      const settle = this.callbacks.onSettleCard;
       if (settle) {
         const acts = foot.createDiv({ cls: 'aic-pcard__acts' });
         if (c.kind === 'budget') {
           const stop = acts.createEl('button', { cls: 'ik-btn ik-btn--sm', type: 'button', text: 'Stop here' });
+          setTooltip(stop, 'The bots stop this thread; the held message is not sent');
           stop.addEventListener('click', () => settle(c.id, 'stop'));
           const go = acts.createEl('button', { cls: 'ik-btn ik-btn--sm', type: 'button', text: 'Let them go on' });
+          setTooltip(go, 'Send the held message and allow 8 more');
           go.addEventListener('click', () => settle(c.id, 'go-on'));
         } else {
-          const ok = acts.createEl('button', { cls: 'ik-btn ik-btn--sm', type: 'button', text: 'Got it' });
+          const ok = acts.createEl('button', { cls: c.question ? 'aic-pcard__link' : 'ik-btn ik-btn--sm', type: 'button', text: c.question ? 'Dismiss' : 'Got it' });
+          setTooltip(ok, c.question ? 'Remove the card without answering' : 'Seen: remove the card');
           ok.addEventListener('click', () => settle(c.id, 'ok'));
         }
       }
@@ -3542,6 +3603,14 @@ export class StreamRenderer {
       this.keepWorkingLast();
       el.scrollIntoView({ block: 'nearest' });
     }
+  }
+
+  /** "Also asked by Channela": the bots that passed the same question on. */
+  private paintCardAlso(el: HTMLElement, also: readonly string[]): void {
+    const row = el.querySelector<HTMLElement>('.aic-pcard__also');
+    if (!row) return;
+    row.setText(also.length ? `Also passed on by ${andList([...also])}` : '');
+    row.toggleClass('is-empty', also.length === 0);
   }
 
   /** This chat's own bot's message in a sending thread: its face and name, then its words. */
