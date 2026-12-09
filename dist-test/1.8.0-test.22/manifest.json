@@ -1,0 +1,10 @@
+{
+  "id": "icor-for-life-chat",
+  "name": "ICOR Holista AI",
+  "version": "1.8.0-test.22",
+  "minAppVersion": "1.8.7",
+  "description": "Holista and your other bots, in a panel in your vault. It works from your vault's own AGENTS.md, skills and schema, reads the note you have open and the notes you mention, and runs on Claude Code, Codex or your own API key. Part of the ICOR for Life suite.",
+  "author": "myICOR",
+  "isDesktopOnly": false,
+  "authorUrl": "https://myicor.com"
+}
