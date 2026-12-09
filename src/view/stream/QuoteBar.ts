@@ -20,18 +20,27 @@ export interface QuoteBarCallbacks {
   quoteKey?: () => string | null;
 }
 
-/** The words selected inside one answer of this column, or null (nothing selected, or not inside one answer). */
+/**
+ * Every bot text in a chat that can be quoted (2.1.2, feedback 9 Dec 2026: "why in some replies I can no longer quote
+ * reply?"): an answer, and since 2.1.0 the bot-to-bot threads (what was asked, the answer, the report), the cards for
+ * the person and a call's recap. Resumed history draws its answers as answers too.
+ */
+export const QUOTABLE = '.aic-assistant, .aic-thread__ask, .aic-thread__answer, .aic-thread__body, .aic-pcard__body, .aic-call-card__recap';
+
+/** The quotable text a node sits in, inside this column; null when it is in none. */
+export function quotableOf(node: Node | null, column: HTMLElement): HTMLElement | null {
+  const el = node instanceof Element ? node : node?.parentElement ?? null;
+  const box = el?.closest<HTMLElement>(QUOTABLE) ?? null;
+  return box && column.contains(box) ? box : null;
+}
+
+/** The words selected inside one quotable text of this column, or null (nothing selected, or not inside one). */
 export function selectedAnswerText(column: HTMLElement): { text: string; range: Range; answer: HTMLElement } | null {
   const sel = column.ownerDocument.getSelection();
   if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
   const range = sel.getRangeAt(0);
-  const within = (n: Node | null): HTMLElement | null => {
-    const el = n instanceof Element ? n : n?.parentElement ?? null;
-    const answer = el?.closest<HTMLElement>('.aic-assistant') ?? null;
-    return answer && column.contains(answer) ? answer : null;
-  };
-  const a = within(range.startContainer);
-  const b = within(range.endContainer);
+  const a = quotableOf(range.startContainer, column);
+  const b = quotableOf(range.endContainer, column);
   if (!a || a !== b) return null;
   const text = cleanQuote(sel.toString());
   return text ? { text, range, answer: a } : null;
@@ -53,10 +62,13 @@ export class QuoteBar {
       this.pointerDown = true;
       this.hideBar();
     };
+    // 2.1.2: the bar comes with the next frame after the mouse is let go, not after a wait; a keyboard selection still
+    // waits for the keys to rest (selectionchange, below).
     const onUp = (): void => {
       if (!this.pointerDown) return;
       this.pointerDown = false;
-      this.schedule();
+      if (this.timer !== null) { window.clearTimeout(this.timer); this.timer = null; }
+      window.requestAnimationFrame(() => { if (!this.pointerDown) this.evaluate(); });
     };
     this.doc.addEventListener('selectionchange', onSelection);
     this.doc.addEventListener('pointerdown', onDown, true);

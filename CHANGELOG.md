@@ -2,6 +2,12 @@
 
 All notable changes to ICOR AI Chat. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.1.2] - 2026-12-09
+
+- **Quote and reply works on every bot text.** Since 2.1.0 a chat also shows bot-to-bot threads (what was asked, the answer, the report), cards for you and call recaps, but only plain answers could be quoted. Selecting words in any of them now raises Quote and reply.
+- **The quote bar comes at once.** It shows on the next frame after you let go of the mouse, not after a wait. A selection made with the keyboard still waits until the keys rest.
+- **Selecting no longer keeps every chat busy.** A drag fires dozens of selection events; each open chat re-read its context on every one. Now it reads it once the selection rests.
+
 ## [2.1.1] - 2026-12-09
 
 - **An answer is only ever the other bot's own words.** When a session's turn ended without words for a message from another bot (an empty turn, or one that only answered something that came in with it, such as a background job's notice), 2.1.0 sent back a made-up "Done.". Now the message goes once more as a turn of its own; if there is still no answer, nothing is made up: handed-over work stays open and is followed up when that session stays quiet, and a question is marked unanswered, with a card for you.
