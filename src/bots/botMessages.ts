@@ -297,6 +297,49 @@ export function sameQuestion(a: string, b: string): boolean {
   return both / Math.min(x.size, y.size) >= 0.6;
 }
 
+/* ONE PIECE OF NEWS, ONE CARD (2.1.6, Tom: the same Video map news came as three cards). A note or a result passed on by
+ * another bot joins the open card that already says it. In the same chat or thread most words must be shared; across
+ * chats it must also name the same thing (a [[link]], a version, a capitalised name) and be recent. */
+
+/** What a piece of news names: linked notes, versions, capitalised names (not the first word of a sentence). */
+export function newsAnchors(t: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of t.matchAll(/\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g)) for (const w of m[1]!.toLowerCase().match(/[a-z0-9äöüß]{3,}/g) ?? []) out.add(w);
+  for (const m of t.matchAll(/\b\d+\.\d+\.\d+\b/g)) out.add(m[0]);
+  // Capitalised words, but not the first word of a sentence (no lookbehind: older iOS cannot run one).
+  for (const sentence of t.replace(/\[\[[^\]]*\]\]/g, ' ').split(/[.!?:]\s+|\n+/)) {
+    const words = sentence.trim().split(/\s+/).slice(1);
+    for (const w of words) if (/^[A-Z][a-zäöüß]{2,}[,;)]?$/.test(w)) out.add(w.replace(/[,;)]$/, '').toLowerCase());
+  }
+  return out;
+}
+
+/** Two cards tell the same news. `near`: the same chat or thread. */
+export function sameNews(a: string, b: string, near: boolean): boolean {
+  const x = contentWords(a);
+  const y = contentWords(b);
+  if (x.size < 2 || y.size < 2) return false;
+  let both = 0;
+  for (const w of x) if (y.has(w)) both += 1;
+  const share = both / Math.min(x.size, y.size);
+  if (near) return share >= 0.5 && both >= 2;
+  const ax = newsAnchors(a);
+  const ay = newsAnchors(b);
+  let named = 0;
+  for (const w of ax) if (ay.has(w)) named += 1;
+  return share >= 0.6 && both >= 3 && named >= 1;
+}
+
+/** Cards that may join: a question only a question, news (a note or a result) only news. */
+export function sameCardContent(a: { kind: CardKind; text: string }, b: { kind: CardKind; text: string }, near: boolean): boolean {
+  const news = (k: CardKind) => k === 'for-you' || k === 'finished';
+  if (!news(a.kind) || !news(b.kind)) return false;
+  const qa = a.kind === 'for-you' && cardAsk(a.text).question;
+  const qb = b.kind === 'for-you' && cardAsk(b.text).question;
+  if (qa !== qb) return false;
+  return qa ? sameQuestion(a.text, b.text) && (near || sameNews(a.text, b.text, false)) : sameNews(a.text, b.text, near);
+}
+
 /** The person's answer on a card, as it goes to the bot that asked: their words, with what they answer. */
 export function cardAnswerText(question: string, answer: string): string {
   return `On your question "${threadGist(question.replace(/\s+/g, ' '), 140)}": ${answer.trim()}`;
