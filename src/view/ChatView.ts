@@ -1319,7 +1319,14 @@ export class ChatView extends ItemView implements MirrorSource {
       this.refreshContext();
       window.requestAnimationFrame(() => this.refreshContext());
     }));
-    this.registerDomEvent(document, 'selectionchange', () => this.refreshContext());
+    /* 2.1.2: a drag selection fires dozens of selectionchange events, in every open chat. The context is read once the
+       selection rests (200 ms), not on each of them, so the quote bar never waits behind it. */
+    let selTimer: number | null = null;
+    this.registerDomEvent(document, 'selectionchange', () => {
+      if (selTimer !== null) window.clearTimeout(selTimer);
+      selTimer = window.setTimeout(() => { selTimer = null; this.refreshContext(); }, 200);
+    });
+    this.register(() => { if (selTimer !== null) window.clearTimeout(selTimer); });
     const current = this.app.workspace.getActiveViewOfType(MarkdownView);
     if (current) this.lastMarkdownView = current;
     this.refreshContext();
