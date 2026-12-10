@@ -1154,11 +1154,11 @@ export class ChatView extends ItemView implements MirrorSource {
         }
         this.session?.answerApproval(toolUseId, choice);
       },
-      /* QUOTE AND REPLY, ONE WAY (2.0.6-comments; Tom, 9 Dec 2026): a message's "Quote and reply", the bar over
-         selected words and the command all add a row to the box with its reply field open; nothing is sent until
-         the person sends. Several rows stack, and they go together. */
-      onReply: (text) => this.quoteAndReply(text),
-      onQuote: (quote) => this.composer?.addQuote(quote),
+      /* QUOTE AND REPLY, ONE WAY (2.0.6-comments; reply at the words since 2.1.7): a message's "Quote and reply", the
+         bar over selected words and the command open a small box at the words; Enter there adds the quote and the reply
+         to the message box as one row. Nothing is sent until the person sends; several rows go together. */
+      onReply: (text, at) => this.quoteAndReply(text, at),
+      onQuote: (quote, reply) => this.composer?.addQuote({ quote, reply }),
       onOpenSource: (src) => void this.plugin.comments?.openSource(src),
       botName: () => this.bot?.name ?? null,
       quoteKey: () => this.plugin.commandKey('quote-selection'),
@@ -1372,7 +1372,7 @@ export class ChatView extends ItemView implements MirrorSource {
            as the bar over selected words and the command; nothing is sent until the person sends. */
         id: 'quote-reply', icon: 'reply', label: 'Quote and reply', section: 'more',
         when: (ctx) => ctx.role === 'assistant',
-        run: (ctx) => ctx.view.quoteAndReply(ctx.text),
+        run: (ctx) => ctx.view.quoteAndReply(ctx.text, ctx.el),
       },
       {
         id: 'insert-at-cursor', icon: 'text-cursor-input', label: 'Insert at cursor', section: 'more',
@@ -1503,10 +1503,13 @@ export class ChatView extends ItemView implements MirrorSource {
     return this.transcript.filter((t) => t.role === 'user').map((t) => String(t.index));
   }
 
-  /** A whole message as a row in the box, its reply field open (2.0.6-comments). */
-  quoteAndReply(text: string): void {
+  /** A whole message quoted: the reply box opens at it, and Enter there adds it to the box as a row (2.1.7). */
+  quoteAndReply(text: string, at?: HTMLElement): void {
     const quote = cleanQuote(splitQuoteRows(text).body || text);
-    if (quote) this.composer?.addQuote(quote);
+    if (!quote) return;
+    // The reply box at the message; where there is none to open, the quote goes into the box as it is.
+    if (at && this.stream?.replyTo(quote, at)) return;
+    this.composer?.addQuote(quote);
   }
 
   /** The keyboard way to quote (the command, 1.8.0-test.11): words selected in an answer go to the top of the box. */
@@ -5594,7 +5597,7 @@ export class ChatView extends ItemView implements MirrorSource {
 
   /** Put a row, its reply written, into this chat's box to be sent with others. */
   addCommentRow(row: QuoteRow): void {
-    this.composer?.addQuote(row, { open: false });
+    this.composer?.addQuote(row);
   }
 
   /** Words typed into the composer, ready to send or edit (a request handed over by the Bots tab). */

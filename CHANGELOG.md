@@ -2,6 +2,12 @@
 
 All notable changes to ICOR AI Chat. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.1.7] - 2026-12-10
+
+- **Reply where you read.** Quote and reply (the bar over selected words, a message's menu, and the command) now opens a small box right at the words: the quote and a field for your reply. Enter adds both to your message box and closes it; Shift+Enter is a new line, Escape closes without adding. The words stay lit while you write.
+- **Quotes wait in the message box as compact rows.** Each shows the quote on one line, "With reply" when you wrote one, and ×. There is nothing to edit there, only to remove; hover a row to see the whole quote and reply. Stack as many as you like: one Enter in the message box sends them all, in order, with anything you write below them.
+- A comment on a note added with "Add to chat" shows the same way, with its note's name and "With comment".
+
 ## [2.1.6] - 2026-12-09
 
 - **One piece of news, one card.** When another bot passes on news you already have as an open card (a note or a result about the same thing), it joins that card ("Also passed on by Channela") instead of making a new one. In the same chat or thread a card joins when most of its words match; from another chat only when it names the same thing and is recent. A question never swallows news, and warnings stay cards of their own.
