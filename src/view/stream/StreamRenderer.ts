@@ -222,7 +222,7 @@ export interface StreamCallbacks {
      that would do nothing. */
   onQuestion?: (toolUseId: string, answer: QuestionAnswer) => void;
   /** Quote and reply to a message: its words go into the box as a row, its reply field open. Absent: not in the long-press menu. */
-  onReply?: (text: string) => void;
+  onReply?: (text: string, at?: HTMLElement) => void;
   /** A question card opened or was answered: whether one is still waiting (the box says so in its placeholder). */
   onQuestionState?: (open: boolean) => void;
   /* THE ACTIONS A BLOCK OFFERS, already bound to it. The renderer draws a
@@ -254,8 +254,8 @@ export interface StreamCallbacks {
   /** The pin control on a message was clicked. `key` is a user well's transcript index, or an answer's key ("a3.0"); `index` orders it in the tray. */
   onTogglePin?: (key: string, text: string, index: number) => void;
   /* QUOTING PART OF AN ANSWER (1.8.0-test.11; one way since 2.0.6-comments). Absent: no bar over a selection (the
-     subagent view, a replay-only surface). `onQuote` adds the words to the box as a row with its reply field open. */
-  onQuote?: (quote: string) => void;
+     subagent view, a replay-only surface). `onQuote` adds the words and the reply written at them to the box as a row. */
+  onQuote?: (quote: string, reply: string) => void;
   /** A comment's place in a sent message was clicked: open the file there (2.0.6-comments). Absent: not a button. */
   onOpenSource?: (source: QuoteSource) => void;
   /** The answering bot's name, for "Reply to Holista". */
@@ -404,7 +404,7 @@ export class StreamRenderer {
     // Select words in an answer: Quote and reply (1.8.0-test.11; one button since 2.0.6-comments).
     if (this.callbacks.onQuote) {
       this.quoteBar = new QuoteBar(this.column, {
-        onQuote: (q) => this.callbacks.onQuote?.(q),
+        onQuote: (q, r) => this.callbacks.onQuote?.(q, r),
         quoteKey: () => this.callbacks.quoteKey?.() ?? null,
       });
     }
@@ -1517,6 +1517,13 @@ export class StreamRenderer {
   }
 
   /** The words selected in an answer, quoted now (the keyboard command). True when there were some. */
+  /** A whole message quoted from its menu: the reply box opens at it. False where there is no bar (nothing opened). */
+  replyTo(quote: string, at: HTMLElement): boolean {
+    if (!this.quoteBar || !at.isConnected) return false;
+    this.quoteBar.replyTo(quote, at);
+    return true;
+  }
+
   quoteSelection(): boolean {
     return this.quoteBar?.quoteSelection() ?? false;
   }
@@ -1536,7 +1543,7 @@ export class StreamRenderer {
     // Quote and reply and Select text first, as on any phone; then the message's own actions, by name.
     const own: BoundAction[] = [];
     if (this.callbacks.onReply) {
-      own.push({ id: 'quote-reply', icon: 'reply', label: 'Quote and reply', section: 'primary', run: () => this.callbacks.onReply?.(target.text) });
+      own.push({ id: 'quote-reply', icon: 'reply', label: 'Quote and reply', section: 'primary', run: () => this.callbacks.onReply?.(target.text, target.el) });
       actions = actions.filter((a) => a.id !== 'quote-reply');
     }
     own.push({

@@ -4602,7 +4602,7 @@ button.aic-bot-details__swatch.is-on:not(.clickable-icon) { outline: 2px solid v
 .aic-user-quote__icon .svg-icon { width: 12px; height: 12px; }
 .aic-user-quote__text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* eslint-disable-next-line css/use-baseline -- Obsidian desktop is a pinned Chromium with the Highlight API */
-::highlight(aic-quoted) { background-color: color-mix(in srgb, var(--aic-paper, currentColor) 22%, transparent); }
+::highlight(aic-quoted), ::highlight(aic-quoting) { background-color: color-mix(in srgb, var(--aic-paper, currentColor) 22%, transparent); }
 .aic-assistant.is-flash { background: var(--aic-wash); }
 
 /* H.3c THE BAR OVER A SELECTION in an answer: INKLINE's format bar (one thin outline like a menu, no shadow, quiet
@@ -4646,12 +4646,13 @@ button.aic-bot-details__swatch.is-on:not(.clickable-icon) { outline: 2px solid v
   z-index: 20;
   display: flex;
   flex-direction: column;
-  gap: var(--size-2-3, 6px);
+  gap: var(--size-4-2, 8px);
   width: min(420px, calc(100% - 16px));
-  padding: 10px 10px var(--size-4-2, 8px) var(--size-4-3, 12px);
+  padding: var(--size-4-3, 12px);
   border-radius: var(--ik-r-card, 14px);
-  background: var(--aic-surface);
-  box-shadow: inset 0 0 0 1px var(--aic-hairline);
+  /* It floats over the answer, like the comment box on a note (2.1.7): the same overlay and shadow. */
+  background: var(--aic-overlay);
+  box-shadow: inset 0 0 0 1px var(--aic-hairline-emphasis), var(--aic-float-shadow);
 }
 .aic-replybox__quote {
   display: -webkit-box;
@@ -4701,62 +4702,42 @@ button.aic-bot-details__swatch.is-on:not(.clickable-icon) { outline: 2px solid v
   color: var(--aic-paper);
   cursor: pointer;
 }
-.aic-root.aic-root.aic-root .aic-replybox__send:disabled { color: var(--aic-faint); background: none; cursor: default; }
 .aic-root.aic-root.aic-root .aic-replybox__send .svg-icon { width: 15px; height: 15px; }
 
-/* H.3d THE QUOTE ROWS WAITING IN THE BOX (2.0.6-comments): at the top of the card, each a row with its quote on one
-   line, "With reply" once something is said to it, and its ×; a click opens its own reply field under it. */
-.aic-cquotes { display: flex; flex-direction: column; gap: var(--size-2-3, 6px); margin-bottom: var(--size-4-2, 8px); }
+/* H.3d THE QUOTE ROWS WAITING IN THE BOX (2.0.6-comments; compact and remove-only since 2.1.7): at the top of the
+   card, one quiet row each: a glyph (reply, or a comment's speech mark), where a comment came from, the quote on one
+   line, "With reply" when a reply was written at the words, and its ×. Nothing to edit; hovering shows it all. */
+.aic-cquotes { display: flex; flex-direction: column; gap: var(--size-4-2, 8px); margin-bottom: var(--size-4-2, 8px); }
 .aic-cquotes.is-empty { display: none; }
-.aic-cquote { display: flex; flex-direction: column; gap: var(--size-2-1, 2px); padding-left: 10px; border-left: 2px solid var(--aic-hairline-emphasis); }
-.aic-cquote__head { display: flex; align-items: center; gap: var(--size-2-3, 6px); min-width: 0; }
-.aic-root.aic-root.aic-root .aic-cquote__main {
+.aic-cquote { display: flex; min-width: 0; }
+.aic-cquote__head {
+  display: flex;
+  align-items: center;
+  gap: var(--size-2-3, 6px);
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 32px;
+  padding: var(--size-2-1, 2px) var(--size-4-1, 4px) var(--size-2-1, 2px) var(--size-4-2, 8px);
+  border-radius: var(--ik-r-row, 8px);
+  background: var(--aic-wash);
+}
+.aic-cquote__main {
   flex: 1 1 auto;
   display: flex;
   align-items: center;
   gap: var(--size-2-3, 6px);
   min-width: 0;
-  height: auto;
-  min-height: 24px;
-  margin: 0;
-  padding: var(--size-2-1, 2px) var(--size-4-1, 4px);
-  border: 0;
-  border-radius: var(--ik-r-chip, 6px);
-  background: none;
-  box-shadow: none;
   color: var(--aic-dim);
   font-family: var(--aic-body);
   font-size: var(--ik-t-ui, 13.5px);
-  font-weight: 400;
   line-height: 1.45;
-  text-align: start;
-  cursor: pointer;
 }
-.aic-root.aic-root.aic-root .aic-cquote__main:hover { background: var(--aic-wash); color: var(--aic-paper); }
+.aic-cquote__main:focus-visible { outline: 2px solid var(--aic-focus); outline-offset: 2px; border-radius: var(--ik-r-chip, 6px); }
+.aic-cquote__glyph { display: inline-flex; flex: none; color: var(--aic-faint); }
+.aic-cquote__glyph .svg-icon { width: 14px; height: 14px; }
 .aic-cquote__text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.aic-cquote__src { display: inline-flex; align-items: center; gap: var(--size-4-1, 4px); flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--aic-faint); font-size: var(--ik-t-meta, 12px); }
-.aic-cquote__src-icon { display: inline-flex; flex: none; }
-.aic-cquote__src-icon .svg-icon { width: 12px; height: 12px; }
-.aic-cquote__tag { flex: none; padding: 0 var(--size-2-3, 6px); border-radius: var(--ik-r-chip, 6px); background: var(--aic-wash); color: var(--aic-dim); font-size: var(--ik-t-meta, 12px); line-height: 18px; white-space: nowrap; }
-.aic-root .aic-cquotes textarea.aic-cquote__reply.aic-cquote__reply {
-  width: 100%;
-  min-height: 28px;
-  max-height: 160px;
-  margin: 0;
-  padding: var(--size-4-1, 4px) var(--size-4-2, 8px);
-  border: 0;
-  border-radius: var(--ik-r-row, 8px);
-  background: var(--aic-input);
-  box-shadow: inset 0 0 0 1px var(--aic-hairline);
-  outline: none;
-  /* eslint-disable-next-line css/use-baseline -- Obsidian desktop is a pinned Chromium */
-  resize: none;
-  color: var(--aic-paper);
-  font-family: var(--aic-body);
-  font-size: var(--ik-t-ui, 13.5px);
-  line-height: 1.45;
-}
-.aic-root .aic-cquotes textarea.aic-cquote__reply.aic-cquote__reply:focus { box-shadow: inset 0 0 0 1px var(--aic-focus-edge); }
+.aic-cquote__src { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--aic-faint); font-size: var(--ik-t-meta, 12px); }
+.aic-cquote__tag { flex: none; padding: 0 var(--size-2-3, 6px); border-radius: var(--ik-r-chip, 6px); box-shadow: inset 0 0 0 1px var(--aic-hairline); color: var(--aic-dim); font-size: var(--ik-t-meta, 12px); line-height: 20px; white-space: nowrap; }
 .aic-root.aic-root.aic-root .aic-cquote__x {
   display: inline-flex;
   align-items: center;
@@ -4776,6 +4757,13 @@ button.aic-bot-details__swatch.is-on:not(.clickable-icon) { outline: 2px solid v
 }
 .aic-root.aic-root.aic-root .aic-cquote__x:hover { background: var(--aic-wash); color: var(--aic-paper); }
 .aic-root.aic-root.aic-root .aic-cquote__x .svg-icon { width: 12px; height: 12px; }
+/* On touch, every target in the reply box and the waiting rows is a thumb's size (INKLINERL rule 11). */
+@media (any-pointer: coarse) {
+  .aic-root.aic-root.aic-root .aic-replybox__send, .aic-root.aic-root.aic-root .aic-cquote__x { width: var(--ik-touch, 44px); height: var(--ik-touch, 44px); }
+  .aic-cquote__head { min-height: var(--ik-touch, 44px); }
+}
+body.is-mobile .aic-root.aic-root.aic-root .aic-replybox__send, body.is-mobile .aic-root.aic-root.aic-root .aic-cquote__x { width: var(--ik-touch, 44px); height: var(--ik-touch, 44px); }
+body.is-mobile .aic-cquote__head { min-height: var(--ik-touch, 44px); }
 /* A sent message's pairs: each reply under its quote line, a smaller bubble; a comment's quote names its file. */
 .aic-root .aic-user-quotes .aic-user-reply { max-width: 100%; }
 .aic-user-quote__src { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--aic-faint); font-size: var(--ik-t-meta, 12px); }

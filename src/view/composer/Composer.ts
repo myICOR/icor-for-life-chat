@@ -43,7 +43,7 @@ import { applyBotMention, applyMention, applyWikilink, filterMentions, mentionQu
 import type { MentionFile } from './mention';
 import { baseOf, folderOf } from '../../model/context';
 import type { ContextPick } from '../../model/context';
-import { addQuoteRow, copyDraft, rowLine } from '../stream/quotes';
+import { QUOTE_MAX, addQuoteRow, copyDraft, rowLine } from '../stream/quotes';
 import type { ComposerDraft, QuoteRow } from '../stream/quotes';
 
 const MODES: Array<{ id: PermissionModeName; label: string; plain: string }> = [
@@ -268,8 +268,6 @@ export class Composer {
   /** The quote rows waiting at the top of the box (2.0.6-comments): each a quote and the person's reply to it. */
   private readonly quotesEl: HTMLElement;
   private quotes: QuoteRow[] = [];
-  /** The row whose reply field is open; -1 for none. */
-  private openRow = -1;
   private readonly trayEl: HTMLElement;
   /** The chips last asked for (their actions are called through this), and the look last drawn (2.1.5). */
   private trayChips: TrayChip[] = [];
@@ -1192,7 +1190,6 @@ export class Composer {
     this.attachments = [];
     const quotes = this.quotes.map((r) => ({ ...r, reply: r.reply.trim() }));
     this.quotes = [];
-    this.openRow = -1;
     this.renderQuotes();
     this.textarea.value = '';
     this.cb.onTextChange?.('');
@@ -1412,19 +1409,18 @@ export class Composer {
     });
   }
 
-  /* QUOTE ROWS AT THE TOP OF THE BOX (2.0.6-comments; 1.8.0-test.11 held bare quotes). Several can wait; each is a
-     row with its quote on one line, "With reply" once something is said to it, and its ×. A click opens the row's
-     own reply field under it; Enter there sends the whole message, Shift+Enter is a new line, Escape closes the field.
-     The box below stays for a general message. All of it goes as one message, each quote with its reply, in order. */
-  addQuote(quote: string | QuoteRow, opts: { open?: boolean } = {}): void {
+  /* QUOTE ROWS AT THE TOP OF THE BOX (2.0.6-comments; remove-only since 2.1.7). Several can wait; each is one compact
+     row: where it came from (a comment on a note), the quote on one line, "With reply" when a reply was written at
+     the words, and its ×. Nothing in a row is edited here (Tom, 10 Dec 2026: "there is no option to write text on
+     those cards once in the composer other than to remove it"); hovering shows the whole quote and reply. Enter in
+     the box sends them all, in order, with whatever is written below them. */
+  addQuote(quote: string | QuoteRow): void {
     const row: QuoteRow = typeof quote === 'string' ? { quote, reply: '' } : quote;
     const { rows, index } = addQuoteRow(this.quotes, row);
     if (index < 0) return;
     this.quotes = rows;
-    this.openRow = opts.open === false ? -1 : index;
     this.renderQuotes();
     this.syncSend();
-    // An open row's field takes the focus as it is drawn; a row added from elsewhere (a comment on a note) never takes it.
   }
 
   /** The rows waiting, as they will go. */
@@ -1437,11 +1433,10 @@ export class Composer {
     return copyDraft({ text: this.textarea.value, rows: this.quotes });
   }
 
-  /** A kept draft back in the box: its rows (no field open) and, when the box is empty, its words. */
+  /** A kept draft back in the box: its rows and, when the box is empty, its words. */
   restoreDraft(d: ComposerDraft): void {
     const kept = copyDraft(d);
     for (const r of kept.rows) this.quotes = addQuoteRow(this.quotes, r).rows;
-    this.openRow = -1;
     this.renderQuotes();
     if (kept.text && !this.textarea.value.trim()) {
       this.textarea.value = kept.text;
@@ -1455,91 +1450,32 @@ export class Composer {
   private renderQuotes(): void {
     this.quotesEl.empty();
     this.quotesEl.toggleClass('is-empty', this.quotes.length === 0);
-    if (this.openRow >= this.quotes.length) this.openRow = -1;
     this.quotes.forEach((r, i) => {
-      const open = i === this.openRow;
-      const cell = this.quotesEl.createDiv({ cls: `aic-cquote${open ? ' is-open' : ''}` });
+      const cell = this.quotesEl.createDiv({ cls: 'aic-cquote' });
       cell.setAttr('role', 'group');
       const head = cell.createDiv({ cls: 'aic-cquote__head' });
-      const main = head.createEl('button', { cls: 'aic-cquote__main', type: 'button' });
-      main.setAttr('aria-expanded', open ? 'true' : 'false');
+      const main = head.createDiv({ cls: 'aic-cquote__main' });
       const where = r.source ? `${(r.source.path.split('/').pop() ?? r.source.path).replace(/\.md$/i, '')}${r.source.where ? `, ${r.source.where}` : ''}` : '';
-      if (where) {
-        const src = main.createSpan({ cls: 'aic-cquote__src' });
-        setIcon(src.createSpan({ cls: 'aic-cquote__src-icon' }), 'message-square');
-        src.createSpan({ text: where });
-      }
-      main.createSpan({ cls: 'aic-cquote__text', text: rowLine(r.quote) });
+      setIcon(main.createSpan({ cls: 'aic-cquote__glyph' }), where ? 'message-square' : 'reply');
+      if (where) main.createSpan({ cls: 'aic-cquote__src', text: where });
+      main.createSpan({ cls: 'aic-cquote__text', text: `\u201C${rowLine(r.quote)}\u201D` });
       const said = r.reply.trim().length > 0;
-      if (said) main.createSpan({ cls: 'aic-cquote__tag', text: 'With reply' });
-      const label = `${where ? `Comment on ${where}: ` : 'Quote: '}${rowLine(r.quote, 80)}${said ? ', with reply' : ''}. ${open ? 'Close the reply' : 'Write a reply to it'}`;
+      if (said) main.createSpan({ cls: 'aic-cquote__tag', text: where ? 'With comment' : 'With reply' });
+      const label = `${where ? `Comment on ${where}: ` : 'Quote: '}${rowLine(r.quote, 80)}${said ? `. ${where ? 'Comment' : 'Reply'}: ${rowLine(r.reply, 80)}` : ''}`;
       main.setAttr('aria-label', label);
-      setTooltip(main, open ? 'Close the reply' : said ? 'Change your reply to this quote' : 'Reply to this quote');
-      main.addEventListener('click', () => {
-        this.openRow = open ? -1 : i;
-        this.renderQuotes();
-        if (open) this.focusRow(i);
-      });
+      // The whole quote and reply on hover (a quote is at most QUOTE_MAX long); the × is the row's one control.
+      setTooltip(main, said ? `${rowLine(r.quote, QUOTE_MAX)}\n\n${where ? 'Comment' : 'Reply'}: ${rowLine(r.reply, QUOTE_MAX)}` : rowLine(r.quote, QUOTE_MAX));
       const x = head.createEl('button', { cls: 'aic-cquote__x', type: 'button' });
       setIcon(x, 'x');
       x.setAttr('aria-label', 'Remove this quote');
       setTooltip(x, 'Remove this quote');
       x.addEventListener('click', () => {
         this.quotes.splice(i, 1);
-        if (this.openRow === i) this.openRow = -1;
-        else if (this.openRow > i) this.openRow -= 1;
         this.renderQuotes();
         this.syncSend();
         this.textarea.focus();
       });
-      if (!open) return;
-      const field = cell.createEl('textarea', { cls: 'aic-cquote__reply' });
-      field.rows = 1;
-      field.value = r.reply;
-      field.placeholder = r.source ? 'Your comment' : 'Your reply to this quote';
-      field.setAttr('aria-label', r.source ? 'Your comment on this quote' : 'Your reply to this quote');
-      const grow = (): void => {
-        field.setCssStyles({ height: 'auto' });
-        field.setCssStyles({ height: `${Math.min(field.scrollHeight, 160)}px` });
-      };
-      field.addEventListener('input', () => {
-        const before = this.quotes[i]?.reply.trim().length ?? 0;
-        const row = this.quotes[i];
-        if (row) row.reply = field.value;
-        grow();
-        // The tag follows what is written, without redrawing the field being typed in.
-        if ((before > 0) !== (field.value.trim().length > 0)) {
-          const tag = main.querySelector('.aic-cquote__tag');
-          if (field.value.trim() && !tag) main.createSpan({ cls: 'aic-cquote__tag', text: 'With reply' });
-          if (!field.value.trim()) tag?.remove();
-        }
-        this.syncSend();
-      });
-      field.addEventListener('keydown', (ev: KeyboardEvent) => {
-        // The field's own keys, only while it has the focus: Enter sends everything, Shift+Enter is a new line, Escape closes it.
-        if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
-          ev.preventDefault();
-          this.fire();
-        } else if (ev.key === 'Escape' && !ev.isComposing) {
-          ev.preventDefault();
-          ev.stopPropagation();
-          this.openRow = -1;
-          this.renderQuotes();
-          this.focusRow(i);
-        }
-      });
-      window.setTimeout(() => {
-        if (!field.isConnected) return;
-        grow();
-        field.focus();
-        field.setSelectionRange(field.value.length, field.value.length);
-      }, 0);
     });
-  }
-
-  /** The keyboard back on a row's own button. */
-  private focusRow(i: number): void {
-    this.quotesEl.querySelectorAll<HTMLElement>('.aic-cquote__main')[i]?.focus();
   }
 
   private removeAttachment(id: string): void {
