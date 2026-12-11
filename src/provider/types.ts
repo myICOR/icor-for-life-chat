@@ -273,6 +273,14 @@ export interface ObsidianBridge {
    */
   startNestedSession?(name: string, brief: string): Promise<string>;
   /**
+   * AGENT PROJECTS AND TASKS (2.3.0): a bot starts an Agent Project (an area of work, under its main chat) or an Agent
+   * Task (one piece of work with an end, under a project). A task gets its brief as work handed over, and its
+   * completion report closes it. Gives back exactly what was made.
+   */
+  startAgentSession?(kind: 'project' | 'task', name: string, brief: string, opts: { project?: string | null; serves?: string | null; owner?: string | null }): Promise<string>;
+  /** Hold or let go of something the project shares with its tasks (2.3.0): a version number, a test vault. */
+  claim?(name: string, note: string, release: boolean): Promise<string>;
+  /**
    * The session's goal, changed or cleared by the bot when the person asks
    * (1.8.0-test.7). The person sets it once with /goal; after that only the bot
    * changes it. Null clears it. Gives back what the goal is now.

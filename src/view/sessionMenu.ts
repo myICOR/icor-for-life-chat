@@ -3,6 +3,7 @@
  * Rename R, Archive A, Delete D; the keys are shown quietly at the right and work while the menu is open. Delete is in
  * the text colour (INKLINERL: red is not a state here); it asks first only while the session runs. */
 
+import { sessionKind } from '../bots/tree';
 import { Menu, Platform } from 'obsidian';
 import { INK_PLUGIN_ATTR, INK_PLUGIN_NAME } from '../constants';
 import { menuActionOfKey, sessionMenu } from '../bots/sessionList';
@@ -18,7 +19,8 @@ export function showSessionMenu(plugin: IcorChatPlugin, key: string, at: Session
   const k = parseKey(key);
   if (!k.bot) return null;
   const main = k.nested === null;
-  const items = sessionMenu({ main, pinned: plugin.bots.isPinned(key), archived: plugin.bots.isArchived(key) });
+  const n = k.nested ? plugin.bots.nested(k.bot, k.nested) : null;
+  const items = sessionMenu({ main, pinned: plugin.bots.isPinned(key), archived: plugin.bots.isArchived(key), closed: typeof n?.closedAt === 'number', project: !!n && sessionKind(n) === 'project' });
   const menu = new Menu();
   const doc = docOf ?? activeDocument;
   const run = (id: SessionAction): void => {

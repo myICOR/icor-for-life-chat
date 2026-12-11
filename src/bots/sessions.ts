@@ -37,6 +37,35 @@ export interface NestedSession {
   formerNames?: string[];
   /** Still "New session" (1.8.0-test.27): it takes its name from the person's first message, then this goes. */
   autoName?: boolean;
+  /* AGENT PROJECTS AND TASKS (2.3.0; Tom, 11 Dec 2026, "08 Workbench/2026-12-11 Agent Projects and Teams"). A bot's
+     nested sessions are Agent Projects (an area of work, weeks) and Agent Tasks (one piece of work with an end) under
+     them, at most three levels: the main chat, a project, a task. A session from before 2.3.0 is a project. */
+  /** What it is; absent: a project. */
+  kind?: SessionKind;
+  /** A task's project (its id, the same bot); absent: under the main chat (a project, or a small task on its own). */
+  parent?: string;
+  /** An Agent Team's project or task (the team's id): listed under the team, its bot is its owner (2.3.0, round 3). */
+  team?: string;
+  /** The My Life project it serves, as a vault path (an Agent Project only). */
+  serves?: string;
+  /** The message that handed it its work (a task started by a bot): its completion report closes the task. */
+  handover?: string;
+  /** When a task reported done and closed (it is archived then; it can be reopened). */
+  closedAt?: number;
+}
+
+/** An Agent Project or an Agent Task (2.3.0). */
+export type SessionKind = 'project' | 'task';
+
+/** Something a project holds for its tasks (2.3.0): a version number, a test vault. One task holds it at a time. */
+export interface Claim {
+  /** What is held, as its tasks name it ("ICOR Agents 2.3.1", "the Demo vault"). */
+  name: string;
+  /** The session key holding it. */
+  holder: string;
+  /** What it is held for, in the holder's words. */
+  note: string;
+  at: number;
 }
 
 export interface Group {
@@ -62,6 +91,8 @@ export interface SessionStoreData {
   pinned?: Record<string, number>;
   /** Archived nested sessions (1.8.0-test.24), by key, with when: off the lists, restorable from the Bots tab. */
   archived?: Record<string, number>;
+  /** What each project holds for its tasks (2.3.0), by the project's key. */
+  claims?: Record<string, Claim[]>;
 }
 
 /* /goal (2.0.7): its command, its end line and its loop live in goal.ts; re-exported here, where they were. */
@@ -102,7 +133,7 @@ export function sessionName(raw: string): string | null {
 /* NO DIALOG FIRST (1.8.0-test.27, ICOR-77): a session and a group start at once under a temporary name and take their
    name from the person's first message. */
 export const NEW_SESSION_NAME = 'New session';
-export const NEW_GROUP_NAME = 'New group';
+export const NEW_GROUP_NAME = 'New team';
 
 /** `base`, else `base 2`, `base 3`… among the names taken (case does not count). */
 export function uniqueName(base: string, taken: readonly string[]): string {
@@ -210,11 +241,14 @@ export function groupNotePath(root: string, group: string, day: string): string 
  * lead), `session` its name, `parent` the conversation it was started from
  * when that note exists, `bots` a group's members.
  */
-export function sessionNoteHead(h: { day: string; provider: string; botLink: string; session: string; parentLink?: string | null; botLinks?: readonly string[] }): string {
+export function sessionNoteHead(h: { day: string; provider: string; botLink: string; session: string; parentLink?: string | null; botLinks?: readonly string[]; kind?: SessionKind | 'team'; projectLink?: string | null }): string {
   const lines = ['---', 'type: conversation', `date: ${h.day}`, `bot: ${JSON.stringify(h.botLink)}`];
   if (h.botLinks?.length) lines.push(`bots: [${h.botLinks.map((b) => JSON.stringify(b)).join(', ')}]`);
   lines.push(`session: ${JSON.stringify(h.session)}`);
+  // 2.3.0: what the conversation is (an Agent Project, an Agent Task, an Agent Team) and the person's project it serves.
+  if (h.kind) lines.push(`kind: ${h.kind}`);
   if (h.parentLink) lines.push(`parent: ${JSON.stringify(h.parentLink)}`);
+  if (h.projectLink) lines.push(`project: ${JSON.stringify(h.projectLink)}`);
   lines.push(`provider: ${h.provider}`, `created: ${h.day}`, '---', '');
   return lines.join('\n');
 }
@@ -248,7 +282,22 @@ export function readStore(raw: unknown): SessionStoreData {
       ...(typeof s.group === 'string' ? { group: s.group } : {}),
       ...(Array.isArray(s.formerNames) ? { formerNames: s.formerNames.filter((x): x is string => typeof x === 'string') } : {}),
       ...(s.autoName === true ? { autoName: true } : {}),
+      ...(s.kind === 'task' || s.kind === 'project' ? { kind: s.kind } : {}),
+      ...(typeof s.parent === 'string' && s.parent ? { parent: s.parent } : {}),
+      ...(typeof s.team === 'string' && s.team ? { team: s.team } : {}),
+      ...(typeof s.serves === 'string' && s.serves ? { serves: s.serves } : {}),
+      ...(typeof s.handover === 'string' && s.handover ? { handover: s.handover } : {}),
+      ...(typeof s.closedAt === 'number' && Number.isFinite(s.closedAt) ? { closedAt: s.closedAt } : {}),
     });
+  }
+  const rawClaims = (raw as { claims?: unknown }).claims;
+  if (rawClaims && typeof rawClaims === 'object') {
+    for (const [k, list] of Object.entries(rawClaims as Record<string, unknown>)) {
+      if (!Array.isArray(list)) continue;
+      const kept = list.filter((c): c is Claim => !!c && typeof (c as Claim).name === 'string' && typeof (c as Claim).holder === 'string')
+        .map((c) => ({ name: c.name, holder: c.holder, note: typeof c.note === 'string' ? c.note : '', at: typeof c.at === 'number' ? c.at : 0 }));
+      if (kept.length) (out.claims ??= {})[k] = kept;
+    }
   }
   for (const g of Array.isArray(r.groups) ? r.groups : []) {
     const group = g as Partial<Group>;
@@ -266,7 +315,7 @@ export function readStore(raw: unknown): SessionStoreData {
 
 /** The nested sessions shown under a bot: its own (not a group's member sessions), the newest first. */
 export function nestedUnder(data: SessionStoreData, bot: string): NestedSession[] {
-  return data.nested.filter((n) => n.bot === bot && !n.group).sort((a, b) => b.createdAt - a.createdAt);
+  return data.nested.filter((n) => n.bot === bot && !n.group && !n.team).sort((a, b) => b.createdAt - a.createdAt);
 }
 
 /**

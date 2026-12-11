@@ -124,7 +124,7 @@ export class SessionSwitcher {
     if (item.kind === 'new') {
       el.addClass('is-new');
       setIcon(state, 'plus');
-      el.createSpan({ cls: 'aic-switcher__name', text: 'New session…' });
+      el.createSpan({ cls: 'aic-switcher__name', text: 'New Agent Project…' });
     } else {
       const r = item.row;
       if (r.state === 'working') state.createSpan({ cls: 'aic-state-ring' });
@@ -132,6 +132,13 @@ export class SessionSwitcher {
       else if (r.state === 'stopped') state.createSpan({ cls: 'aic-state-x', text: '×' });
       el.toggleClass('is-current', r.current);
       el.toggleClass('is-main', r.kind === 'main');
+      // 2.3.0: a project's tasks sit one step in; each row says what it is with a quiet glyph.
+      el.toggleClass('is-task-row', r.level === 2);
+      if (r.sessionKind) {
+        const g = el.createSpan({ cls: 'aic-switcher__kind' });
+        g.setAttr('aria-hidden', 'true');
+        setIcon(g, r.sessionKind === 'task' ? 'circle-dashed' : 'folder');
+      }
       el.createSpan({ cls: 'aic-switcher__name', text: r.name });
       if (r.pinned) {
         const pin = el.createSpan({ cls: 'aic-switcher__pin' });
@@ -143,7 +150,7 @@ export class SessionSwitcher {
       const meta = el.createSpan({ cls: 'aic-switcher__meta' });
       if (r.current) meta.setText('Here');
       else paintRowLine(meta, this.plugin.post.rowLineFor(r.key, rowDay(r.updatedAt)));
-      el.setAttr('aria-label', `${r.name}${r.pinned ? ', pinned' : ''}${words ? `, ${words.toLowerCase()}` : ''}${r.current ? ', shown here' : ''}`);
+      el.setAttr('aria-label', `${r.sessionKind === 'task' ? 'Agent Task ' : r.sessionKind === 'project' ? 'Agent Project ' : ''}${r.name}${r.pinned ? ', pinned' : ''}${words ? `, ${words.toLowerCase()}` : ''}${r.current ? ', shown here' : ''}`);
       const more = el.createEl('button', { cls: 'clickable-icon aic-switcher__more', attr: { type: 'button', 'aria-label': `Options for ${r.name}`, tabindex: '-1' } });
       setIcon(more, 'more-horizontal');
       more.addEventListener('click', (e) => {

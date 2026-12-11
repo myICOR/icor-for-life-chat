@@ -130,6 +130,7 @@ import { peerSessionName } from '../bots/sessions';
 import { stepWords } from '../state/steps';
 import { answersGoBack, cardAsk, cardKindWord, completionProblems, personCardTitle, kindOf, mentionNote, mentionTargets, openJobsNote, parseDelivered, pinnedText, refFor, replyText, resolveTarget, sameParty, sessionLabel, sideThreadNote, threadCallout, threadGist } from '../bots/botMessages';
 import type { DeliveredMessage, MentionTarget, Party } from '../bots/botMessages';
+import { parentSpot, projectOf, routeMessage, sessionKind, treeOf } from '../bots/tree';
 import { BotTalkView } from './BotTalkView';
 import { shapeOfTool } from '../bots/work';
 import type { BotVoice, CallLine, CallRecord } from '../voice/protocol';
@@ -2977,6 +2978,11 @@ export class ChatView extends ItemView implements MirrorSource {
         ...(this.botId && !this.groupId ? { trackPromise: (p: { what: string; dueInMinutes: number | null; bot: string | null; session: string | null; keep: string | null }) => this.trackPromise(p) } : {}),
         // A bot starts a named nested session of its own (1.8.0-test.3); a group's member session does not.
         ...(this.botId && !this.groupId ? { startNestedSession: (name: string, brief: string) => this.plugin.startNestedSessionFor(this.botId!, name, brief, this.nested?.name ?? null) } : {}),
+        // Agent Projects and Tasks (2.3.0): started from the main chat, a project or a task; a project's tasks share its claims.
+        ...(this.botId && !this.groupId ? {
+          startAgentSession: (kind: 'project' | 'task', name: string, brief: string, o: { project?: string | null; serves?: string | null }) => this.plugin.startAgentSessionFor(this.botId!, kind, name, brief, o, this.nested?.id ?? null),
+          claim: (name: string, note: string, release: boolean) => this.plugin.claimFor(this.botId!, this.nested?.id ?? null, name, note, release),
+        } : {}),
         addConnector: (spec: ConnectorRequest) => this.askForConnector(spec),
         addKey: (spec: KeyRequest) => this.askForKey(spec),
         // Only the bot changes or clears the goal once it is set, when the person asks (1.8.0-test.7).
@@ -4086,7 +4092,23 @@ export class ChatView extends ItemView implements MirrorSource {
       nestedSessions: registry.nestedOf(bot.id).map((n) => n.name),
       canStartHelpers: can(this.engine === 'own-key' ? 'own-key' : this.provider, 'subagents'),
       canMessageBots: this.engine !== 'own-key' && !nested?.group,
-      sessionsByBot: Object.fromEntries(registry.bots.map((b) => [b.id, registry.nestedOf(b.id).filter((n) => !n.group).map((n) => n.name)])),
+      sessionsByBot: Object.fromEntries(registry.bots.map((b) => [b.id, registry.nestedOf(b.id).filter((n) => !n.group && (!nested || b.id === bot.id)).map((n) => n.name)])),
+      // 2.3.0: what this chat is in the bot's tree, and the tree.
+      canStartAgentSessions: can(this.engine === 'own-key' ? 'own-key' : this.provider, 'bot starts a nested session') && !nested?.group,
+      place: nested && !nested.group ? (() => {
+        const all = registry.sessionData.nested;
+        const proj = projectOf(all, nested);
+        const kind = sessionKind(nested);
+        return {
+          kind, project: proj?.name ?? null, serves: nested.serves ?? null,
+          ...(nested.team ? { team: registry.group(nested.team)?.name ?? nested.team } : {}),
+          ...(kind === 'project' ? { tasks: all.filter((t) => (nested.team ? t.team === nested.team : t.bot === nested.bot && !t.team) && sessionKind(t) === 'task' && t.parent === nested.id && !t.closedAt).map((t) => t.name) } : {}),
+        };
+      })() : null,
+      tree: (() => {
+        const t = treeOf(registry.sessionData.nested, { bot: bot.id }, (n) => registry.isArchived(nestedKey(n.bot, n.id)));
+        return { projects: t.projects.map((p) => ({ name: p.session.name, tasks: p.tasks.map((x) => x.name) })), loose: t.loose.map((x) => x.name) };
+      })(),
     });
     const agents = bot.lead && this.engine !== 'own-key' && this.provider === 'claude' ? leadAgents(bot, registry.bots) : null;
     this.botContext = { instructions, agents };
@@ -4396,12 +4418,25 @@ export class ChatView extends ItemView implements MirrorSource {
       const problems = completionProblems(text);
       if (problems.length) return `Not sent: a completion report needs its substance, and ${problems.join('; ')}. The work stays open. Write what was done, the evidence (links, notes, versions, commits, test results) and what is still open, then send it again with done: true.`;
       to = re.from;
+    } else if (/^\s*parent\s*$/i.test(botName) && !sessionName) {
+      // "parent" (2.3.0): a task's project, else its main chat; a project's main chat.
+      const me = this.nested ? registry.nested(this.nested.bot, this.nested.id) : null;
+      if (!me) return 'This is a main chat: it has no parent to report to. Message a bot by its name.';
+      to = parentSpot(registry.sessionData.nested, me);
     } else {
       const target = resolveTarget({ bot: botName, session: sessionName }, registry.bots, registry.sessionData.nested);
       if (typeof target === 'string') return target;
       to = { bot: target.bot.id, session: target.session?.id ?? null };
     }
     if (sameParty(from, to)) return 'That is this conversation itself: answer here.';
+    /* WHO MAY MESSAGE WHOM (2.3.0): between bots, main chat to main chat; within a bot, along its tree. A completion
+       report and an answer in a thread always go back where the work came from. */
+    let passNotes: Party[] = [];
+    if (!opts.done && !re) {
+      const route = routeMessage(registry.sessionData.nested, from, to, { bot: (id) => registry.byId(id)?.name ?? id, session: (n) => n.name });
+      if ('refuse' in route) return `Not sent. ${route.refuse}`;
+      passNotes = route.notes;
+    }
     const toName = this.plugin.post.nameOf(to);
     // Answering a bot's request: the answer goes back by itself.
     if (inThread && !opts.done && answersGoBack(inThread.kind) && sameParty(inThread.from, to)) {
@@ -4422,6 +4457,8 @@ export class ChatView extends ItemView implements MirrorSource {
       return `This thread has carried ${n} messages, its limit. The person was asked in their chat whether you go on; your message is held and goes only if they say so. Stop messaging about it now.`;
     }
     const id = await this.plugin.post.send({ from, to, text, kind, re: reOf, thread, forPerson: opts.forPerson ?? null });
+    // The main chats it passes see it go by, without a turn of their own.
+    for (const main of passNotes) this.plugin.post.passNote(main, `${this.plugin.post.nameOf(from)} messaged ${toName} (message ${id}): ${threadGist(text, 200)}`);
     const target = this.plugin.post.target(to);
     if (target) {
       const toLink = `[[${target.bot.id}]]${target.session ? ` · ${target.session.name}` : ''}`;

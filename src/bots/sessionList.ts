@@ -11,8 +11,9 @@
  * or deleted: it is the bot's own first session, and hiding the bot is the bot's menu. Pure, so it is tested without a
  * window. */
 
-import type { NestedSession, SessionStoreData } from './sessions';
+import type { NestedSession, SessionKind, SessionStoreData } from './sessions';
 import { nestedKey, parseKey } from './sessions';
+import { sessionKind } from './tree';
 import type { SessionState } from '../state/sessionState';
 
 /** A state as the switcher draws it: a ring while it works, a dot while it needs you, a × when it stopped. */
@@ -30,6 +31,10 @@ export interface SwitchRow {
   state: SwitchState;
   /** The session this tab shows. */
   current: boolean;
+  /** Where it sits in the bot's tree (2.3.0): 0 the main chat, 1 a project or a task on its own, 2 a project's task. */
+  level?: 0 | 1 | 2;
+  /** An Agent Project or an Agent Task (2.3.0); absent on the main chat. */
+  sessionKind?: SessionKind;
 }
 
 export function switchStateOf(s: SessionState | null | undefined): SwitchState {
@@ -101,13 +106,34 @@ export function switcherRows(o: SwitcherInput): SwitchRow[] {
     key: o.bot.id, kind: 'main', bot: o.bot.id, nested: null, name: 'Main chat', pinned: isSessionPinned(o.data, o.bot.id),
     updatedAt: when(o.bot.id), state: switchStateOf(o.state(o.bot.id)), current: o.current === o.bot.id,
   }];
+  const nested: SwitchRow[] = [];
   for (const n of o.data.nested) {
-    if (n.bot !== o.bot.id || n.group) continue;
+    if (n.bot !== o.bot.id || n.group || n.team) continue;
     const key = nestedKey(n.bot, n.id);
     if (isSessionArchived(o.data, key) && o.current !== key) continue;
-    rows.push({ key, kind: 'nested', bot: n.bot, nested: n.id, name: n.name, pinned: isSessionPinned(o.data, key), updatedAt: when(key, n.createdAt), state: switchStateOf(o.state(key)), current: o.current === key });
+    nested.push({ key, kind: 'nested', bot: n.bot, nested: n.id, name: n.name, pinned: isSessionPinned(o.data, key), updatedAt: when(key, n.createdAt), state: switchStateOf(o.state(key)), current: o.current === key, sessionKind: sessionKind(n), level: 1 });
   }
-  return sessionOrder(rows);
+  // 2.3.0: in tree order, each project followed by its tasks; the main chat sorts among the top rows as before.
+  return inTreeOrder([...rows, ...nested], (r) => (r.nested ? o.data.nested.find((n) => n.bot === r.bot && n.id === r.nested) ?? null : null))
+    .map((r) => (r.kind === 'main' ? { ...r, level: 0 as const } : r));
+}
+
+/** Rows in tree order (2.3.0): projects and tasks on their own in the usual order, each project followed by its tasks;
+ *  a project's task is at level 2. A task whose project is not among the rows stands on its own. */
+export function inTreeOrder<T extends { pinned: boolean; updatedAt: number; name: string; level?: 0 | 1 | 2 }>(rows: readonly T[], sessionOf: (r: T) => NestedSession | null): T[] {
+  const projectIds = new Set(rows.map(sessionOf).filter((n): n is NestedSession => !!n && sessionKind(n) === 'project').map((n) => n.id));
+  const under = (r: T): string | null => {
+    const n = sessionOf(r);
+    return n && sessionKind(n) === 'task' && n.parent && projectIds.has(n.parent) ? n.parent : null;
+  };
+  const top = sessionOrder(rows.filter((r) => !under(r)));
+  const out: T[] = [];
+  for (const r of top) {
+    out.push({ ...r, level: 1 });
+    const n = sessionOf(r);
+    if (n && sessionKind(n) === 'project') for (const t of sessionOrder(rows.filter((x) => under(x) === n.id))) out.push({ ...t, level: 2 });
+  }
+  return out;
 }
 
 /** Letters as they are typed and as they stand in a name, without case or accents. */
@@ -134,14 +160,20 @@ export function moveHighlight(at: number, count: number, step: 1 | -1): number {
 
 /** The nested sessions the Bots tab lists under a bot: its own, not archived, pinned first, then the most recent. */
 export function listedNested(data: SessionStoreData, bot: string, touchedAt: (key: string) => number | null): NestedSession[] {
+  return listedTree(data, bot, touchedAt).map((r) => r.n);
+}
+
+/** The Bots tab's rows under a bot in tree order (2.3.0): each project followed by its tasks (level 2). */
+export function listedTree(data: SessionStoreData, bot: string, touchedAt: (key: string) => number | null): Array<{ n: NestedSession; level: 1 | 2 }> {
   const rows = data.nested
-    .filter((n) => n.bot === bot && !n.group && !isSessionArchived(data, nestedKey(n.bot, n.id)))
+    .filter((n) => n.bot === bot && !n.group && !n.team && !isSessionArchived(data, nestedKey(n.bot, n.id)))
     .map((n) => {
       const key = nestedKey(n.bot, n.id);
       const t = touchedAt(key);
-      return { n, name: n.name, pinned: isSessionPinned(data, key), updatedAt: Math.max(typeof t === 'number' && Number.isFinite(t) ? t : 0, n.createdAt) };
+      const level = 1 as 0 | 1 | 2;
+      return { n, name: n.name, pinned: isSessionPinned(data, key), updatedAt: Math.max(typeof t === 'number' && Number.isFinite(t) ? t : 0, n.createdAt), level };
     });
-  return sessionOrder(rows).map((r) => r.n);
+  return inTreeOrder(rows, (r) => r.n).map((r) => ({ n: r.n, level: r.level === 2 ? 2 : 1 }));
 }
 
 /** The archived sessions, the most recently archived first, for the Bots tab's "Archived" fold. */
@@ -227,7 +259,7 @@ export function sessionNotePaths(paths: readonly string[], root: string, botName
   });
 }
 
-export type SessionAction = 'open' | 'pin' | 'rename' | 'archive' | 'delete';
+export type SessionAction = 'open' | 'pin' | 'rename' | 'newtask' | 'place' | 'archive' | 'delete';
 
 export interface SessionMenuItem {
   id: SessionAction;
@@ -241,14 +273,19 @@ export interface SessionMenuItem {
  * The session menu (the reference: Open, Pin P, Rename R, Archive A, Delete D). A main chat offers Open and Pin;
  * an archived session offers Restore in Archive's place and no Pin. Delete is last, in the text colour.
  */
-export function sessionMenu(o: { main: boolean; pinned: boolean; archived: boolean }): SessionMenuItem[] {
+export function sessionMenu(o: { main: boolean; pinned: boolean; archived: boolean; closed?: boolean; project?: boolean }): SessionMenuItem[] {
   const items: SessionMenuItem[] = [{ id: 'open', title: 'Open', key: '↵', icon: 'message-square' }];
   // An archived session is off the lists, so a pin would mean nothing: restore it first.
   if (!o.archived) items.push({ id: 'pin', title: o.pinned ? 'Unpin' : 'Pin', key: 'P', icon: o.pinned ? 'pin-off' : 'pin' });
   if (o.main) return items;
+  items.push({ id: 'rename', title: 'Rename', key: 'R', icon: 'pencil' });
+  // An Agent Project starts its tasks from its own menu (2.3.0).
+  if (o.project && !o.archived) items.push({ id: 'newtask', title: 'New task in this project', key: 'T', icon: 'circle-dashed' });
+  // 2.3.0: make it an Agent Project, or an Agent Task under one of the bot's projects.
+  if (!o.archived) items.push({ id: 'place', title: 'Move to a project…', key: 'M', icon: 'folder-tree' });
   items.push(
-    { id: 'rename', title: 'Rename', key: 'R', icon: 'pencil' },
-    { id: 'archive', title: o.archived ? 'Restore' : 'Archive', key: 'A', icon: o.archived ? 'archive-restore' : 'archive' },
+    // A task that reported done is closed: it reopens rather than restores.
+    { id: 'archive', title: o.closed ? 'Reopen' : o.archived ? 'Restore' : 'Archive', key: 'A', icon: o.archived ? 'archive-restore' : 'archive' },
     { id: 'delete', title: 'Delete', key: 'D', icon: 'trash-2' },
   );
   return items;

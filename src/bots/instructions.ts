@@ -41,6 +41,22 @@ export interface BotContext {
   canMessageBots?: boolean;
   /** Each bot's nested sessions by the bot's id (group sessions left out), for whom message_bot can reach. */
   sessionsByBot?: Readonly<Record<string, readonly string[]>>;
+  /** AGENT PROJECTS AND TASKS (2.3.0): what this chat is, when it is one of the bot's sessions. */
+  place?: { kind: 'project' | 'task'; project: string | null; serves: string | null; tasks?: readonly string[]; team?: string | null } | null;
+  /** The bot's own tree in words: each project with its tasks, and its tasks on their own (2.3.0). */
+  tree?: { projects: ReadonlyArray<{ name: string; tasks: readonly string[] }>; loose: readonly string[] };
+  /** The start_agent_project and start_agent_task tools exist in this chat (2.3.0). */
+  canStartAgentSessions?: boolean;
+  /** This bot leads an Agent Team and speaks for it here (2.3.0, round 3). */
+  team?: { name: string; members: readonly string[]; projects: ReadonlyArray<{ name: string; owner: string; tasks: readonly string[] }>; loose: readonly string[] };
+}
+
+/** A bot's tree as lines for its instructions (2.3.0). */
+export function treeLines(tree: NonNullable<BotContext['tree']>): string {
+  const lines: string[] = [];
+  for (const p of tree.projects) lines.push(`- Agent Project "${p.name}"${p.tasks.length ? `: tasks ${p.tasks.map((t) => `"${t}"`).join(', ')}` : ''}`);
+  if (tree.loose.length) lines.push(`- Agent Tasks on their own: ${tree.loose.map((t) => `"${t}"`).join(', ')}`);
+  return lines.join('\n');
 }
 
 /** The vault skills a bot's `skills` property names, matched by name or by their folder, case aside; links allowed. */
@@ -71,11 +87,51 @@ export function botInstructions(ctx: BotContext): string {
      and what may be written to the memory; a group's session knows it is in a
      group. */
   const session = ctx.session ?? null;
-  if (session?.group) {
+  if (session?.group && ctx.team) {
+    const t = ctx.team;
+    const work = [
+      ...t.projects.map((p) => `- Agent Project "${p.name}", owned by ${p.owner}${p.tasks.length ? `: tasks ${p.tasks.map((x) => `"${x}"`).join(', ')}` : ''}`),
+      ...(t.loose.length ? [`- Agent Tasks on their own: ${t.loose.map((x) => `"${x}"`).join(', ')}`] : []),
+    ];
+    out.push(
+      `You lead the Agent Team "${t.name}" (with ${t.members.join(', ')}), and here you speak for it: the team's chat. Its other bots answer here after you, each from its own note, memory and skills; everything said here is shared with every bot in it. ` +
+        'The team works in Agent Projects (an area of work that lasts weeks) and Agent Tasks (one piece of work with an end, under a project), each owned by one bot of the team, who does it in a conversation of its own and reports back here. ' +
+        'Start them with start_agent_project (name, brief) and start_agent_task (name, brief, project, owner: the bot of the team that does it; you when none fits better), when the person asks or a piece of work needs its own focus. ' +
+        'Messages from the team\'s projects and tasks, and from other bots, come to you here; answer them for the team. Reach the team\'s projects and tasks and other bots\' main chats with message_bot; a completion report to work handed to the team is message_bot with reply_to and done: true. ' +
+        (work.length ? `The team's work now:\n${work.join('\n')}` : 'The team has no projects or tasks yet.') +
+        ' Read your memory freely; only add lines at its end, never rewrite or remove one.',
+    );
+  } else if (session?.group) {
     out.push(
       `This is your session in the group "${session.group}": several of the person's bots answer there, each from its own note, memory and skills. ` +
         'Everything said in the group is shared with every bot in it. Answer from your own field, briefly, and do not repeat private details your role keeps from other bots ' +
         '(health, money, family) unless the person asks for exactly that there. Read your memory freely; only add lines at its end, never rewrite or remove one.',
+    );
+  } else if (session && ctx.place?.team) {
+    /* A TEAM'S PROJECT OR TASK (2.3.0, round 3): owned by this bot, reporting to the team's chat. */
+    const p = ctx.place;
+    out.push(
+      (p.kind === 'project'
+        ? `This chat is the Agent Team "${p.team}"'s Agent Project "${session.name}", and you own it: you do its work here, in a conversation of yours. Start its tasks with start_agent_task (with owner: a bot of the team; you when none fits better). `
+        : `This chat is the Agent Team "${p.team}"'s Agent Task "${session.name}"${p.project ? `, under its project "${p.project}"` : ''}, and you own it. It ends with one completion report (message_bot with reply_to the id of the work handed to you and done: true), which closes it. `) +
+        `You report to the team's chat (message_bot with bot "parent"${p.kind === 'task' && p.project ? ' reaches the project; the team\'s chat is above it' : ''}); it speaks for the team to other bots. ` +
+        `It is kept in ${ctx.conversations}/ as "<date> ${bot.name} · ${session.name} conversation". ` +
+        'Your memory is shared with your other sessions: read it freely, but only add lines at its end; never rewrite or remove a line in it.',
+    );
+  } else if (session && ctx.place) {
+    /* AGENT PROJECTS AND TASKS (2.3.0): the chat knows what it is, what it is under and how it ends. */
+    const p = ctx.place;
+    out.push(
+      (p.kind === 'project'
+        ? `This chat is your Agent Project "${session.name}": an area of your work that lasts weeks, under your main chat${p.serves ? `, serving the person's project [[${p.serves.replace(/\.md$/i, '')}]]` : ''}. Keep to it. ` +
+          'Start an Agent Task under it (start_agent_task) for each piece of work with an end that needs its own focus; its brief goes to it as work handed over, and it reports back here with done, which closes it. ' +
+          'Your tasks reach you and your main chat only, so two tasks talk through you: pass on what one needs from another. You hold what your tasks share (a version number, a test vault, a release) with the claim tool, and they ask you before they take one. ' +
+          (p.tasks?.length ? `Your tasks now: ${p.tasks.map((t) => `"${t}"`).join(', ')}. ` : 'It has no tasks yet. ')
+        : `This chat is your Agent Task "${session.name}"${p.project ? `, under your Agent Project "${p.project}"` : ', on its own under your main chat'}: one piece of work with an end. Keep to it. ` +
+          'It ends with one completion report: message_bot with reply_to the id of the work handed to you and done: true (what was done, its evidence, what is still open). The report closes the task. ' +
+          `Before you use something your project shares with its other tasks (a version number before a tag, the test vault while you measure, a release), hold it with the claim tool; when another session holds it, ask ${p.project ? 'your project' : 'your main chat'} (message_bot with bot "parent"). `) +
+        `It is kept in ${ctx.conversations}/ as "<date> ${bot.name} · ${session.name} conversation". ` +
+        'Your memory is shared with your other sessions, which may write to it at the same time: read it freely, but only add lines at its end; never rewrite or remove a line in it.',
     );
   } else if (session) {
     out.push(
@@ -134,11 +190,18 @@ export function botInstructions(ctx: BotContext): string {
      /root/nested_session_demo" and "Started subagent /root/subagent_demo"
      with no such tool). */
   const sessions = ctx.nestedSessions ?? [];
+  const tree = ctx.tree && (ctx.tree.projects.length || ctx.tree.loose.length) ? treeLines(ctx.tree) : '';
   out.push(
-    (ctx.canStartSessions
+    (ctx.canStartAgentSessions
+      ? 'Agent Projects and Agent Tasks: you work as one bot on several Agent Projects, each a conversation of yours for an area of work that lasts weeks (a product, a launch, a client), and under them Agent Tasks, each a conversation for one piece of work with an end (a feature, a fix, a piece of research). At most three levels: your main chat, a project, a task. ' +
+        'Start a project with the obsidian tool start_agent_project (name, brief, and serves: the person\'s own Project note it serves, when there is one), and a task with start_agent_task (name, brief, project). These are the only way they are made, and only what they return is true; never use a helper or spawn_agent for them. ' +
+        'Start one on your own too, without being asked, when a job needs its own focus or will run over many turns, and tell the person its name and what it is for: a new area of work is a project, one piece of work in it is a task under it. Small one-off work stays in the chat you are in, or is a task on its own. When a conversation drifts into a second topic, propose a task or a project for it. When the person says "nested session", they mean one of these. ' +
+        (tree ? `Your projects and tasks now:\n${tree}\n` : 'You have no projects or tasks yet. ')
+      : '') +
+    (ctx.canStartAgentSessions ? '' : ctx.canStartSessions
       ? 'Nested sessions: when the person asks for a nested session, in any words ("start a nested session called X", "open a session for X"), call the obsidian tool start_nested_session with a name that says what it narrows down to and a first brief that stands on its own (as an MCP tool its full name is mcp__obsidian__start_nested_session; where your tools are called from code, tools.mcp__obsidian__start_nested_session). It is the only way a nested session is made, and only what it returns is true; never use a helper or spawn_agent for it. Start one on your own too, without being asked, when a job needs its own focus or will run over many turns (a build, a launch, a long research), as Claude Desktop does: tell the person its name and what it is for. When a conversation drifts into a second topic, propose a nested session for it. '
       : 'Nested sessions: you cannot start one in this chat; no tool for it exists here. If asked, say plainly that you cannot, and that the person can start one from your menu in the Bots list (New nested session). ') +
-      (sessions.length ? `Your nested sessions now: ${sessions.map((n) => `"${n}"`).join(', ')}. ` : 'You have no nested sessions yet. ') +
+      (ctx.canStartAgentSessions ? '' : sessions.length ? `Your nested sessions now: ${sessions.map((n) => `"${n}"`).join(', ')}. ` : 'You have no nested sessions yet. ') +
       (ctx.canStartHelpers
         ? 'Helpers (subagents): you can send one on a short piece of work inside this chat with your own agent tool, called directly as one of your top-level tools: Agent on Claude, spawn_agent on Codex (on Codex it is not inside exec and not in ALL_TOOLS; call it as it is). The person sees it as a chip and can step into its work. A helper is not a nested session: a nested session is a named, lasting conversation in the Bots list, made only with start_nested_session. When the person asks for a nested session, never use a helper for it. If no agent tool is in your list in this turn, say so; never imitate a helper with a command or a message. '
         : 'Helpers (subagents): none in this chat that the person can see or follow. Do not use any agent, spawn or task tool of your own for it (one that answers with a name such as /root/...): its work is invisible here and the person cannot reach it. If asked, say plainly that helpers work best with Claude, and offer to do the work yourself or to start a nested session. ') +
@@ -179,7 +242,11 @@ export function botInstructions(ctx: BotContext): string {
         'Hand work on yourself too, without being asked: when a piece of work belongs to another bot\'s field or to another of your nested sessions, send it there with message_bot at once (what is needed, the files or notes it needs, what to send back) and tell the person whom you sent it to. A note in a folder alone is not a handover. Never claim you told, asked or handed over anything unless the tool returned. ' +
         'Write the text so it stands on its own (what is needed, for whom, what to send back), one message per bot, and bring the answer into yours. ' +
         'When you are answering a message from another bot, answer it in your reply: it goes back by itself.' +
-        (own.length ? `\nYour own nested sessions (message_bot with bot "${bot.id}" and the session): ${own.map((n) => `"${n}"`).join(', ')}` : '') +
+        /* WHO REACHES WHOM (2.3.0): along the tree, and between bots main chat to main chat. */
+        (ctx.canStartAgentSessions
+          ? ' Who you can reach follows the tree. Between bots, main chat to main chat: only a main chat reaches into another bot\'s projects and tasks (the plugin passes it there, and that bot\'s main chat sees it pass), and a project or task reaches another bot\'s main chat (your own main chat sees it pass). Within yours: your main chat reaches every project and task; a project its own tasks and your main chat; a task its project and your main chat (bot "parent" reaches the one above you). Two tasks talk through their project. A message that may not go is refused with what to do instead.'
+          : '') +
+        (own.length ? `\nYour own ${ctx.canStartAgentSessions ? 'projects and tasks' : 'nested sessions'} (message_bot with bot "${bot.id}" and the session): ${own.map((n) => `"${n}"`).join(', ')}` : '') +
         (roster.length ? `\n${roster.join('\n')}` : ''),
     );
   }

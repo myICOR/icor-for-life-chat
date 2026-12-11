@@ -21,11 +21,25 @@ import { REPLY_GUIDE } from '../model/replyGuide';
 import { splitExtraPath } from '../provider/extraPath';
 import { obsidianBridge } from '../obsidian/bridge';
 import { can } from '../provider/capabilities';
+import type { MessageBotOptions } from '../provider/types';
+import { treeOf } from './tree';
+
+/** What the team's lead is told about the team (2.3.0): its bots and its projects with their tasks and owners. */
+function teamContext(plugin: IcorChatPlugin, group: Group): { name: string; members: string[]; projects: Array<{ name: string; owner: string; tasks: string[] }>; loose: string[] } {
+  const nameOf = (id: string): string => plugin.bots.byId(id)?.name ?? id;
+  const t = treeOf(plugin.bots.sessionData.nested, { team: group.id }, (n) => plugin.bots.isArchived(`${n.bot}#${n.id}`));
+  return {
+    name: group.name,
+    members: group.bots.map(nameOf),
+    projects: t.projects.map((p) => ({ name: p.session.name, owner: nameOf(p.session.bot), tasks: p.tasks.map((x) => `${x.name} (${nameOf(x.bot)})`) })),
+    loose: t.loose.map((x) => `${x.name} (${nameOf(x.bot)})`),
+  };
+}
 
 /** How long a member may take before the group says it did not answer. */
 const MEMBER_TIMEOUT_MS = 240_000;
 
-export async function runGroupMember(plugin: IcorChatPlugin, group: Group, bot: Bot, n: NestedSession, message: string, ask?: (request: PendingApproval) => void): Promise<string> {
+export async function runGroupMember(plugin: IcorChatPlugin, group: Group, bot: Bot, n: NestedSession, message: string, ask?: (request: PendingApproval) => void, opts: { lead?: boolean } = {}): Promise<string> {
   const held = n.provider && isProviderId(n.provider) ? n.provider : null;
   const main = plugin.bots.sessions[bot.id]?.provider;
   const provider: ProviderId = held ?? (main && isProviderId(main) ? main : plugin.settings.defaultProvider);
@@ -35,6 +49,9 @@ export async function runGroupMember(plugin: IcorChatPlugin, group: Group, bot: 
   const instructions = botInstructions({
     bot, memory, recent: '', others: plugin.bots.bots.filter((b) => b.id !== bot.id), conversations: plugin.archiveFolder(), skills: [],
     session: { name: n.name, group: group.name }, canStartSessions: false, canStartHelpers: can(provider, 'subagents'), nestedSessions: [],
+    /* THE LEAD SPEAKS FOR THE AGENT TEAM (2.3.0): it starts the team's projects and tasks, each with an owner bot of the
+       team, and messages them and other bots for the team. The other members answer in the team's chat only. */
+    ...(opts.lead ? { team: teamContext(plugin, group) } : {}),
   });
   const resumable = n.sessionId && runtime.store ? await runtime.store.exists(n.sessionId, plugin.vaultPath) : false;
   const settings = plugin.settings;
@@ -60,7 +77,13 @@ export async function runGroupMember(plugin: IcorChatPlugin, group: Group, bot: 
     instructions: [REPLY_GUIDE, instructions, plugin.connectors.noteFor(bot.id), plugin.keys.noteFor(bot.id, provider), reachesOutside(settings) ? SECRET_STOP_RULE : ''].filter(Boolean).join('\n\n'),
     // Each member answers with its own keys only (1.8.0-test.34, ICOR-81).
     keyEnv: plugin.keys.envFor(bot.id, provider),
-    obsidian: obsidianBridge(plugin.app, { pageBrowser: plugin.pageBrowser }),
+    obsidian: {
+      ...obsidianBridge(plugin.app, { pageBrowser: plugin.pageBrowser }),
+      ...(opts.lead ? {
+        messageBot: (b: string, s: string | null, text: string, o?: MessageBotOptions) => plugin.teamMessage(group.id, b, s, text, o ?? {}),
+        startAgentSession: (kind: 'project' | 'task', name: string, brief: string, o: { project?: string | null; owner?: string | null }) => plugin.startTeamSessionFor(group.id, kind, name, brief, o, null),
+      } : {}),
+    },
     // Each member its own connectors when it answers (1.8.0-test.13, ICOR-38), and its own name for peers (ICOR-37).
     connectors: plugin.connectors.serversFor(bot.id),
     sessionName: peerSessionName(bot.name, group.name),

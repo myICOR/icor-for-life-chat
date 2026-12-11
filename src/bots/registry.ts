@@ -30,8 +30,9 @@ import { PLEDGE_CAP, newPledgeId, openPledgesBy } from './promises';
 import type { Pledge } from './promises';
 import type { CardKind, Exchange, ExchangeState, ExchangeStore, Party, PersonCard } from './botMessages';
 import { lastPersonLine, parseGroupNote, nestedKey, nestedNotePath, nestedUnder, readStore, groupNotePath, groupKey, sessionId, sessionKeyOfNote, sessionNoteHead, sessionNameFromMessage, uniqueName, NEW_SESSION_NAME, NEW_GROUP_NAME } from './sessions';
-import type { NestedSession, Group, SessionStoreData } from './sessions';
-import { archivedSessions, isSessionArchived, isSessionPinned, listedNested, namesToTrash, removeSession, restoreSession, sessionNotePaths, setSessionArchived, switcherRows, toggleSessionPin } from './sessionList';
+import type { NestedSession, Group, SessionStoreData, SessionKind, Claim } from './sessions';
+import { placementProblem, projectOf, releaseAll, sessionKind } from './tree';
+import { archivedSessions, isSessionArchived, isSessionPinned, listedNested, listedTree, namesToTrash, removeSession, restoreSession, sessionNotePaths, setSessionArchived, switcherRows, toggleSessionPin } from './sessionList';
 import type { RemovedSession, SwitchRow } from './sessionList';
 import { sessionStateOf } from '../state/sessionState';
 import type { LoggedTurn } from './conversation';
@@ -926,13 +927,79 @@ export class BotRegistry extends Events {
   }
 
   /** Make a nested session of a bot. The name is required and says what it narrows down to. */
-  async createNested(bot: Bot, name: string, startedBy: 'person' | 'bot', group?: string, autoName = false): Promise<NestedSession> {
+  async createNested(bot: Bot, name: string, startedBy: 'person' | 'bot', group?: string, autoName = false, place: Pick<NestedSession, 'kind' | 'parent' | 'team' | 'serves'> = {}): Promise<NestedSession> {
     const taken = this.sessionData.nested.filter((n) => n.bot === bot.id).map((n) => n.id);
-    const n: NestedSession = { id: sessionId(name, taken), bot: bot.id, name, provider: null, sessionId: null, createdAt: Date.now(), startedBy, ...(group ? { group } : {}), ...(autoName ? { autoName: true } : {}) };
+    const n: NestedSession = {
+      id: sessionId(name, taken), bot: bot.id, name, provider: null, sessionId: null, createdAt: Date.now(), startedBy, ...(group ? { group } : {}), ...(autoName ? { autoName: true } : {}),
+      ...(place.kind ? { kind: place.kind } : {}), ...(place.parent ? { parent: place.parent } : {}), ...(place.team ? { team: place.team } : {}), ...(place.serves ? { serves: place.serves } : {}),
+    };
     this.sessionData.nested.push(n);
     this.touch(nestedKey(bot.id, n.id), n.createdAt);
     await this.saveNested();
     return n;
+  }
+
+  /* ------------------------------------- Agent Projects and Tasks (2.3.0) */
+
+  /** Make a session a project or a task under a project; a sentence why not, else null. */
+  async placeNested(bot: string, id: string, kind: SessionKind, parent: string | null): Promise<string | null> {
+    const n = this.nested(bot, id);
+    if (!n) return 'That session is no longer in the list.';
+    const problem = placementProblem(this.sessionData.nested, n, kind, parent);
+    if (problem) return problem;
+    n.kind = kind;
+    if (kind === 'task' && parent) n.parent = parent;
+    else delete n.parent;
+    await this.saveNested();
+    return null;
+  }
+
+  /** The work handed to a task with its brief, when that is this message. */
+  taskOfHandover(exchange: string): NestedSession | null {
+    return this.sessionData.nested.find((n) => n.handover === exchange) ?? null;
+  }
+
+  /** Remember the message that handed a task its work. */
+  async setHandover(bot: string, id: string, exchange: string): Promise<void> {
+    const n = this.nested(bot, id);
+    if (!n) return;
+    n.handover = exchange;
+    await this.saveNested();
+  }
+
+  /** A task reported done: it closes (archived, its claims let go); it can be reopened from the archive. */
+  async closeTask(bot: string, id: string): Promise<void> {
+    const n = this.nested(bot, id);
+    if (!n) return;
+    const key = nestedKey(bot, id);
+    n.closedAt = Date.now();
+    setSessionArchived(this.sessionData, key, true);
+    for (const [scope, list] of Object.entries(this.sessionData.claims ?? {})) {
+      const kept = releaseAll(list, key);
+      if (kept.length) this.sessionData.claims![scope] = kept;
+      else delete this.sessionData.claims![scope];
+    }
+    await this.saveNested();
+  }
+
+  /** A closed task back on the list, open again. */
+  async reopenTask(bot: string, id: string): Promise<void> {
+    const n = this.nested(bot, id);
+    if (!n) return;
+    delete n.closedAt;
+    setSessionArchived(this.sessionData, nestedKey(bot, id), false);
+    await this.saveNested();
+  }
+
+  /** What a project holds for its tasks. */
+  claimsOf(projectKey: string): Claim[] {
+    return [...(this.sessionData.claims?.[projectKey] ?? [])];
+  }
+
+  async setClaims(projectKey: string, list: Claim[]): Promise<void> {
+    if (list.length) (this.sessionData.claims ??= {})[projectKey] = list;
+    else if (this.sessionData.claims) delete this.sessionData.claims[projectKey];
+    await this.saveNested();
   }
 
   /** A nested session's SDK session, so it resumes. */
@@ -954,9 +1021,10 @@ export class BotRegistry extends Events {
   }
 
   /** A session started at once as "New session" (1.8.0-test.27): made under the bot, named by its first message. */
-  async createUnnamedNested(bot: Bot): Promise<NestedSession> {
+  async createUnnamedNested(bot: Bot, place: Pick<NestedSession, 'kind' | 'parent'> = {}): Promise<NestedSession> {
     const names = this.sessionData.nested.filter((n) => n.bot === bot.id).map((n) => n.name);
-    return this.createNested(bot, uniqueName(NEW_SESSION_NAME, names), 'person', undefined, true);
+    const base = place.kind === 'task' ? 'New task' : place.kind === 'project' ? 'New project' : NEW_SESSION_NAME;
+    return this.createNested(bot, uniqueName(base, names), 'person', undefined, true, place);
   }
 
   /**
@@ -987,6 +1055,11 @@ export class BotRegistry extends Events {
   /** The nested sessions the Bots tab lists under a bot: not archived, pinned first, then the most recent. */
   listedNestedOf(bot: string): NestedSession[] {
     return listedNested(this.sessionData, bot, (k) => this.touchedAt(k));
+  }
+
+  /** The Bots tab's rows under a bot in tree order (2.3.0): projects, each followed by its tasks. */
+  listedTreeOf(bot: string): Array<{ n: NestedSession; level: 1 | 2 }> {
+    return listedTree(this.sessionData, bot, (k) => this.touchedAt(k));
   }
 
   /** The header's switcher rows for a bot: main chat and nested sessions, pinned first, then the most recent. */
@@ -1122,8 +1195,20 @@ export class BotRegistry extends Events {
       } else {
         await this.ensureFolder(path.slice(0, path.lastIndexOf('/')));
         const started = dayOf(n.createdAt);
-        const parent = this.conversationNotes(bot).find((f) => f.basename.startsWith(`${started} `));
-        await this.app.vault.create(path, `${sessionNoteHead({ day, provider, botLink: `[[${link}]]`, session: n.name, parentLink: parent ? `[[${this.app.metadataCache.fileToLinktext(parent, path, true)}]]` : null })}${text}`);
+        // 2.3.0: a task's parent is its project's conversation (its newest note), else the bot's main chat of the day it began.
+        const proj = projectOf(this.sessionData.nested, n);
+        const projNote = proj ? this.app.vault.getMarkdownFiles().filter((f) => f.basename.endsWith(` ${bot.name} · ${proj.name} conversation`.replace(/[\\/:*?"<>|#^[\]]/g, '-'))).sort((a, b) => b.basename.localeCompare(a.basename))[0] ?? null : null;
+        // A team's project or task: the team's own conversation is its parent when it has no project (2.3.0).
+        const team = n.team ? this.group(n.team) : null;
+        const teamNote = team && !projNote ? this.app.vault.getMarkdownFiles().filter((f) => f.basename.endsWith(` Group · ${team.name} conversation`.replace(/[\\/:*?"<>|#^[\]]/g, '-'))).sort((a, b) => b.basename.localeCompare(a.basename))[0] ?? null : null;
+        const parent = projNote ?? teamNote ?? this.conversationNotes(bot).find((f) => f.basename.startsWith(`${started} `));
+        const servesFile = n.serves ? this.app.vault.getAbstractFileByPath(n.serves) : null;
+        await this.app.vault.create(path, `${sessionNoteHead({
+          day, provider, botLink: `[[${link}]]`, session: n.name,
+          parentLink: parent ? `[[${this.app.metadataCache.fileToLinktext(parent, path, true)}]]` : null,
+          ...(n.group ? {} : { kind: sessionKind(n) }),
+          ...(servesFile instanceof TFile ? { projectLink: `[[${this.app.metadataCache.fileToLinktext(servesFile, path, true)}]]` } : {}),
+        })}${text}`);
       }
     }
     this.trigger('changed');
