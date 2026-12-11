@@ -1397,7 +1397,7 @@ body.is-mobile .ik-seg.ik-seg, body.is-mobile .ik-seg.ik-seg.ik-seg--sm { --ik-s
    never carries a colour of its own: no hex here or anywhere below
    (test/kit.test.mjs). The marker is one thing per view: Send. The rooms
    (Ink, Paper) are the theme's business, so the old room split is gone. */
-.aic-root, .aic-settings, .aic-menu, .aic-lightbox, .aic-switcher, .aic-session-menu, .aic-ctx-modal, .aic-bots, .aic-bot-details, .aic-face, .aic-voice-grid, .aic-auth-pop, .aic-usage, .aic-running-card, .aic-comment, .aic-commentbtn {
+.aic-root, .aic-settings, .aic-menu, .aic-lightbox, .aic-switcher, .aic-session-menu, .aic-ctx-modal, .aic-bots, .aic-bot-details, .aic-face, .aic-voice-grid, .aic-auth-pop, .aic-usage, .aic-running-card, .aic-comment, .aic-commentbtn, .aic-cmt-layer {
   --aic-marker: var(--ik-marker, var(--interactive-accent));
   --aic-marker-fill: var(--ik-marker, var(--interactive-accent));
   --aic-marker-up: var(--ik-marker-deep, var(--interactive-accent-hover));
@@ -4875,6 +4875,100 @@ body.is-mobile .aic-cquote__head { min-height: var(--ik-touch, 44px); }
 .canvas-node.aic-commented .canvas-node-container { box-shadow: 0 0 0 4px color-mix(in srgb, var(--ik-text, var(--text-normal)) 18%, transparent); }
 .canvas-node.aic-commented-out .canvas-node-container { transition: box-shadow 0.9s ease-out; }
 
+/* COMMENT THREADS ON THE NOTE (2.2.0). The words of an open thread: a dotted underline in a quiet grey (never the
+   marker: INKLINE keeps it for one thing per view). In the margin, a small mark with how many messages there are; a
+   click opens the thread (the comment box's own look). Nothing is added to the note's text. */
+.cm-editor .aic-cmt-mark {
+  text-decoration: underline dotted;
+  text-decoration-color: color-mix(in srgb, var(--ik-text-3, var(--text-muted)) 85%, transparent);
+  text-underline-offset: 3px;
+}
+/* eslint-disable-next-line css/use-baseline -- Obsidian desktop is a pinned Chromium with the Highlight API */
+::highlight(aic-cmt) {
+  text-decoration: underline dotted;
+  text-decoration-color: color-mix(in srgb, var(--ik-text-3, var(--text-muted)) 85%, transparent);
+  text-underline-offset: 3px;
+}
+.aic-cmt-host { position: relative; }
+/* A margin too narrow for the marks: the text column gives up a little room for them, so none covers a word. */
+.markdown-source-view .cm-scroller.aic-cmt-tight .cm-sizer,
+.markdown-preview-view.aic-cmt-tight .markdown-preview-sizer { padding-inline-end: 48px; }
+.aic-cmt-layer { position: absolute; top: 0; left: 0; z-index: 2; width: 0; height: 0; overflow: visible; pointer-events: none; }
+.aic-cmt-layer .aic-cmt-chip.aic-cmt-chip {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: auto;
+  height: 22px;
+  min-height: 0;
+  margin: 0;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--ik-r-chip, 6px);
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--aic-hairline);
+  color: var(--aic-faint);
+  font-family: var(--aic-body, var(--font-interface));
+  font-size: var(--ik-t-meta, 12px);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  pointer-events: auto;
+  cursor: pointer;
+  /* eslint-disable-next-line css/use-baseline -- Obsidian desktop is a pinned Chromium */
+  user-select: none;
+}
+.aic-cmt-layer .aic-cmt-chip.aic-cmt-chip:hover { background: var(--aic-wash, var(--background-modifier-hover)); color: var(--aic-paper); }
+.aic-cmt-layer .aic-cmt-chip.aic-cmt-chip:focus-visible { outline: var(--ik-focus-w, 1.5px) solid var(--aic-focus-edge, var(--background-modifier-border-focus)); outline-offset: 1px; }
+.aic-cmt-chip__icon { display: inline-flex; }
+.aic-cmt-chip__icon .svg-icon { width: 13px; height: 13px; }
+/* Waiting for the bot: the count breathes, as a side thread's state word does. */
+.aic-cmt-chip.is-waiting .aic-cmt-chip__count { animation: aic-pulse 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .aic-cmt-chip.is-waiting .aic-cmt-chip__count { animation: none; } }
+@media print { .aic-cmt-layer { display: none; } }
+
+/* The thread, opened beside its mark: the comment box, with the messages between the words and the reply. */
+.aic-comment.aic-cmt-pop { width: min(400px, calc(100vw - 16px)); max-height: min(560px, calc(100vh - 16px)); }
+.aic-cmt-pop__head { display: flex; align-items: center; gap: var(--size-2-3, 6px); min-width: 0; }
+.aic-cmt-pop__head .aic-comment__where { flex: 1 1 auto; min-width: 0; }
+.aic-cmt-pop__state { flex: none; color: var(--aic-faint); font-size: var(--ik-t-meta, 12px); white-space: nowrap; }
+.aic-cmt-pop.aic-cmt-pop .aic-cmt-pop__close { flex: none; width: 24px; height: 24px; padding: 0; color: color-mix(in srgb, var(--aic-paper) 70%, transparent); }
+.aic-cmt-pop__msgs { display: flex; flex-direction: column; gap: var(--size-4-3, 12px); min-height: 0; overflow-y: auto; padding-right: 2px; }
+.aic-cmt-msg { display: flex; flex-direction: column; gap: var(--size-4-1, 4px); }
+.aic-cmt-msg__who { display: flex; align-items: baseline; gap: var(--size-2-3, 6px); font-size: var(--ik-t-meta, 12px); }
+.aic-cmt-msg__name { color: var(--aic-paper); font-weight: 500; }
+.aic-cmt-msg__time { color: var(--aic-faint); }
+.aic-cmt-msg__text {
+  color: var(--aic-paper);
+  font-size: var(--ik-t-ui, 13.5px);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  /* eslint-disable-next-line css/use-baseline -- Obsidian desktop is a pinned Chromium */
+  user-select: text;
+}
+.aic-cmt-msg.is-bot .aic-cmt-msg__text { white-space: normal; }
+.aic-cmt-msg__text > :first-child { margin-top: 0; }
+.aic-cmt-msg__text > :last-child { margin-bottom: 0; }
+.aic-cmt-msg.is-waiting { color: var(--aic-faint); font-size: var(--ik-t-meta, 12px); animation: aic-pulse 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .aic-cmt-msg.is-waiting { animation: none; } }
+.aic-comment textarea.aic-comment__input.aic-comment__input:where(.aic-cmt-pop *) { min-height: 36px; }
+.aic-cmt-pop__chat { max-width: 50%; gap: var(--size-4-1, 4px); }
+.aic-cmt-pop__chat > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aic-cmt-pop__chat-icon, .aic-cmt-pop__resolve-icon { display: inline-flex; }
+.aic-cmt-pop__chat-icon .svg-icon, .aic-cmt-pop__resolve-icon .svg-icon { width: 13px; height: 13px; }
+.aic-cmt-pop__resolve { gap: var(--size-4-1, 4px); }
+.aic-cmt-pop__field { display: flex; align-items: flex-end; gap: var(--size-2-3, 6px); }
+.aic-cmt-pop__field .aic-comment__input { flex: 1 1 auto; }
+/* Touch: every control of the note's marks and the thread is 44 px. */
+@media (pointer: coarse) {
+  .aic-cmt-layer .aic-cmt-chip.aic-cmt-chip { height: var(--ik-touch, 44px); min-width: var(--ik-touch, 44px); justify-content: center; }
+  .aic-cmt-pop.aic-cmt-pop .aic-cmt-pop__close,
+  .aic-cmt-pop.aic-cmt-pop .aic-comment__send { width: var(--ik-touch, 44px); height: var(--ik-touch, 44px); }
+  .aic-cmt-pop.aic-cmt-pop .aic-cmt-pop__chat,
+  .aic-cmt-pop.aic-cmt-pop .aic-cmt-pop__resolve { min-height: var(--ik-touch, 44px); }
+}
+
 /* H.4 the steps between: a quiet list on the left, no rules across the column. */
 .aic-root .aic-toolgroup { margin-top: var(--size-4-2, 8px); max-width: min(100%, 680px); padding-inline-start: var(--size-4-1, 4px); }
 .aic-root .aic-tool { border-bottom: none; min-height: 24px; padding: var(--size-2-1, 2px) 0; }
@@ -5847,6 +5941,54 @@ body.aic-simple .aic-root .aic-activity .aic-toolgroup, body.aic-simple .aic-roo
 .aic-thread__foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--size-2-1, 2px) var(--size-2-3, 6px); color: var(--aic-faint); font-size: var(--ik-t-meta, 12px); }
 @media (pointer: coarse) { .aic-root.aic-root .aic-thread__line, .aic-root.aic-root .aic-thread__retry { min-height: var(--ik-touch, 44px); } }
 /* ==== END REGION T25 ==== */
+/* A comment thread in its chat (2.2.0): the side thread's quiet folded row, in its own class family (aic-cthread),
+   so neither the bot-to-bot rows (aic-thread) nor these change the other. A speech bubble for a face; the foot holds
+   the place, a reply and Resolve. Resolved, the row stays, quieter. */
+.aic-cthread { margin-top: var(--size-4-2, 8px); }
+.aic-cthread__row { display: flex; align-items: center; gap: var(--size-4-2, 8px); min-width: 0; }
+.aic-root.aic-root .aic-cthread__line { display: flex; flex: 1 1 auto; align-items: center; justify-content: flex-start; gap: var(--size-2-3, 6px); min-width: 0; height: auto; min-height: 28px; margin: 0 -8px; padding: var(--size-4-1, 4px) var(--size-4-2, 8px); border: 0; border-radius: var(--ik-r-chip, 6px); background: none; box-shadow: none; color: var(--aic-dim); font-family: var(--aic-body); font-size: var(--ik-t-meta, 12px); font-weight: 400; line-height: 1.4; text-align: left; cursor: pointer; }
+.aic-root.aic-root .aic-cthread__line:hover { background: var(--aic-wash); }
+.aic-root.aic-root.aic-root .aic-cthread__line:focus-visible { outline: var(--ik-focus-w, 1.5px) solid var(--aic-focus-edge); outline-offset: 1px; }
+.aic-cthread__glyph { flex: none; width: 12px; color: var(--aic-faint); text-align: center; }
+.aic-cthread__icon { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 16px; height: 16px; color: var(--aic-faint); }
+.aic-cthread__icon .svg-icon { width: 14px; height: 14px; }
+.aic-cthread__words { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--aic-faint); text-overflow: ellipsis; white-space: nowrap; }
+.aic-cthread__who { color: var(--aic-paper); font-weight: 500; }
+.aic-cthread__gist { color: var(--aic-dim); }
+.aic-cthread.is-resolved .aic-cthread__gist { color: var(--aic-faint); }
+.aic-cthread__state { flex: none; color: var(--aic-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.aic-cthread__state::before { content: "·"; margin-right: var(--size-2-3, 6px); color: var(--aic-faint); }
+.aic-cthread[data-state="working"] .aic-cthread__state { animation: aic-pulse 1.6s ease-in-out infinite; }
+.aic-cthread[data-state="failed"] .aic-cthread__state { color: var(--aic-destructive); }
+@media (prefers-reduced-motion: reduce) { .aic-cthread .aic-cthread__state { animation: none; } }
+.aic-cthread__body { display: flex; flex-direction: column; gap: var(--size-4-2, 8px); margin: var(--size-4-2, 8px) 0 var(--size-4-1, 4px) var(--size-2-3, 6px); padding: var(--size-4-1, 4px) 0 var(--size-4-1, 4px) 14px; border-left: 1px solid var(--aic-hairline-subtle); }
+.aic-cthread__body[hidden] { display: none; }
+.aic-cthread__ask:empty, .aic-cthread__answer:empty { display: none; }
+.aic-cthread__answer > :first-child { margin-top: 0; }
+.aic-cthread__quote { margin-bottom: var(--size-4-2, 8px); padding-left: 10px; border-left: 2px solid var(--aic-hairline-emphasis); color: var(--aic-dim); font-size: var(--ik-t-ui, 13.5px); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.aic-cthread__said { color: var(--aic-paper); }
+.aic-cthread__foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--size-2-3, 6px); color: var(--aic-faint); font-size: var(--ik-t-meta, 12px); }
+.aic-cmt-foot:empty { display: none; }
+.aic-cmt-foot .aic-comment__space { flex: 1 1 auto; }
+.aic-root.aic-root .aic-cmt-foot__go, .aic-root.aic-root .aic-cmt-foot__resolve { flex: none; gap: var(--size-4-1, 4px); }
+.aic-cmt-foot__icon { display: inline-flex; }
+.aic-cmt-foot__icon .svg-icon { width: 13px; height: 13px; }
+.aic-root.aic-root input.aic-cmt-foot__reply {
+  flex: 1 1 140px;
+  min-width: 0;
+  height: 32px;
+  margin: 0;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--ik-r-btn, 10px);
+  background: var(--aic-input, var(--background-modifier-form-field));
+  box-shadow: inset 0 0 0 1px var(--aic-hairline);
+  color: var(--aic-paper);
+  font-family: var(--aic-body);
+  font-size: var(--ik-t-ui, 13.5px);
+}
+.aic-root.aic-root input.aic-cmt-foot__reply:focus { box-shadow: inset 0 0 0 1px var(--aic-focus-edge); outline: none; }
+@media (pointer: coarse) { .aic-root.aic-root .aic-cthread__line, .aic-root.aic-root input.aic-cmt-foot__reply, .aic-root.aic-root .aic-cmt-foot__go, .aic-root.aic-root .aic-cmt-foot__resolve { min-height: var(--ik-touch, 44px); } }
 
 /* NO DIALOG FIRST (1.8.0-test.27, ICOR-77): names edited in place, the room's add-a-bot field, the runtime check in a
    new bot's empty chat. */

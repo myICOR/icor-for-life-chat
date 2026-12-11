@@ -30,6 +30,7 @@ import type { WorkspaceLeaf, WorkspaceParent } from 'obsidian';
 import { keyLabel } from './view/stream/quotes';
 import type { ComposerDraft } from './view/stream/quotes';
 import { CommentController } from './comments/CommentController';
+import { CommentThreads } from './comments/threads';
 /* No Node module is imported at module scope on purpose (2026-09-06, mobile
  * hardening; 2.0.2): this file is the plugin's entry point, loaded on every
  * platform including Obsidian mobile, which has no Node runtime at all.
@@ -187,6 +188,8 @@ export default class IcorChatPlugin extends Plugin {
      lifetime and written to the plugin's folder, so a reload brings it back (what the reload stopped, as stopped). */
   /** Comments on open notes, canvases and PDFs, sent to a chat (2.0.6-comments). */
   comments: CommentController | null = null;
+  /** Comment threads on notes (2.2.0), kept in the plugin's own comment-threads.json; never in the note. */
+  commentThreads: CommentThreads | null = null;
   /** Each session's unsent box (its words and quote rows), kept while no view shows it (2.0.6-comments). */
   readonly drafts = new Map<string, ComposerDraft>();
   readonly background = new BackgroundRegistry(`${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, {
@@ -351,6 +354,24 @@ export default class IcorChatPlugin extends Plugin {
   /** The ICOR kit's update guard (kit 1.12.3): a breaking update waits for the person's OK. */
   guard!: UpdateGuard;
 
+  /** The comment threads (2.2.0), read from comment-threads.json beside the plugin; every change is written back. */
+  private async loadCommentThreads(): Promise<CommentThreads> {
+    const path = normalizePath(`${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/comment-threads.json`);
+    const adapter = this.app.vault.adapter;
+    let saved: unknown = null;
+    try {
+      if (await adapter.exists(path)) saved = JSON.parse(await adapter.read(path));
+    } catch {
+      saved = null;
+    }
+    // Writes go one after another, the last one winning: a burst of changes never interleaves.
+    let chain: Promise<void> = Promise.resolve();
+    return new CommentThreads(saved, (data) => {
+      const json = JSON.stringify(data, null, 2);
+      chain = chain.then(() => adapter.write(path, json)).catch(() => undefined);
+    });
+  }
+
   override async onload(): Promise<void> {
     /* THE UPDATE GUARD (ICOR kit 1.12.3, 1.8.0-test.34): before anything reads or writes, it reads the last version
        that ran. A breaking update waits for the person's OK, with a backup first; no change is listed yet. */
@@ -415,6 +436,7 @@ export default class IcorChatPlugin extends Plugin {
     this.linearInbox = this.makeLinearInbox();
     this.voice = new VoiceService(this.app, normalizePath(`${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/voice.json`));
     await this.voice.load();
+    this.commentThreads = await this.loadCommentThreads();
     this.setUpPhoneWindow();
     this.registerView(VIEW_TYPE_CHAT, (leaf) => new ChatView(leaf, this));
     this.registerView(VIEW_TYPE_SUBAGENT, (leaf) => new SubagentView(leaf, this));

@@ -14,6 +14,7 @@
  * view it cannot read simply offers no button. */
 
 import { MarkdownView, Menu, Notice, Platform, TFile, setIcon, setTooltip } from 'obsidian';
+import type { ContextPartHandle } from '../icor-kit';
 import type { App, Editor, EventRef, WorkspaceLeaf } from 'obsidian';
 import type IcorChatPlugin from '../main';
 import { ChatView } from '../view/ChatView';
@@ -26,6 +27,12 @@ import {
   orderTargets, placeWhere, sentNotice,
 } from './comments';
 import type { CommentPlace, CommentTarget } from './comments';
+import { anchorAt, commentMarker, findLoose, newThreadId, replyMessage } from './threads';
+import type { Anchor, CommentThread } from './threads';
+import { CommentMarks } from './CommentMarks';
+import { ThreadPopover } from './ThreadPopover';
+import { startCommentsPart } from './CommentsPart';
+import { joinQuoteRows } from '../view/stream/quotes';
 
 /** What was selected, where it is in its file, where it is on screen, and how to light it after a send. */
 interface Capture {
@@ -34,6 +41,8 @@ interface Capture {
   rect: DOMRect;
   doc: Document;
   flash: () => void;
+  /** A note's words as they are in its text (2.2.0): a comment sent on them starts a thread. */
+  anchor?: Anchor;
 }
 
 interface CanvasNodeLike {
@@ -95,6 +104,10 @@ export class CommentController {
   /** Words written in a box that closed unsent, for the same file: a stray click loses nothing. */
   private unsent: { path: string; text: string } | null = null;
   private readonly docs = new Set<Document>();
+  /** The threads' marks on the notes, the open thread, and Context's Comments part (2.2.0). */
+  marks: CommentMarks | null = null;
+  private popover: ThreadPopover | null = null;
+  private part: ContextPartHandle | null = null;
 
   constructor(private readonly plugin: IcorChatPlugin) {
     this.app = plugin.app;
@@ -137,6 +150,7 @@ export class CommentController {
     p.registerEvent(ws.on('canvas:selection-menu', canvasMenu));
     p.registerEvent(ws.on('canvas:node-menu', canvasMenu));
     p.registerEvent(this.app.vault.on('rename', (file, old) => this.memory.rename(old, file.path)));
+    this.registerThreads();
     this.watch(document);
     p.registerEvent(this.app.workspace.on('window-open', (_w, win) => this.watch(win.document)));
     p.register(() => this.destroy());
@@ -242,6 +256,7 @@ export class CommentController {
       return sel && sel.rangeCount ? sel.getRangeAt(0).getBoundingClientRect() : null;
     })();
     if (!rect) return null;
+    const anchor = anchorAt(editor.getValue(), Math.min(a, b), Math.max(a, b));
     const flash = (): void => {
       if (!cm) return;
       try {
@@ -255,7 +270,7 @@ export class CommentController {
         // The lines were redrawn: no light this time.
       }
     };
-    return { place, quote, rect, doc, flash };
+    return { place, quote, rect, doc, flash, anchor };
   }
 
   /** A DOM selection inside an element, as text and a range, or null. */
@@ -282,7 +297,10 @@ export class CommentController {
       if (above) heading = `${'#'.repeat(Number(above.tagName.slice(1)) || 1)} ${above.textContent?.trim() ?? ''}`;
     }
     const place: CommentPlace = { kind: 'markdown', path: file.path, heading, from: lines?.from ?? null, to: lines?.to ?? null };
-    return { place, quote: hit.text, rect: hit.range.getBoundingClientRect(), doc: root.ownerDocument, flash: () => flashRange(hit.range) };
+    // The words in the note's text, Markdown and all (2.2.0): the thread's anchor.
+    const found = findLoose(view.data, hit.text, lines?.from ?? 1);
+    const anchor = found ? anchorAt(view.data, found.from, found.to) : undefined;
+    return { place, quote: hit.text, rect: hit.range.getBoundingClientRect(), doc: root.ownerDocument, flash: () => flashRange(hit.range), ...(anchor ? { anchor } : {}) };
   }
 
   private fromPdf(root: HTMLElement, file: TFile): Capture | null {
@@ -576,6 +594,16 @@ export class CommentController {
     if (how === 'add') {
       view.addCommentRow(row);
       text = `Added to your message to ${t.label}.`;
+    } else if (cap.place.kind === 'markdown' && cap.anchor && this.plugin.commentThreads) {
+      /* A THREAD (2.2.0): the comment goes with its thread's marker, so its chat folds it into one row with the
+         answer, and the words are marked on the note until it is resolved. */
+      const thread = this.plugin.commentThreads.start({
+        id: newThreadId(), path: cap.place.path, anchor: cap.anchor, heading: cap.place.heading,
+        chat: t.key, chatLabel: t.label, at: Date.now(), comment: words,
+      });
+      const message = `${commentMarker(thread.id)}\n${joinQuoteRows([row], '')}`;
+      const { queued } = deliverComment({ busy: view.isBusy, send: () => view.sendCommentText(message) }, [row]);
+      text = sentNotice(t.label, queued);
     } else {
       const { queued } = deliverComment({ busy: view.isBusy, send: (rows) => view.sendComment(rows) }, [row]);
       text = sentNotice(t.label, queued);
@@ -611,7 +639,143 @@ export class CommentController {
     await this.app.workspace.getLeaf('tab').openFile(file, { active: true, ...(eState ? { eState } : {}) });
   }
 
+  /* ------------------------------------------------------------ threads (2.2.0) */
+
+  private registerThreads(): void {
+    const store = this.plugin.commentThreads;
+    if (!store) return;
+    const p = this.plugin;
+    this.marks = new CommentMarks(this.app, store, (id, chip) => this.openThread(id, chip));
+    p.registerEditorExtension(this.marks.extension);
+    this.popover = new ThreadPopover(this.app, {
+      reply: (id, words) => void this.replyIn(id, words),
+      resolve: (id) => this.resolve(id),
+      reopen: (id) => this.reopen(id),
+      openChat: (id) => void this.openThreadChat(id),
+      found: (t) => this.marks?.isShown(t) ?? null,
+    });
+    const off = store.on((path) => {
+      this.marks?.refresh(path);
+      const open = this.popover?.openId;
+      const t = open ? store.get(open) : null;
+      if (t) this.popover?.update(t);
+      this.part?.refresh();
+      for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_CHAT)) if (leaf.view instanceof ChatView) leaf.view.refreshCommentThreads();
+    });
+    p.register(off);
+    p.registerEvent(this.app.vault.on('rename', (file, old) => store.rename(old, file.path)));
+    p.registerEvent(this.app.vault.on('delete', (file) => {
+      if (file instanceof TFile && file.extension === 'md') store.deleted(file.path);
+    }));
+    // Reading view draws again when the note changes, when a tab switches mode, and when another note opens.
+    /* An editor keeps its marks through edits (they move with the text), so a change to the note redraws only Reading
+       view; another note opening or a tab switching mode finds every note's words again. */
+    let timer: number | null = null;
+    let all = false;
+    const again = (path: string | null, full: boolean): void => {
+      all ||= full;
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        if (all) this.marks?.refresh(null);
+        else this.marks?.refreshReading(path);
+        all = false;
+      }, 120);
+    };
+    p.register(() => { if (timer !== null) window.clearTimeout(timer); });
+    p.registerEvent(this.app.metadataCache.on('changed', (file) => { if (store.openFor(file.path).length) again(file.path, false); }));
+    p.registerEvent(this.app.workspace.on('layout-change', () => again(null, true)));
+    p.registerEvent(this.app.workspace.on('file-open', () => again(null, true)));
+    p.registerEvent(this.app.workspace.on('resize', () => again(null, false)));
+    this.app.workspace.onLayoutReady(() => {
+      again(null, true);
+      this.part = startCommentsPart(p, (t) => void this.goTo(t));
+    });
+    p.addCommand({
+      id: 'comment-threads-of-note',
+      name: 'Show the comments on this note',
+      checkCallback: (checking) => {
+        const file = this.app.workspace.getActiveFile();
+        if (!file || file.extension !== 'md') return false;
+        if (!checking) this.part?.show({ open: true });
+        return true;
+      },
+    });
+  }
+
+  /** A thread opened beside its margin mark (or a point, when the mark is not drawn). */
+  openThread(id: string, near: HTMLElement | DOMRect, doc?: Document): void {
+    const t = this.plugin.commentThreads?.get(id);
+    if (!t || !this.popover) return;
+    if (this.popover.openId === id) {
+      this.popover.close();
+      return;
+    }
+    this.popover.open(t, near, doc);
+  }
+
+  /** Go to a thread's words on its note (opened if it is not), and open it there. */
+  async goTo(t: CommentThread): Promise<void> {
+    const file = this.app.vault.getAbstractFileByPath(t.path);
+    if (!(file instanceof TFile)) {
+      new Notice(`${t.path} is no longer in the vault.`);
+      return;
+    }
+    if (!tabsShowing(layoutOf(this.app), t.path).length) await this.app.workspace.getLeaf('tab').openFile(file, { active: true, eState: { line: Math.max(0, t.anchor.line - 1) } });
+    const chip = await this.marks?.reveal(t);
+    const now = this.plugin.commentThreads?.get(t.id) ?? t;
+    if (chip) this.openThread(now.id, chip);
+    else {
+      // The words changed or are not drawn: the thread opens all the same, in the middle of the window.
+      const w = window;
+      this.popover?.open(now, new DOMRect(w.innerWidth / 2 + 190, w.innerHeight / 3, 1, 1), document);
+    }
+  }
+
+  /** The person's reply in a thread: kept, then sent to the thread's chat with its marker. */
+  async replyIn(id: string, words: string): Promise<void> {
+    const store = this.plugin.commentThreads;
+    const t = store?.get(id);
+    if (!store || !t) return;
+    let view: ChatView;
+    try {
+      view = await this.chatFor({ key: t.chat, label: t.chatLabel, open: false, time: 0 });
+    } catch (e) {
+      new Notice(`Not sent: ${e instanceof Error ? e.message : String(e)}.`);
+      return;
+    }
+    store.reply(id, words);
+    const { queued } = deliverComment({ busy: view.isBusy, send: () => view.sendCommentText(replyMessage(t, words)) }, []);
+    if (queued) new Notice(sentNotice(t.chatLabel, true));
+  }
+
+  resolve(id: string): void {
+    this.plugin.commentThreads?.resolve(id);
+  }
+
+  reopen(id: string): void {
+    this.plugin.commentThreads?.reopen(id);
+  }
+
+  /** The thread's chat in front, with the thread unfolded. */
+  async openThreadChat(id: string): Promise<void> {
+    const t = this.plugin.commentThreads?.get(id);
+    if (!t) return;
+    const target: CommentTarget = { key: t.chat, label: t.chatLabel, open: false, time: 0 };
+    let view: ChatView;
+    try {
+      view = await this.chatFor(target);
+    } catch (e) {
+      new Notice(`${e instanceof Error ? e.message : String(e)}.`);
+      return;
+    }
+    await this.showChat(target, view);
+    view.revealCommentThread(id);
+  }
+
   destroy(): void {
+    this.popover?.close();
+    this.marks?.destroy();
     if (this.timer !== null) window.clearTimeout(this.timer);
     this.hideButton();
     this.closeBox();
