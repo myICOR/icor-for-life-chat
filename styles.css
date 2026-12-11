@@ -5119,6 +5119,14 @@ body.is-mobile .aic-cquote__head { min-height: var(--ik-touch, 44px); }
    quote of the vault, with a rule on its left and its own scroll; a picture
    fits the bubble with the bubble's rounding. */
 .aic-root .aic-assistant .internal-embed { display: block; margin-block: 0.4em 0.7em; }
+/* A PDF IN AN ANSWER (2.2.1, Tom 11 Dec: the toolbar showed "1 of 2" and no page was drawn). Obsidian lays a PDF embed
+   out as a column, its page area filling the room under the toolbar; the block above flattened that area to 0 px, so
+   PDF.js had nothing to draw into. A PDF embed gets its column, at a height that fits a chat, once its viewer has laid
+   out a page (`is-ready`, set by readyPdfEmbeds): given room while it starts, Obsidian draws the first page outside
+   the viewer and nothing shows. */
+.aic-root .internal-embed.pdf-embed.pdf-embed { height: min(640px, 70vh); }
+.aic-root .internal-embed.pdf-embed.pdf-embed.is-ready { display: flex; flex-direction: column; }
+.aic-root .internal-embed.pdf-embed .pdf-container { flex: 1 1 auto; min-height: 0; min-width: 0; }
 .aic-root .aic-assistant .markdown-embed { max-height: 320px; overflow: auto; padding: var(--size-4-1, 4px) 10px; border: none; border-left: 2px solid var(--aic-hairline-emphasis); border-radius: 0 var(--ik-r-btn, 10px) var(--ik-r-btn, 10px) 0; background: var(--aic-input); }
 .aic-root .aic-assistant .internal-embed img,
 .aic-root .aic-assistant img { max-width: 100%; height: auto; border-radius: var(--ik-r-btn, 10px); }
@@ -6144,3 +6152,50 @@ body.aic-simple .aic-root .aic-activity .aic-toolgroup, body.aic-simple .aic-roo
 /* The row line lays itself out inside a Bots row and a switcher row too (their own rules set block and ellipsis). */
 .aic-bots:not(.is-compact) .aic-bot-row .aic-bot-row__sub.aic-rowline.aic-rowline, .aic-switcher .aic-switcher__row:not(.is-highlighted) .aic-switcher__meta.aic-rowline.aic-rowline { display: flex; align-items: center; gap: var(--size-2-3, 6px); min-width: 0; overflow: hidden; }
 .aic-rowline .aic-rowline__mark { display: inline-block; }
+
+/* LONG WORDS WRAP INSIDE EVERY BUBBLE (2.2.1, Tom 11 Dec: an obsidian://open?vault=… link in his own message ran off
+   the screen at a smaller width). break-word does not lower a bubble's smallest width, so one unbroken URL or path
+   widened it past the chat; anywhere does, and min-width 0 lets each bubble and its row shrink to the column. */
+.aic-root .aic-user, .aic-root .aic-user-text, .aic-root .aic-user-reply, .aic-root .aic-user-quotes,
+.aic-root .aic-assistant, .aic-root .aic-pcard, .aic-root .aic-pcard__body,
+.aic-root .aic-thread, .aic-root .aic-thread__body, .aic-root .aic-thread__ask, .aic-root .aic-thread__answer,
+.aic-root .aic-call-card__recap, .aic-root .aic-group-answer__body {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.aic-root .aic-assistant :not(pre) > code, .aic-root .aic-user-text code { overflow-wrap: anywhere; }
+
+/* CODE BLOCKS IN THE CHAT (2.2.2): a slim head row (its language, wrap and copy, always shown) above the code, so the
+   buttons never sit on it; prose wraps, code scrolls inside its block; a block is as tall as its lines (Obsidian's
+   own copy row is gone). */
+.aic-root .aic-codeblock { margin-block: 0.4em 0.7em; border-radius: var(--ik-r-btn, 10px); background: var(--aic-input); overflow: hidden; }
+.aic-code-head { display: flex; align-items: center; justify-content: space-between; gap: var(--size-4-2, 8px); padding: var(--size-4-1, 4px) var(--size-4-1, 4px) 0 10px; }
+.aic-code-lang { color: var(--aic-faint); font-family: var(--aic-body); font-size: var(--ik-t-meta, 12px); }
+.aic-root .aic-codeblock pre.aic-code { margin: 0; padding: var(--size-4-1, 4px) 10px var(--size-4-2, 8px); border-radius: 0; background: none; overflow-x: auto; white-space: pre; }
+.aic-root pre.aic-code > code { white-space: inherit; overflow-wrap: normal; }
+.aic-root pre.aic-code.is-wrapped, .aic-root pre.aic-code.is-wrapped > code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.aic-root pre.aic-code.is-wrapped { overflow-x: hidden; }
+.aic-code-tools { display: flex; flex: none; gap: var(--size-2-1, 2px); }
+.aic-root.aic-root .aic-code-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ik-r-row, 8px);
+  background: none;
+  box-shadow: none;
+  color: var(--aic-dim);
+  cursor: pointer;
+}
+.aic-root.aic-root .aic-code-tool:hover { background: var(--aic-wash); color: var(--aic-paper); }
+.aic-root.aic-root .aic-code-tool[aria-pressed="true"] { color: var(--aic-paper); background: var(--aic-wash); }
+.aic-root.aic-root .aic-code-tool .svg-icon { width: 15px; height: 15px; }
+@media (any-pointer: coarse) {
+  .aic-root.aic-root .aic-code-tool { width: var(--ik-touch, 44px); height: var(--ik-touch, 44px); }
+}

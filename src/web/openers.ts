@@ -48,7 +48,7 @@ export function browserFindings(app: App): BrowserFindings {
 }
 
 /** The system's own browser. `shell.openExternal` rather than `window.open`: with the Web viewer on, Obsidian sends a `window.open` link to the Web viewer. */
-function openInSystemBrowser(url: string): void {
+export function openInSystemBrowser(url: string): void {
   const shell = Platform.isDesktopApp ? electronShell() : null;
   if (shell?.openExternal) void shell.openExternal(url).catch(() => window.open(url, '_blank'));
   else window.open(url, '_blank');

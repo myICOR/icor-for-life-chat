@@ -2,6 +2,10 @@
 
 All notable changes to ICOR AI Chat. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.2.2] - 2026-12-11
+
+- **Code blocks you can read and copy.** Every code block in a chat (answers, bot-to-bot threads, cards) has a slim head row with its language and two buttons, always shown: wrap and copy. Text like an email draft wraps by default, code does not and scrolls inside its block; your choice is remembered on this computer. Copy takes the exact text. Blocks are no longer tall with an empty band at the bottom.
+
 ## [2.2.0] - 2026-12-11
 
 - **Comments on a note become threads.** A comment you send from words in a note (Live Preview, source or Reading view) starts a thread. In the chat it went to, the comment and the bot's answer are one folded row ("Comment on Plan · Who reviews it? · answered") that opens to the words, the comment and the answer, with Go to the place, a reply field and Resolve. A reply continues the thread in the same chat.

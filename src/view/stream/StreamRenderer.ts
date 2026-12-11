@@ -12,6 +12,8 @@ import { isNoOpReply, mayBecomeNoOp } from '../../state/background';
 import { holdGoalLine, stripGoalLine } from '../../bots/goal';
 import type { FaceState } from '../../bots/faceView';
 import { streamView } from './streamBlocks';
+import { CODE_WRAP_KEY, codeWrapFor, isProseBlock } from './codeBlocks';
+import type { CodeKind } from './codeBlocks';
 import { Component, MarkdownRenderer, Menu, TFile, setIcon, setTooltip } from 'obsidian';
 import type { App } from 'obsidian';
 import type { ChatEvent, ToolQuestion, StepItem, ToolStatus, TurnContext, TurnImage } from '../../model/types';
@@ -2949,6 +2951,10 @@ export class StreamRenderer {
     markZoomable(el);
     // A file in a hidden folder (`.work/`), shown from the file itself (1.8.0-test.34, ICOR-84).
     renderHiddenEmbeds(el, this.app, this.sourcePath, { chat: true });
+    // A PDF draws its pages once its viewer has laid them out (2.2.1).
+    readyPdfEmbeds(el);
+    // Every code block: wrap and copy, always in reach (2.2.2).
+    codeBlockTools(el);
   }
 
   /** A path as the model wrote it, as a file in this vault, or null. */
@@ -3905,6 +3911,105 @@ export function workingFaceState(label: string): FaceState {
 
 
 /** The pictures of a rendered reply become things that open: named, focusable, and marked for the lightbox. A picture inside a link, an icon or a face is left as it is. */
+/* A PDF IN AN ANSWER (2.2.1, Tom 11 Dec 2026: the toolbar said "1 of 2", the page area stayed empty). Obsidian's PDF
+   embed draws its first page outside its viewer when its page area already has room while the viewer starts up; the
+   viewer then stays at 0 px and draws nothing. Found in the Demo vault: started with no room (the chat's block layout)
+   and given its column once the viewer has laid out a page, it draws every page and scrolls like a PDF in a note. So
+   each PDF embed gets its column (`is-ready`, styles.css) when its first page exists, or after 10 s whatever happens. */
+export function readyPdfEmbeds(root: HTMLElement, waitMs = 10_000): void {
+  for (const embed of Array.from(root.querySelectorAll<HTMLElement>('.internal-embed.pdf-embed'))) {
+    if (embed.hasClass('is-ready')) continue;
+    const ready = (): boolean => !!embed.querySelector('.pdf-container .page');
+    if (ready()) {
+      embed.addClass('is-ready');
+      continue;
+    }
+    const Observer = embed.ownerDocument.defaultView?.MutationObserver;
+    if (!Observer) {
+      embed.addClass('is-ready');
+      continue;
+    }
+    const watch = new Observer(() => {
+      if (!ready()) return;
+      watch.disconnect();
+      window.clearTimeout(timer);
+      embed.addClass('is-ready');
+    });
+    const timer = window.setTimeout(() => {
+      watch.disconnect();
+      embed.addClass('is-ready');
+    }, waitMs);
+    watch.observe(embed, { childList: true, subtree: true });
+  }
+}
+
+/* CODE BLOCKS IN THE CHAT (2.2.2, Tom 11 Dec 2026: "we need the option to wrap code blocks and always show a copy to
+   clipboard icon"; his German email draft ran off the bubble, and the block was tall with an empty band, Obsidian's own
+   copy button drawn as a row of its own at the bottom). Each block gets two quiet buttons in its top-right corner,
+   always shown (a touch screen has no hover): wrap, and copy. Prose (no language, text, md, or lines that are mostly
+   words) wraps by default; code does not, and scrolls inside its block. A click on wrap is remembered on this computer
+   for that kind of block. Copy takes the exact text, never the wrapped layout. */
+export function codeBlockTools(root: HTMLElement): void {
+  const storage = (() => { try { return root.ownerDocument.defaultView?.localStorage ?? null; } catch { return null; } })();
+  for (const pre of Array.from(root.querySelectorAll<HTMLElement>('pre'))) {
+    if (pre.hasClass('aic-code') || pre.closest('.aic-tool, .aic-hidden-embed')) continue;
+    const code = pre.querySelector('code');
+    const text = (code ?? pre).textContent ?? '';
+    const language = /language-([\w+-]+)/.exec(code?.className ?? '')?.[1] ?? null;
+    const kind: CodeKind = isProseBlock(language, text) ? 'prose' : 'code';
+    // Obsidian's own copy button (a row of its own here) gives way to the corner's.
+    pre.querySelectorAll('.copy-code-button').forEach((b) => b.remove());
+    pre.addClass('aic-code');
+    pre.dataset.kind = kind;
+    // A slim head row above the code holds its language and the two buttons, so they never sit on the code.
+    const box = createDiv({ cls: 'aic-codeblock' });
+    pre.replaceWith(box);
+    const head = box.createDiv({ cls: 'aic-code-head' });
+    head.createSpan({ cls: 'aic-code-lang', text: language && !['text', 'txt', 'plain', 'plaintext'].includes(language.toLowerCase()) ? language : kind === 'prose' ? 'Text' : 'Code' });
+    box.appendChild(pre);
+    const setWrap = (on: boolean): void => {
+      pre.toggleClass('is-wrapped', on);
+      box.toggleClass('is-wrapped', on);
+      wrap.setAttr('aria-pressed', String(on));
+      const words = on ? 'Do not wrap lines' : 'Wrap lines';
+      wrap.setAttr('aria-label', words);
+      setTooltip(wrap, words);
+    };
+    const tools = head.createDiv({ cls: 'aic-code-tools' });
+    const wrap = tools.createEl('button', { cls: 'aic-code-tool', type: 'button' });
+    setIcon(wrap, 'wrap-text');
+    const copy = tools.createEl('button', { cls: 'aic-code-tool', type: 'button' });
+    setIcon(copy, 'copy');
+    copy.setAttr('aria-label', 'Copy');
+    setTooltip(copy, 'Copy');
+    setWrap(codeWrapFor(kind, storage?.getItem(CODE_WRAP_KEY) ?? null));
+    wrap.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const on = !pre.hasClass('is-wrapped');
+      setWrap(on);
+      try {
+        const prefs = JSON.parse(storage?.getItem(CODE_WRAP_KEY) ?? '{}') as Record<string, boolean>;
+        storage?.setItem(CODE_WRAP_KEY, JSON.stringify({ ...prefs, [kind]: on }));
+      } catch {
+        storage?.setItem(CODE_WRAP_KEY, JSON.stringify({ [kind]: on }));
+      }
+    });
+    copy.addEventListener('click', (e) => {
+      e.stopPropagation();
+      void navigator.clipboard.writeText(text.replace(/\n$/, '')).then(() => {
+        setIcon(copy, 'check');
+        copy.setAttr('aria-label', 'Copied');
+        setTooltip(copy, 'Copied');
+        window.setTimeout(() => {
+          setIcon(copy, 'copy');
+          copy.setAttr('aria-label', 'Copy');
+          setTooltip(copy, 'Copy');
+        }, 1500);
+      });
+    });
+  }
+}
+
 export function markZoomable(root: HTMLElement): void {
   for (const img of Array.from(root.querySelectorAll('img'))) {
     if (img.closest('a, button, .aic-face, .aic-tool-icon, .aic-thinking-face')) continue;
