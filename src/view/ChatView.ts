@@ -4745,7 +4745,7 @@ export class ChatView extends ItemView implements MirrorSource {
       renderRegisterAppCard(body, need, {
         openUrl: (address) => this.plugin.openInBrowser(address),
         signIn: async (client, say) => {
-          const result = await this.plugin.connectApp(label, url, (step) => say(STEP_WORDS[step]), { client: { ...client, redirect_uri: need.redirectUri }, connector: saved });
+          const result = await this.plugin.connectApp(label, url, signInSteps(say, body, () => this.plugin.lastSignInUrl), { client: { ...client, redirect_uri: need.redirectUri }, connector: saved });
           if (result && typeof result === 'object') return 'The app was not taken. Check the Client ID and try again.';
           return result;
         },
@@ -4774,7 +4774,8 @@ export class ChatView extends ItemView implements MirrorSource {
       if (busy) return;
       busy = true;
       try {
-        const result = await this.plugin.connectApp(label, url, (step) => status.setText(STEP_WORDS[step]), { connector: saved });
+        // 2.2.1: the sign-in opens in the default browser; "Copy link" beside it, for another browser.
+        const result = await this.plugin.connectApp(label, url, signInSteps((t) => status.setText(t), status, () => this.plugin.lastSignInUrl), { connector: saved });
         if (result && typeof result === 'object') ownApp(result);
         else if (result) status.setText(result);
         else await connected();
@@ -6060,4 +6061,26 @@ export function videoExtras(attachments: readonly Attachment[]): { images: TurnI
     notes.push(videoNote({ name: a.name, path: v.temp ? '(pasted, not kept)' : v.path, durationSec: v.durationSec, frames: p?.frames ?? 0, interval: p?.interval ?? 0, sheet: p?.sheet ?? false, transcript: p?.transcript ?? null, ffmpeg: v.ffmpeg !== null }));
   }
   return { images, note: notes.join('\n\n') };
+}
+
+/** A sign-in's steps in words, with "Copy link" beside the step that waits in the browser (2.2.1). */
+export function signInSteps(say: (text: string) => void, host: HTMLElement, link: () => string | null): (step: keyof typeof STEP_WORDS) => void {
+  return (step) => {
+    say(STEP_WORDS[step]);
+    const url = link();
+    if (step === 'browser' && url) signInCopyLink(host, url);
+  };
+}
+
+/** "Copy link" beside a sign-in that waits in the browser (2.2.1): for another browser, or when nothing opened. */
+export function signInCopyLink(host: HTMLElement, url: string): void {
+  host.querySelector('.aic-signin-copy')?.remove();
+  const b = host.createEl('button', { cls: 'aic-signin-copy ik-btn ik-btn--sm ik-btn--ghost', type: 'button', text: 'Copy link' });
+  setTooltip(b, 'Copy the sign-in link, to open it in another browser');
+  b.addEventListener('click', () => {
+    void navigator.clipboard.writeText(url).then(() => {
+      b.setText('Copied');
+      window.setTimeout(() => b.setText('Copy link'), 1500);
+    });
+  });
 }

@@ -52,7 +52,7 @@ export type ConnectStep = 'discover' | 'register' | 'browser' | 'tokens' | 'icon
 export const STEP_WORDS: Record<ConnectStep, string> = {
   discover: 'Finding where to sign in…',
   register: 'Introducing ICOR Agents to the app…',
-  browser: 'Sign in in your browser, then come back here.',
+  browser: 'Finish signing in in your browser: the sign-in opened there, where your accounts are. Then come back here.',
   tokens: 'Signed in. Keeping the access in Obsidian\'s keychain…',
   icon: 'Reading the app\'s own icon…',
 };

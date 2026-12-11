@@ -11,6 +11,7 @@
  * inherited from any other repository. */
 
 import { BotPost } from './bots/post';
+import { openInSystemBrowser } from './web/openers';
 import { SessionsBoardView, VIEW_TYPE_SESSIONS_BOARD } from './view/SessionsBoardView';
 import { nestedKey, parseKey, sessionName } from './bots/sessions';
 import { deleteNeedsConfirm } from './bots/sessionList';
@@ -771,10 +772,20 @@ export default class IcorChatPlugin extends Plugin {
     ).open();
   }
 
-  /** An address in the person's browser (a sign-in, Slack's "Create an app"). */
+  /**
+   * An address in the person's own browser (a sign-in, Slack's "Create an app"). 2.2.1 (Tom, 11 Dec 2026: "all those auth
+   * requests open in obsidian native browser rather than in chrome where I have the proper logins"): `window.open` went
+   * to Obsidian's Web viewer, where the person is signed in to nothing and an app's browser extension is missing; it is
+   * the system's default browser now, always, whatever the "Browser for web pages" setting says. The last sign-in
+   * address is kept for the card's "Copy link".
+   */
   openInBrowser(url: string): void {
-    window.open(url);
+    this.lastSignInUrl = url;
+    openInSystemBrowser(url);
   }
+
+  /** The address the last sign-in opened, for "Copy link" (2.2.1). */
+  lastSignInUrl: string | null = null;
 
   /**
    * Sign in to an app's MCP server and add it (connectors/oauth.ts): for every bot, or as `connector` says (a bot's own,

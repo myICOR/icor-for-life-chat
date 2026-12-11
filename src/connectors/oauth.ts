@@ -408,11 +408,18 @@ export function needsRefresh(t: Tokens, now = Date.now(), marginMs = 5 * 60_000)
   return typeof t.expires_at === 'number' && t.expires_at - now < marginMs;
 }
 
+/** An error the app's sign-in sent back, in words that say whose it is (2.2.1); the plugin's own errors as they are. */
+export function appRefusal(app: string, back: { error: string; fromApp?: boolean }): string {
+  if (!back.fromApp) return back.error;
+  const said = back.error.replace(/[.\s]+$/, '');
+  return `${app} stopped the sign-in and said: "${said}". This comes from ${app}, not from ICOR Agents: check that this account may use ${app}'s connection for AI apps (its plan and its settings), then connect again.`;
+}
+
 /** The redirect's answer: the code when its state is ours, else the error in words. */
-export function readRedirect(url: string, state: string): { code: string } | { error: string } {
+export function readRedirect(url: string, state: string): { code: string } | { error: string; fromApp?: boolean } {
   const u = new URL(url, 'http://127.0.0.1');
   const err = u.searchParams.get('error');
-  if (err) return { error: u.searchParams.get('error_description') ?? err };
+  if (err) return { error: u.searchParams.get('error_description') ?? err, fromApp: true };
   if (u.searchParams.get('state') !== state) return { error: 'The sign-in came back for another request (state did not match).' };
   const code = u.searchParams.get('code');
   return code ? { code } : { error: 'The sign-in came back without a code.' };
@@ -477,7 +484,9 @@ export async function signIn(opts: {
     opts.onStep?.('browser');
     opts.openBrowser(authorizationUrl(d, client, p));
     const back = readRedirect(await r.wait(), p.state);
-    if ('error' in back) throw new Error(back.error);
+    /* 2.2.1 (found with Superhuman, 11 Dec 2026: its sign-in came back with "An unexpected error occurred", which the box
+       showed as if it were ours): an error the app sends back says it is the app's, with what usually causes it. */
+    if ('error' in back) throw new Error(appRefusal(opts.serverName ?? new URL(serverUrl).hostname, back));
     opts.onStep?.('tokens');
     const tokens = await exchange(http, d, client, back.code, p.verifier);
     return { tokens, client, token_endpoint: d.meta.token_endpoint, resource: d.resource, authServer: d.authServer, clientKey: key, via: route.via };
