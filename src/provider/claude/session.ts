@@ -52,7 +52,7 @@
 
 import { query, AbortError } from '@anthropic-ai/claude-agent-sdk';
 import type { McpServerConfig, Options, Query, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import { ADD_CONNECTOR_TOOL, ADD_KEY_TOOL, MESSAGE_BOT_TOOL, TRACK_PROMISE_TOOL, OBSIDIAN_SERVER, OBSIDIAN_TOOLS, SET_GOAL_TOOL, obsidianServer } from './obsidianTools';
+import { ADD_CONNECTOR_TOOL, ADD_KEY_TOOL, MESSAGE_BOT_TOOL, TRACK_PROMISE_TOOL, OBSIDIAN_SERVER, OBSIDIAN_TOOLS, SET_GOAL_TOOL, AGENT_SESSION_TOOLS, obsidianServer } from './obsidianTools';
 import { Normalizer } from './normalize';
 import { toolPurpose, toolTarget } from '../tooling';
 import { launchPermissions } from './launch';
@@ -565,7 +565,7 @@ export class ChatSession implements ProviderSession {
     if (config.obsidian) {
       this.obsidianInstance = obsidianServer(config.obsidian);
       options.mcpServers = { ...(options.mcpServers ?? {}), [OBSIDIAN_SERVER]: this.obsidianInstance };
-      options.allowedTools = [...(options.allowedTools ?? []), ...OBSIDIAN_TOOLS, ...(config.obsidian.messageBot ? [MESSAGE_BOT_TOOL] : []), ...(config.obsidian.trackPromise ? [TRACK_PROMISE_TOOL] : []), ...(config.obsidian.addConnector ? [ADD_CONNECTOR_TOOL] : []), ...(config.obsidian.addKey ? [ADD_KEY_TOOL] : []), ...(config.obsidian.setSessionGoal ? [SET_GOAL_TOOL] : [])];
+      options.allowedTools = [...(options.allowedTools ?? []), ...OBSIDIAN_TOOLS, ...(config.obsidian.messageBot ? [MESSAGE_BOT_TOOL] : []), ...(config.obsidian.trackPromise ? [TRACK_PROMISE_TOOL] : []), ...(config.obsidian.addConnector ? [ADD_CONNECTOR_TOOL] : []), ...(config.obsidian.addKey ? [ADD_KEY_TOOL] : []), ...(config.obsidian.setSessionGoal ? [SET_GOAL_TOOL] : []), ...(config.obsidian.startAgentSession ? AGENT_SESSION_TOOLS : [])];
     }
     /* THE PLUGIN'S CONNECTORS (0.42.0), keys filled in, beside the person's
        own from Claude Code's settings and their Claude account. Their tools

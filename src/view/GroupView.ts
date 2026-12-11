@@ -32,10 +32,10 @@ const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n -
 
 /** What a member receives: the group, who is in it, what was said so far, and what the others answered just now. */
 export function groupMessage(input: { group: string; members: readonly string[]; you: string; text: string; earlier: ReadonlyArray<{ who: string; text: string }>; justNow: ReadonlyArray<{ who: string; text: string }>; lead: boolean }): string {
-  const lines = [`↪ In the group "${input.group}" (with ${input.members.join(', ')}). The person wrote: ${input.text.trim()}`];
+  const lines = [`↪ In the Agent Team "${input.group}" (with ${input.members.join(', ')}). The person wrote: ${input.text.trim()}`];
   const earlier = input.earlier.slice(-10);
   if (earlier.length) {
-    lines.push('', 'Earlier in the group:');
+    lines.push('', 'Earlier in the team:');
     for (const t of earlier) lines.push(`- ${t.who}: ${clip(t.text.replace(/\s+/g, ' ').trim(), 500)}`);
   }
   if (input.justNow.length) {
@@ -45,9 +45,9 @@ export function groupMessage(input: { group: string; members: readonly string[];
   lines.push(
     '',
     input.lead
-      ? `You lead this group, ${input.you}: answer first, from your own field, briefly. The others answer after you.`
+      ? `You lead this Agent Team, ${input.you}: answer first, from your own field, briefly. The others answer after you.`
       : `Answer as ${input.you}, from your own field, briefly; add what the others have not said, or say in one line that you have nothing to add.`,
-    'Everything you say here is read by every bot in the group.',
+    'Everything you say here is read by every bot in the team.',
   );
   return lines.join('\n');
 }
@@ -126,7 +126,7 @@ export class GroupView extends ItemView {
     root.setAttr(INK_PLUGIN_ATTR, INK_PLUGIN_NAME);
     const group = this.group;
     if (!group) {
-      root.createDiv({ cls: 'aic-error', text: 'This group is no longer in the list.' });
+      root.createDiv({ cls: 'aic-error', text: 'This Agent Team is no longer in the list.' });
       return;
     }
     const members = this.members(group);
@@ -176,7 +176,7 @@ export class GroupView extends ItemView {
     const input = this.paintAdd(who, group);
     const shared = head.createDiv({ cls: 'aic-group__shared' });
     setIcon(shared.createSpan({ cls: 'aic-group__shared-icon' }), 'eye');
-    shared.createSpan({ text: `Everything said here is shared with every bot in this group: ${members.map((b) => b.name).join(', ')}. Keep private details out unless all of them should hear it.` });
+    shared.createSpan({ text: `Everything said here is shared with every bot in this Agent Team: ${members.map((b) => b.name).join(', ')}. Keep private details out unless all of them should hear it.` });
     this.composer?.setPlaceholder(`Write to ${members.map((b) => b.name).join(' and ')}…`);
     this.paintTabHead(group, members);
     if (focusAdd) input?.focus();
@@ -187,7 +187,7 @@ export class GroupView extends ItemView {
     const others = this.plugin.bots.bots.filter((b) => !b.hidden && !group.bots.includes(b.id));
     if (!others.length) return null;
     const wrap = host.createDiv({ cls: 'aic-group__add' });
-    const input = wrap.createEl('input', { cls: 'aic-group__add-input', type: 'text', attr: { placeholder: 'Add a bot…', 'aria-label': 'Add a bot to this group', 'aria-autocomplete': 'list', autocomplete: 'off', spellcheck: 'false' } });
+    const input = wrap.createEl('input', { cls: 'aic-group__add-input', type: 'text', attr: { placeholder: 'Add a bot…', 'aria-label': 'Add a bot to this Agent Team', 'aria-autocomplete': 'list', autocomplete: 'off', spellcheck: 'false' } });
     const list = wrap.createDiv({ cls: 'aic-group__suggest is-hidden', attr: { role: 'listbox' } });
     let shown: Bot[] = [];
     let at = 0;
@@ -276,7 +276,7 @@ export class GroupView extends ItemView {
     const text = el.createDiv({ cls: 'aic-tabhead__text' });
     text.createDiv({ cls: 'aic-tabhead__name', text: group.name });
     const line = text.createDiv({ cls: 'aic-tabhead__line' });
-    line.createSpan({ cls: 'aic-tabhead__mark is-nested', text: 'Group' });
+    line.createSpan({ cls: 'aic-tabhead__mark is-nested', text: 'Agent Team' });
     line.createSpan({ cls: 'aic-tabhead__title', text: members.map((b) => b.name).join(', ') });
   }
 
@@ -303,7 +303,7 @@ export class GroupView extends ItemView {
       try {
         const n = await this.plugin.bots.groupSessionOf(group, bot);
         // Its own session for this group, run by the plugin itself: no tab opens for it (1.8.0-test.4).
-        const answer = (await runGroupMember(this.plugin, group, bot, n, groupMessage({ group: group.name, members: members.map((b) => b.name), you: bot.name, text, earlier, justNow, lead: bot.id === group.lead }), (request) => this.askApproval(card, bot, request))).trim() || '(no answer)';
+        const answer = (await runGroupMember(this.plugin, group, bot, n, groupMessage({ group: group.name, members: members.map((b) => b.name), you: bot.name, text, earlier, justNow, lead: bot.id === group.lead }), (request) => this.askApproval(card, bot, request), { lead: bot.id === group.lead })).trim() || '(no answer)';
         await this.paintAnswer(card, bot, answer);
         justNow.push({ who: bot.name, text: answer });
         this.said.push({ who: bot.name, text: answer });
@@ -315,6 +315,31 @@ export class GroupView extends ItemView {
     }
     this.busy = false;
     this.composer?.setStreaming(false);
+  }
+
+  /* A TEAM'S CHAT RECEIVES MESSAGES (2.3.0): from its projects and tasks and from other bots. The lead answers each one
+     for the team; it shows here as a quiet line with the message and the lead's answer under it. */
+  get teamId(): string {
+    return this.groupId;
+  }
+
+  /** A message to the team, drawn as it comes in; its answer card follows (paintIncomingAnswer). */
+  showIncoming(text: string): HTMLElement | null {
+    if (!this.stream) return null;
+    const note = this.stream.block('aic-team-incoming');
+    note.createDiv({ cls: 'aic-team-incoming__line', text: `Message to the team: ${text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240)}` });
+    const lead = this.group ? this.plugin.bots.byId(this.group.lead) : null;
+    return lead ? this.memberCard(lead) : null;
+  }
+
+  async paintIncomingAnswer(card: HTMLElement, lead: Bot, answer: string): Promise<void> {
+    await this.paintAnswer(card, lead, answer || '(no answer)');
+    this.said.push({ who: lead.name, text: answer });
+  }
+
+  /** The person's answer on a card, sent here as their own message. */
+  sendFromCard(text: string): void {
+    void this.send(text);
   }
 
   /** A member asks to run something: the question under its face, with Deny, Allow once and Always allow. */

@@ -2,6 +2,15 @@
 
 All notable changes to ICOR AI Chat. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.3.0] - 2026-12-11
+
+- **Agent Projects and Agent Tasks.** A bot works as one bot on several Agent Projects (an area of work that lasts weeks), with Agent Tasks under them (one piece of work with an end). They replace the flat list of nested sessions: at most three levels, the main chat, a project, a task. A bot starts them itself (start_agent_project, start_agent_task) when a job needs its own focus, and tells you. A task gets its brief as work handed over and closes when it reports done; closed tasks fold into "Done and archived" and can be reopened.
+- **The Bots list as a tree.** Under each bot, its projects, each with its tasks one step in, and a quiet glyph for what each is. New Agent Project, New Agent Task, New task in this project, Move to a project…, and "Sort sessions into projects and tasks…" for sessions from before, with a first guess for each.
+- **Who talks to whom.** Between bots, main chat to main chat: only a main chat reaches into another bot's projects and tasks, and the main chats a message passes see it go by. Within a bot, a task talks to its project and the main chat; two tasks talk through their project. "parent" reaches the one above.
+- **A project holds what its tasks share.** A version number before a tag, a test vault while measuring: a task holds it with the claim tool, one at a time, and lets go when it closes.
+- **Agent Teams.** Groups are Agent Teams: the lead speaks for the team in its chat, and the team has projects and tasks of its own, each owned by one of its bots and reporting to the team's chat. Messages to the team are answered there by its lead.
+- A project can name the Project of yours it serves; its conversation notes then link to it (`project`), and every project's and task's notes say what they are (`kind`).
+
 ## [2.2.2] - 2026-12-11
 
 - **Code blocks you can read and copy.** Every code block in a chat (answers, bot-to-bot threads, cards) has a slim head row with its language and two buttons, always shown: wrap and copy. Text like an email draft wraps by default, code does not and scrolls inside its block; your choice is remembered on this computer. Copy takes the exact text. Blocks are no longer tall with an empty band at the bottom.

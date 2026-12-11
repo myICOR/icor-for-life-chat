@@ -38,7 +38,7 @@ export function startSessionPart(plugin: IcorChatPlugin): ContextPartHandle {
     label2: (ctx) => { const b = plugin.bots.byId(botOf(ctx)); return b ? `Session · ${b.name}` : 'Session'; },
     title: (ctx) => plugin.bots.byId(botOf(ctx))?.name ?? 'Session',
     render: (el, ctx) => {
-      if (ctx.viewType === VIEW_TYPE_GROUP) { kitNote(el, 'A group of several bots: each bot\'s session shows with its own chat.'); return; }
+      if (ctx.viewType === VIEW_TYPE_GROUP) { kitNote(el, 'An Agent Team of several bots: each bot\'s session shows with its own chat, and the team\'s projects and tasks are under the team in the Bots list.'); return; }
       const id = botOf(ctx);
       const bot = plugin.bots.byId(id);
       if (!id || !bot) { kitNote(el, 'Holista without a bot: pick a bot to see its session here.'); return; }

@@ -28,6 +28,8 @@ export const ADD_CONNECTOR_TOOL = name('add_connector');
 export const ADD_KEY_TOOL = name('add_key');
 /** The session's goal, changed or cleared by the bot (2.0.7: also once it is reached): only this session's own goal, so allowed without asking. */
 export const SET_GOAL_TOOL = name('set_session_goal');
+/** Agent Projects and Tasks (2.3.0): they only make the plugin's own records and open a session, so allowed without asking. */
+export const AGENT_SESSION_TOOLS: readonly string[] = ['start_agent_project', 'start_agent_task', 'start_nested_session', 'claim'].map(name);
 
 const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
 // Loaded with the session, not found through a tool search first: the first open in a call took 20 s that way (0.23.1).
@@ -75,6 +77,8 @@ export function obsidianServer(bridge: ObsidianBridge): ReturnType<typeof create
   const messageBot = bridge.messageBot?.bind(bridge);
   const trackPromise = bridge.trackPromise?.bind(bridge);
   const startNested = bridge.startNestedSession?.bind(bridge);
+  const startAgent = bridge.startAgentSession?.bind(bridge);
+  const claim = bridge.claim?.bind(bridge);
   const addConnector = bridge.addConnector?.bind(bridge);
   const addKey = bridge.addKey?.bind(bridge);
   const setGoal = bridge.setSessionGoal?.bind(bridge);
@@ -156,7 +160,7 @@ export function obsidianServer(bridge: ObsidianBridge): ReturnType<typeof create
         ? [
             tool(
               'message_bot',
-              'Send a message to another of the person\'s bots, or to a nested session (another bot\'s or one of yours). It returns at once with "delivered": the message is worked on in that conversation, with its own memory, skills and tools, and its answer comes into this chat later as a message of its own, so carry on meanwhile and never wait for it. Use it when the person asks you to tell or ask another bot or session something, and on your own to hand over work that belongs to another bot or to another of your nested sessions; a mention with @ is only a pointer and sends nothing. Give bot (its name or id) and, for a nested session, session (its name or id). Write text so it stands on its own: what is needed, for whom, what to send back. handover: true for work to be done (not a question): it stays open until the other side reports it finished. reply_to: the id of a message you are answering or following up, so it stays in one thread. done: true with reply_to, once, when you finish work that was handed to you: what was done, its evidence (links, notes or files, versions, commits, test results) and what is still open; a bare "Done." is refused and the work stays open. for_person: one or two lines the person must decide or know (a question only they can answer, a blocker, a change to anything live, a finished result): shown to them as a card in their chat. Never say you told or asked a bot unless this returned, and report only what it returned.',
+              'Send a message to another of the person\'s bots, or to a nested session (another bot\'s or one of yours). It returns at once with "delivered": the message is worked on in that conversation, with its own memory, skills and tools, and its answer comes into this chat later as a message of its own, so carry on meanwhile and never wait for it. Use it when the person asks you to tell or ask another bot or session something, and on your own to hand over work that belongs to another bot or to another of your nested sessions; a mention with @ is only a pointer and sends nothing. Give bot (its name or id) and, for one of its Agent Projects or Tasks, session (its name or id); bot "parent" reaches your project (from a task) or your main chat (from a project). Who you can reach follows the tree: between bots, main chat to main chat (only a main chat reaches into another bot\'s projects and tasks; a project or task reaches another bot\'s main chat); within yours, a task reaches its project and your main chat, a project its own tasks and your main chat, and your main chat everything. A message that may not go is refused with what to do instead. Write text so it stands on its own: what is needed, for whom, what to send back. handover: true for work to be done (not a question): it stays open until the other side reports it finished. reply_to: the id of a message you are answering or following up, so it stays in one thread. done: true with reply_to, once, when you finish work that was handed to you: what was done, its evidence (links, notes or files, versions, commits, test results) and what is still open; a bare "Done." is refused and the work stays open. for_person: one or two lines the person must decide or know (a question only they can answer, a blocker, a change to anything live, a finished result): shown to them as a card in their chat. Never say you told or asked a bot unless this returned, and report only what it returned.',
               {
                 bot: z.string(),
                 session: z.optional(z.string()),
@@ -182,13 +186,49 @@ export function obsidianServer(bridge: ObsidianBridge): ReturnType<typeof create
             ),
           ]
         : []),
-      ...(startNested
+      ...(startAgent
         ? [
             tool(
+              'start_agent_project',
+              'Start an Agent Project of yours: a conversation of its own for an area of work with a goal, lasting weeks (a product, a launch, a client), with your memory and skills, under your main chat. Give it a name that says what it covers ("ICOR for Life plugin suite"), a first brief that stands on its own, and in serves the person\'s own Project note it serves (its name or path), when there is one. Its tasks go under it (start_agent_task). It opens in the background and shows under you in the Bots list. Report only what the result says.',
+              { name: z.string(), brief: z.string(), serves: z.optional(z.string()) },
+              async (args) => text(await startAgent('project', args.name, args.brief, { serves: args.serves ?? null })),
+              now,
+            ),
+            tool(
+              'start_agent_task',
+              'Start an Agent Task: a conversation of its own for one piece of work with an end (a feature, a fix, a piece of research), under an Agent Project. Give it a name that says what it does ("ICOR Agents: comment threads"), a brief that stands on its own (what is needed, what done looks like), and project: the Agent Project it belongs to (else it goes under the project you are in, or the one your task is under, or right under your main chat for a small one). The brief reaches it as work handed over; it ends with one completion report (message_bot done: true), which closes the task and comes back to whoever started it. Report only what the result says.',
+              { name: z.string(), brief: z.string(), project: z.optional(z.string()), owner: z.optional(z.string()) },
+              async (args) => text(await startAgent('task', args.name, args.brief, { project: args.project ?? null, owner: args.owner ?? null })),
+              now,
+            ),
+            // The older name (1.8.0-test.3) still works: it starts an Agent Project.
+            tool(
               'start_nested_session',
-              'Start a nested session of yours: a separate conversation of yours, with your memory and skills, for one longer piece of work that needs its own focus (it can last for weeks). Give it a name that says what it narrows down to ("AI Chat plugin work") and a first brief written so it stands on its own. It opens in the background and shows under you in the person\'s Bots list. The result says exactly what was made; only report what it says.',
+              'The older name of start_agent_project: starts an Agent Project of yours. Prefer start_agent_project, and start_agent_task for one piece of work with an end.',
               { name: z.string(), brief: z.string() },
-              async (args) => text(await startNested(args.name, args.brief)),
+              async (args) => text(await startAgent('project', args.name, args.brief, {})),
+              now,
+            ),
+          ]
+        : startNested
+          ? [
+              tool(
+                'start_nested_session',
+                'Start a nested session of yours: a separate conversation of yours, with your memory and skills, for one longer piece of work that needs its own focus (it can last for weeks). Give it a name that says what it narrows down to ("AI Chat plugin work") and a first brief written so it stands on its own. It opens in the background and shows under you in the person\'s Bots list. The result says exactly what was made; only report what it says.',
+                { name: z.string(), brief: z.string() },
+                async (args) => text(await startNested(args.name, args.brief)),
+                now,
+              ),
+            ]
+          : []),
+      ...(claim
+        ? [
+            tool(
+              'claim',
+              'Hold something your Agent Project shares with its tasks, so two of them never use it at once: a version number before you tag it ("ICOR Agents 2.3.1"), a test vault while you measure in it ("the Demo vault"), a release. One session holds a thing at a time; when another holds it, the result says who, and you ask that session or your project. release: true lets it go when you are done (a task lets go of all it holds when it closes). Without name, it lists what the project holds now.',
+              { name: z.optional(z.string()), note: z.optional(z.string()), release: z.optional(z.boolean()) },
+              async (args) => text(await claim(args.name ?? '', args.note ?? '', args.release === true)),
               now,
             ),
           ]

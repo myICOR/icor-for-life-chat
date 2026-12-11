@@ -236,7 +236,11 @@ export function completionProblems(text: string): string[] {
   const words = t.split(/\s+/).filter(Boolean).length;
   if (words < 15) out.push('it is only a few words: say what was done');
   const evidence = /\[\[[^\]]+\]\]|https?:\/\/\S+|\b\d+\.\d+\.\d+\b|\b[0-9a-f]{7,40}\b|(?:^|\s)[\w.-]+\/[\w./ -]+|\b\w+\.(?:md|ts|js|json|css|py|html|png|pdf)\b|#\d+\b|\b\d+\s*(?:\/|of)\s*\d+\s*(?:tests?|pass)/i;
-  if (!evidence.test(t)) out.push('it names no evidence: a link, a note or file, a version, a commit, a pull request or a test result');
+  /* 2.3.0: an Agent Task whose result is an answer (a name, a figure, a decision) has no file or link to point to: the
+     result itself counts as its evidence when the report gives it under "Evidence:" in at least six words. A bare
+     "Done." is still refused by the rules around it. */
+  const resultAsEvidence = /(?:^|\n)\s*(?:\*\*)?evidence(?:\*\*)?\s*(?:\([^)]*\))?\s*:\s*(\S+(?:\s+\S+){5,})/i.test(t);
+  if (!evidence.test(t) && !resultAsEvidence) out.push('it names no evidence: a link, a note or file, a version, a commit, a pull request, a test result, or the result itself under "Evidence:"');
   if (!/\b(open|left|still|remain|remaining|next|todo|to do|not yet|missing|nothing else|waits?|pending)\b/i.test(t)) out.push('it does not say what is still open (or that nothing is)');
   return out;
 }

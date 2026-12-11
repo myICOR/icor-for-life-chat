@@ -5324,7 +5324,7 @@ body.is-mobile .aic-cquote__head { min-height: var(--ik-touch, 44px); }
 .aic-group__shared-icon { display: inline-flex; flex: none; margin-top: 1px; }
 .aic-group__shared-icon .svg-icon { width: 14px; height: 14px; }
 .aic-group-answer { margin-top: var(--size-4-3, 12px); padding: 10px var(--size-4-3, 12px); border: 1px solid var(--aic-hairline-subtle); border-radius: var(--ik-r-card, 14px); }
-.aic-group-answer__head { display: flex; align-items: center; gap: 10px; margin-bottom: var(--size-2-3, 6px); }
+.aic-group-answer__head { display: flex; align-items: center; gap: 10px; margin-bottom: var(--size-4-2, 8px); }
 .aic-group-answer__face { width: 40px; height: 40px; flex: none; }
 .aic-group-answer__name { font-weight: 600; color: var(--aic-paper); }
 .aic-group-answer.is-pending .aic-group-answer__body { color: var(--aic-faint); }
@@ -6199,3 +6199,22 @@ body.aic-simple .aic-root .aic-activity .aic-toolgroup, body.aic-simple .aic-roo
 @media (any-pointer: coarse) {
   .aic-root.aic-root .aic-code-tool { width: var(--ik-touch, 44px); height: var(--ik-touch, 44px); }
 }
+/* AGENT PROJECTS AND TASKS (2.3.0): under a bot, its projects, each with its tasks one step further in; every row
+   opens with a quiet glyph for what it is (a folder for a project, a ticked box for a task), never a colour. */
+.aic-bot-row__kind { display: inline-flex; align-items: center; margin-right: var(--size-2-3, 6px); vertical-align: -2px; color: var(--aic-faint); }
+.aic-bot-row__kind .svg-icon { width: 14px; height: 14px; }
+.aic-switcher__kind { display: inline-flex; flex: none; color: var(--aic-faint); }
+.aic-switcher__kind .svg-icon { width: 14px; height: 14px; }
+.aic-switcher__row.is-task-row { padding-left: 28px; }
+.aic-place-modal__lead { color: var(--aic-dim); }
+.aic-place-modal__problem:empty { display: none; }
+.aic-place-modal__problem { margin: var(--size-4-2, 8px) 0; color: var(--aic-paper); font-weight: 500; }
+.aic-place-modal__rows { max-height: min(60vh, 520px); overflow-y: auto; }
+.aic-place-modal .setting-item-description:empty { display: none; }
+.aic-place-modal .setting-item-info { align-self: center; }
+/* The comfortable list (faces) places nested rows by margin: a project's task one step (24 px) further in. */
+.aic-bots.is-comfortable .aic-nested-row.aic-nested-row--task { margin-left: 69px; }
+.aic-bots.is-compact .aic-nested-row.aic-nested-row--task, .aic-bots:not(.is-comfortable) .aic-nested-row.aic-nested-row--task { padding-left: 60px; }
+/* A message to an Agent Team (2.3.0): a quiet line over the lead's answer card, like a side thread's line. */
+.aic-team-incoming { margin-top: var(--size-4-3, 12px); }
+.aic-team-incoming__line { color: var(--aic-dim); font-size: var(--ik-t-meta, 12px); line-height: 1.45; }

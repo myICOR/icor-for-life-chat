@@ -20,6 +20,8 @@ import { editInPlace } from './inlineEdit';
 import type { Bot } from '../bots/format';
 import { BotFace } from '../bots/faceView';
 import { nestedKey } from '../bots/sessions';
+import { kindLabel, sessionKind, treeOf } from '../bots/tree';
+import type { NestedSession } from '../bots/sessions';
 import { showSessionMenu } from './sessionMenu';
 import { markerKey, sessionStateOf } from '../state/sessionState';
 import { paintRowLine } from './rowLine';
@@ -152,7 +154,7 @@ export class BotsView extends ItemView {
       const menu = new Menu();
       menu.addItem((i) => i.setTitle('New bot').setIcon('plus').onClick(() => void this.plugin.newBot()));
       menu.addItem((i) => i.setTitle(`Let ${lead.name} ask you`).setIcon('messages-square').onClick(() => void this.plugin.newBotViaLead()));
-      menu.addItem((i) => i.setTitle('New group').setIcon('users').setSection('group').onClick(() => void this.plugin.newGroup()));
+      menu.addItem((i) => i.setTitle('New Agent Team').setIcon('users').setSection('group').onClick(() => void this.plugin.newGroup()));
       menu.showAtMouseEvent(e);
     });
     const usage = bar.createEl('button', { cls: 'clickable-icon aic-bots__usage', attr: { 'aria-label': 'Usage this week' } });
@@ -304,7 +306,9 @@ export class BotsView extends ItemView {
     const head = list.createDiv({ cls: 'aic-bots__heading is-quiet aic-bots__archived-head' });
     const chevron = head.createSpan({ cls: 'aic-bots__chevron' });
     setIcon(chevron, this.archivedOpen ? 'chevron-down' : 'chevron-right');
-    head.createSpan({ cls: 'aic-bots__heading-text', text: `Archived (${all.length})` });
+    // 2.3.0: tasks that reported done close into this fold too, so it is "Done and archived" once there are some.
+    const done = all.filter((a) => typeof a.session.closedAt === 'number').length;
+    head.createSpan({ cls: 'aic-bots__heading-text', text: `${done ? 'Done and archived' : 'Archived'} (${all.length})` });
     head.setAttr('role', 'button');
     head.setAttr('tabindex', '0');
     head.setAttr('aria-expanded', String(this.archivedOpen));
@@ -330,7 +334,7 @@ export class BotsView extends ItemView {
       const text = row.createDiv({ cls: 'aic-bot-row__text' });
       text.createDiv({ cls: 'aic-bot-row__name', text: `${bot.name} · ${a.session.name}` });
       const side = row.createDiv({ cls: 'aic-bot-row__side' });
-      (this.comfortable ? text : side).createDiv({ cls: 'aic-bot-row__sub ik-row__meta', text: `Archived · ${rowDay(a.archivedAt)}` });
+      (this.comfortable ? text : side).createDiv({ cls: 'aic-bot-row__sub ik-row__meta', text: `${typeof a.session.closedAt === 'number' ? 'Done' : 'Archived'} · ${rowDay(a.archivedAt)}` });
       const open = (): void => void this.plugin.openNested(bot.id, a.session.id);
       row.addEventListener('click', open);
       row.addEventListener('keydown', (e) => {
@@ -362,18 +366,20 @@ export class BotsView extends ItemView {
    * takes it off the list (its conversation notes stay).
    */
   private renderNested(parent: HTMLElement, bot: Bot): void {
-    const list = this.plugin.bots.listedNestedOf(bot.id);
+    const list = this.plugin.bots.listedTreeOf(bot.id);
     if (!list.length) return;
     // Folded away (1.8.0-test.3): the bot's row keeps the count, and says "Needs you" when one of them does.
     if (this.nestedFolded().has(bot.id)) return;
     const wrap = parent.createDiv({ cls: 'aic-nested' });
-    wrap.setAttr('aria-label', `${bot.name}'s nested sessions`);
-    for (const n of list) {
+    wrap.setAttr('aria-label', `${bot.name}'s projects and tasks`);
+    for (const { n, level } of list) {
       const key = nestedKey(bot.id, n.id);
-      const row = wrap.createDiv({ cls: 'aic-bot-row aic-nested-row' });
+      /* AGENT PROJECTS AND TASKS (2.3.0): a project's tasks sit one step further in, under it; each row says what it is. */
+      const kind = sessionKind(n);
+      const row = wrap.createDiv({ cls: `aic-bot-row aic-nested-row is-${kind}${level === 2 ? ' aic-nested-row--task' : ''}` });
       row.setAttr('role', 'button');
       row.setAttr('tabindex', '0');
-      row.setAttr('aria-label', `Open ${bot.name}'s nested session ${n.name}`);
+      row.setAttr('aria-label', `Open ${bot.name}'s ${kindLabel(kind)} ${n.name}`);
       /* A DENSE ROW (1.8.0-test.18): the state glyph in the gutter, the session's name, and on the right its state in
          words or who started it and when ("Started by you · Thu"). No face: the bot's row above has it. */
       const state = row.createSpan({ cls: 'aic-bot-row__state' });
@@ -381,7 +387,12 @@ export class BotsView extends ItemView {
       /* the comfortable list (test.24): the bot's small face, the name, and its line under it */
       const face = this.comfortable ? this.drawFace(row.createDiv({ cls: 'aic-bot-row__face aic-nested-row__face' }), bot, 24, this.plugin.bots.activity.get(key)?.state ?? 'idle') : null;
       const text = row.createDiv({ cls: 'aic-bot-row__text' });
-      const nameEl = text.createDiv({ cls: 'aic-bot-row__name', text: n.name });
+      const nameEl = text.createDiv({ cls: 'aic-bot-row__name' });
+      const glyph = nameEl.createSpan({ cls: 'aic-bot-row__kind' });
+      glyph.setAttr('aria-hidden', 'true');
+      setIcon(glyph, kind === 'task' ? 'circle-dashed' : 'folder');
+      setTooltip(glyph, kindLabel(kind));
+      nameEl.createSpan({ text: n.name });
       /* 1.8.0-test.24: a pinned session sorts first and says so with a quiet pin after its name */
       if (this.plugin.bots.isPinned(key)) {
         const pin = nameEl.createSpan({ cls: 'aic-bot-row__pin' });
@@ -393,7 +404,10 @@ export class BotsView extends ItemView {
       const sub = (this.comfortable ? text : side).createDiv({ cls: 'aic-bot-row__sub ik-row__meta' });
       const dot = side.createDiv({ cls: 'aic-bots__dot' });
       if (face) this.groupFaces.push(face);
-      this.rows.set(key, { el: row, sub, dot, face, bot, state, nested: `${n.startedBy === 'bot' ? `Started by ${bot.name}` : 'Started by you'} · ${rowDay(n.createdAt)}` });
+      // The glyph says what it is; the line says what it holds, who started it and when (INKLINERL 16: one fact once).
+      const tasks = kind === 'project' ? list.filter((r) => r.n.parent === n.id).length : 0;
+      const holds = tasks ? `${tasks} ${tasks === 1 ? 'task' : 'tasks'} · ` : '';
+      this.rows.set(key, { el: row, sub, dot, face, bot, state, nested: `${holds}${n.startedBy === 'bot' ? `by ${bot.name}` : 'by you'} · ${rowDay(n.createdAt)}` });
       this.paintActivity(key);
       const open = (): void => void this.plugin.openNested(bot.id, n.id);
       row.addEventListener('click', open);
@@ -416,13 +430,13 @@ export class BotsView extends ItemView {
     if (!groups.length) return;
     const section = list.createDiv({ cls: 'aic-bots__group' });
     const head = section.createDiv({ cls: 'aic-bots__heading' });
-    head.createSpan({ cls: 'aic-bots__heading-text', text: 'Groups' });
+    head.createSpan({ cls: 'aic-bots__heading-text', text: 'Agent Teams' });
     for (const group of groups) {
       const members = group.bots.map((id) => this.plugin.bots.byId(id)).filter((b): b is Bot => !!b);
       const row = section.createDiv({ cls: 'aic-bot-row aic-group-row' });
       row.setAttr('role', 'button');
       row.setAttr('tabindex', '0');
-      row.setAttr('aria-label', `Open the group ${group.name}, with ${members.map((b) => b.name).join(', ')}`);
+      row.setAttr('aria-label', `Open the Agent Team ${group.name}, with ${members.map((b) => b.name).join(', ')}`);
       const faces = row.createDiv({ cls: 'aic-group-row__faces' });
       for (const b of members.slice(0, 3)) {
         const f = faces.createDiv({ cls: 'aic-group-row__face' });
@@ -444,8 +458,64 @@ export class BotsView extends ItemView {
         e.preventDefault();
         const menu = new Menu();
         menu.addItem((i) => i.setTitle('Open').setIcon('users').onClick(open));
+        // 2.3.0: a team's projects, each owned by one of its bots (the lead first).
+        menu.addItem((i) => i.setTitle('New team project').setIcon('folder-plus').onClick(() => void this.plugin.newTeamSession(group.id, 'project', null)));
         menu.addItem((i) => i.setTitle('Remove from the list').setIcon('archive').onClick(() => void this.plugin.bots.removeGroup(group.id)));
         menu.showAtMouseEvent(e);
+      });
+      this.renderTeamTree(section, group.id);
+    }
+  }
+
+  /** A team's projects and their tasks under its row (2.3.0): each row with its owner's small face and name. */
+  private renderTeamTree(parent: HTMLElement, team: string): void {
+    const bots = this.plugin.bots;
+    const t = treeOf(bots.sessionData.nested, { team }, (n) => bots.isArchived(nestedKey(n.bot, n.id)));
+    const rows: Array<{ n: NestedSession; level: 1 | 2 }> = [];
+    for (const p of t.projects) {
+      rows.push({ n: p.session, level: 1 });
+      for (const x of p.tasks) rows.push({ n: x, level: 2 });
+    }
+    for (const x of t.loose) rows.push({ n: x, level: 1 });
+    if (!rows.length) return;
+    const wrap = parent.createDiv({ cls: 'aic-nested aic-team-tree' });
+    for (const { n, level } of rows) {
+      const owner = bots.byId(n.bot);
+      if (!owner) continue;
+      const key = nestedKey(n.bot, n.id);
+      const kind = sessionKind(n);
+      const row = wrap.createDiv({ cls: `aic-bot-row aic-nested-row is-${kind}${level === 2 ? ' aic-nested-row--task' : ''}` });
+      row.setAttr('role', 'button');
+      row.setAttr('tabindex', '0');
+      row.setAttr('aria-label', `Open the team's ${kindLabel(kind)} ${n.name}, owned by ${owner.name}`);
+      const state = row.createSpan({ cls: 'aic-bot-row__state' });
+      state.setAttr('aria-hidden', 'true');
+      // The owner's small face, as a bot's own rows have theirs (the comfortable list).
+      const face = this.comfortable ? this.drawFace(row.createDiv({ cls: 'aic-bot-row__face aic-nested-row__face' }), owner, 24, bots.activity.get(key)?.state ?? 'idle') : null;
+      if (face) this.groupFaces.push(face);
+      const text = row.createDiv({ cls: 'aic-bot-row__text' });
+      const nameEl = text.createDiv({ cls: 'aic-bot-row__name' });
+      const glyph = nameEl.createSpan({ cls: 'aic-bot-row__kind' });
+      glyph.setAttr('aria-hidden', 'true');
+      setIcon(glyph, kind === 'task' ? 'circle-dashed' : 'folder');
+      setTooltip(glyph, kindLabel(kind));
+      nameEl.createSpan({ text: n.name });
+      const side = row.createDiv({ cls: 'aic-bot-row__side' });
+      const sub = (this.comfortable ? text : side).createDiv({ cls: 'aic-bot-row__sub ik-row__meta' });
+      const dot = side.createDiv({ cls: 'aic-bots__dot' });
+      this.rows.set(key, { el: row, sub, dot, face, bot: owner, state, nested: owner.name });
+      this.paintActivity(key);
+      const open = (): void => void this.plugin.openNested(owner.id, n.id);
+      row.addEventListener('click', open);
+      row.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          open();
+        }
+      });
+      row.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        showSessionMenu(this.plugin, key, { x: e.clientX, y: e.clientY }, undefined, row.ownerDocument);
       });
     }
   }
@@ -477,7 +547,7 @@ export class BotsView extends ItemView {
     if (!n) return;
     const folded = this.nestedFolded().has(bot.id);
     host.addClass('has-fold');
-    const btn = host.createEl('button', { cls: 'clickable-icon aic-nested-fold', attr: { 'aria-label': folded ? `Show ${bot.name}'s ${n} nested sessions` : `Fold ${bot.name}'s nested sessions`, 'aria-expanded': String(!folded) } });
+    const btn = host.createEl('button', { cls: 'clickable-icon aic-nested-fold', attr: { 'aria-label': folded ? `Show ${bot.name}'s ${n} projects and tasks` : `Fold ${bot.name}'s projects and tasks`, 'aria-expanded': String(!folded) } });
     setIcon(btn, folded ? 'chevron-right' : 'chevron-down');
     if (folded) btn.createSpan({ cls: 'aic-nested-fold__count', text: String(n) });
     btn.addEventListener('click', (e) => {
@@ -664,12 +734,17 @@ export class BotsView extends ItemView {
     row.el.toggleClass('is-need', state === 'need');
     row.el.toggleClass('is-working', state === 'work' || state === 'think');
     // The plugin's own facts only: what it knows the bot is doing, how many sessions it has, your last words (never the bot's own claim).
-    const sessions = row.nested ? 0 : registry.listedNestedOf(row.bot.id).length;
+    const listed = row.nested ? [] : registry.listedNestedOf(row.bot.id);
+    const sessions = listed.length;
+    const projects = listed.filter((n) => sessionKind(n) === 'project').length;
     /* comfortable: the role is on the first line already, so the line under it is the last words only (one fact once) */
     const said = registry.lastLines.get(id)?.text ?? row.bot.description;
     const last = this.comfortable && said === row.bot.description ? '' : said;
-    const count = sessions ? `${sessions} nested ${sessions === 1 ? 'session' : 'sessions'}` : '';
-    const line = row.nested ?? (last && count ? `${last} · ${count}` : last || count);
+    // 2.3.0: "2 projects, 5 tasks"
+    const tasks = sessions - projects;
+    const count = sessions ? [projects ? `${projects} ${projects === 1 ? 'project' : 'projects'}` : '', tasks ? `${tasks} ${tasks === 1 ? 'task' : 'tasks'}` : ''].filter(Boolean).join(', ') : '';
+    // The count first, so a narrow list never cuts it off behind the last words (2.3.0).
+    const line = row.nested ?? (last && count ? `${count} · ${last}` : last || count);
     const onCall = registry.onCall.has(id);
     row.el.toggleClass('is-on-call', onCall);
     if (row.nested) {
@@ -726,7 +801,10 @@ export class BotsView extends ItemView {
     const menu = new Menu();
     menu.addItem((i) => i.setTitle('Open').setIcon('message-square').onClick(() => void this.plugin.openBot(bot.id)));
     menu.addItem((i) => i.setTitle('Details').setIcon('settings-2').onClick(() => void this.plugin.openBotDetails(bot.id)));
-    menu.addItem((i) => i.setTitle('New nested session').setIcon('git-branch-plus').onClick(() => void this.plugin.newNestedSession(bot.id)));
+    // 2.3.0: a bot works on Agent Projects, with Agent Tasks under them.
+    menu.addItem((i) => i.setTitle('New Agent Project').setIcon('folder-plus').onClick(() => void this.plugin.newNestedSession(bot.id, 'project')));
+    menu.addItem((i) => i.setTitle('New Agent Task').setIcon('circle-dashed').onClick(() => void this.plugin.newNestedSession(bot.id, 'task')));
+    if (this.plugin.bots.listedTreeOf(bot.id).length) menu.addItem((i) => i.setTitle('Sort sessions into projects and tasks…').setIcon('folder-tree').onClick(() => this.plugin.sortSessions(bot.id)));
     if (!bot.lead) {
       menu.addItem((i) =>
         i.setTitle(bot.pinned ? 'Unpin from the top' : 'Pin to the top').setIcon(bot.pinned ? 'pin-off' : 'pin').setSection('place')
@@ -748,7 +826,7 @@ export class BotsView extends ItemView {
       }
       menu.addItem((i) => i.setTitle('New section').setIcon('folder-plus').setSection('place').onClick(() => this.startNewSection(bot.id)));
     }
-    menu.addItem((i) => i.setTitle(`New group with ${bot.name}`).setIcon('users').setSection('place').onClick(() => void this.plugin.newGroup(bot.id)));
+    menu.addItem((i) => i.setTitle(`New Agent Team with ${bot.name}`).setIcon('users').setSection('place').onClick(() => void this.plugin.newGroup(bot.id)));
     /* Renamed in place in its chat's head (1.8.0-test.27): the folder and both notes follow, the old name in aliases. */
     menu.addItem((i) => i.setTitle('Rename').setIcon('pencil').setSection('edit').onClick(() => void this.plugin.renameBotInPlace(bot.id)));
     // The lead is always there: it can be renamed and changed, never hidden.

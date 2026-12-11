@@ -25,6 +25,7 @@ import { sessionRowLine } from '../state/steps';
 import type { RowLine } from '../state/steps';
 import { nudgeText, overtime, toResume, watch } from './promises';
 import type { Pledge } from './promises';
+import { teamOfParty } from './tree';
 import type { Bot } from './format';
 import type { NestedSession } from './sessions';
 
@@ -66,8 +67,10 @@ export class BotPost {
     return session ? { bot, session } : null;
   }
 
-  /** "Forge" or "Forge · ICOR for Life plugin suite". */
+  /** "Forge" or "Forge · ICOR for Life plugin suite"; a team's chat is "Team · Launch" (2.3.0). */
   nameOf(p: Party): string {
+    const team = teamOfParty(p);
+    if (team) return `Team · ${this.registry.group(team)?.name ?? team}`;
     const t = this.target(p);
     if (!t) return p.session ? `${p.bot} · ${p.session}` : p.bot;
     return t.session ? sessionLabel(t.bot, t.session) : t.bot.name;
@@ -75,6 +78,9 @@ export class BotPost {
 
   /** A party's chat, opened in the background when it is closed. */
   private async box(p: Party): Promise<PostBox> {
+    // A team's chat: its lead answers for it there (2.3.0).
+    const team = teamOfParty(p);
+    if (team) return this.plugin.teamBox(team);
     const t = this.target(p);
     if (!t) throw new Error(`${this.nameOf(p)} is no longer there`);
     const view = t.session ? await this.plugin.openNested(t.bot.id, t.session.id, { focus: false }) : await this.plugin.botChatView(t.bot.id);
@@ -100,6 +106,11 @@ export class BotPost {
     }
   }
 
+  /** A main chat sees a message pass through its tree (2.3.0): a note for its bot, told with its next message; no turn. */
+  passNote(p: Party, note: string): void {
+    void this.tell(p, `(Passed through your tree, for your overview: ${note})`);
+  }
+
   /** The chat where a thread began: its cards show there. */
   private originOf(thread: string, fallback: Party): Party {
     return this.registry.threadRoot(thread)?.from ?? fallback;
@@ -122,6 +133,9 @@ export class BotPost {
     if (o.kind === 'done' && o.re) {
       await registry.setExchangeState(o.re, 'done');
       await registry.closePledge(o.re, 'kept', o.text.trim());
+      // An Agent Task's report on the work it was started with closes the task (2.3.0).
+      const task = registry.taskOfHandover(o.re);
+      if (task && !task.closedAt) await registry.closeTask(task.bot, task.id);
     }
     // Work handed over is a promise of the session it goes to, open until its report comes (2.1.0).
     if (o.kind === 'handover' && !o.againId) await registry.addPledge({ by: o.to, to: o.from, what: threadGist(o.text, 200), due: null, exchange: id });
@@ -138,7 +152,7 @@ export class BotPost {
     const kind: DeliveredKind = o.kind === 'done' ? 'done' : o.kind === 'handover' ? 'handover' : 'ask';
     const text = deliveredText({
       id, from: o.from, kind, re: o.re, thread,
-      fromName: fromT?.bot.name ?? o.from.bot,
+      fromName: fromT?.bot.name ?? this.nameOf(o.from),
       fromSessionName: fromT?.session?.name ?? null,
       text: o.text,
     });
@@ -154,7 +168,7 @@ export class BotPost {
       if (isNoOpReply(answer) && o.kind !== 'done') {
         const again = deliveredText({
           id, from: o.from, kind, re: o.re, thread,
-          fromName: fromT?.bot.name ?? o.from.bot,
+          fromName: fromT?.bot.name ?? this.nameOf(o.from),
           fromSessionName: fromT?.session?.name ?? null,
           text: `(Sent again: your last turn ended without an answer to this message. Answer it now, in your own words.)\n\n${o.text}`,
         });
@@ -290,7 +304,7 @@ export class BotPost {
     const fromT = this.target(from);
     const text = deliveredText({
       id: `n-${pl.id}-${Date.now().toString(36)}`, from, kind: 'nudge', re: pl.exchange, thread: pl.exchange ?? pl.id,
-      fromName: fromT?.bot.name ?? from.bot, fromSessionName: fromT?.session?.name ?? null,
+      fromName: fromT?.bot.name ?? this.nameOf(from), fromSessionName: fromT?.session?.name ?? null,
       text: nudgeText(pl, pl.to ? this.nameOf(pl.to) : null, quietMs, why, Date.now()),
     });
     try {

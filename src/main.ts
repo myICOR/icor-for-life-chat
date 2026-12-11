@@ -13,7 +13,16 @@
 import { BotPost } from './bots/post';
 import { openInSystemBrowser } from './web/openers';
 import { SessionsBoardView, VIEW_TYPE_SESSIONS_BOARD } from './view/SessionsBoardView';
-import { nestedKey, parseKey, sessionName } from './bots/sessions';
+import { nestedKey, parseKey, sessionName, uniqueName } from './bots/sessions';
+import type { SessionKind } from './bots/sessions';
+import { PlaceSessionModal, SortSessionsModal } from './view/PlaceSessionModal';
+import { claim as claimIn, claimScope, kindLabel, placeNew, release as releaseClaim, routeMessage, sessionKind, teamOfParty, teamParty } from './bots/tree';
+import type { Group, NestedSession } from './bots/sessions';
+import { completionProblems, replyText, resolveTarget, sameParty, threadGist } from './bots/botMessages';
+import type { Party } from './bots/botMessages';
+import type { PostBox } from './bots/post';
+import type { MessageBotOptions } from './provider/types';
+import { runGroupMember } from './bots/groupRunner';
 import { deleteNeedsConfirm } from './bots/sessionList';
 import type { SessionAction } from './bots/sessionList';
 import { ConfirmModal } from './view/ConfirmModal';
@@ -497,7 +506,7 @@ export default class IcorChatPlugin extends Plugin {
     this.addCommand({ id: 'new-blank-bot', name: 'New blank bot', callback: () => void this.newBot() });
     this.addCommand({
       id: 'new-group',
-      name: 'New group',
+      name: 'New Agent Team',
       callback: () => void this.newGroup([this.activeChatView(), ...this.chatViews()].find((v) => v?.bot)?.bot?.id ?? null),
     });
     this.addCommand({
@@ -2243,6 +2252,14 @@ export default class IcorChatPlugin extends Plugin {
       // Renamed in place, in the session's head (1.8.0-test.27): no dialog.
       const view = await this.openNested(bot.id, n.id);
       if (view) window.setTimeout(() => view.editSessionName(), 50);
+    } else if (action === 'newtask' && n) {
+      if (n.team) await this.newTeamSession(n.team, 'task', n.id, bot.id);
+      else await this.newNestedSession(bot.id, 'task', n.id);
+    } else if (action === 'place' && n) {
+      new PlaceSessionModal(this, bot, n).open();
+    } else if (action === 'archive' && n && typeof n.closedAt === 'number') {
+      await this.bots.reopenTask(bot.id, n.id);
+      new Notice(`Reopened the Agent Task "${n.name}".`, 2500);
     } else if (action === 'archive' && n) {
       const on = !this.bots.isArchived(key);
       await this.bots.setArchived(key, on);
@@ -2324,6 +2341,24 @@ export default class IcorChatPlugin extends Plugin {
     }, () => void trash());
   }
 
+  /** The person starts a team's project, or a task under one (2.3.0): owned by the project's bot, else the lead. */
+  async newTeamSession(team: string, kind: SessionKind, parent: string | null, ownerId: string | null = null): Promise<void> {
+    const group = this.bots.group(team);
+    if (!group) return;
+    const owner = this.bots.byId(ownerId ?? group.lead);
+    if (!owner) return;
+    const names = this.bots.sessionData.nested.filter((n) => n.bot === owner.id).map((n) => n.name);
+    const n = await this.bots.createNested(owner, uniqueName(kind === 'task' ? 'New task' : 'New project', names), 'person', undefined, true, { kind, team, ...(kind === 'task' && parent ? { parent } : {}) });
+    const view = await this.openNested(owner.id, n.id);
+    view?.focusComposer();
+  }
+
+  /** Sort a bot's sessions into Agent Projects and Agent Tasks (2.3.0): one dialog, a first guess for each. */
+  sortSessions(botId: string): void {
+    const bot = this.bots.byId(botId);
+    if (bot) new SortSessionsModal(this, bot).open();
+  }
+
   /** Deletes whose notes go to the trash when their Undo notice goes; done at once if the plugin unloads first. */
   private readonly pendingTrash = new Set<() => Promise<void>>();
 
@@ -2331,10 +2366,10 @@ export default class IcorChatPlugin extends Plugin {
    * The person starts a nested session under a bot (1.8.0-test.27, ICOR-77): at once, as "New session", no dialog. Its
    * first message gives it its name (its first words, up to six); it can be renamed in place any time.
    */
-  async newNestedSession(botId: string): Promise<void> {
+  async newNestedSession(botId: string, kind: SessionKind = 'project', parent: string | null = null): Promise<void> {
     const bot = this.bots.byId(botId);
     if (!bot) return;
-    const n = await this.bots.createUnnamedNested(bot);
+    const n = await this.bots.createUnnamedNested(bot, { kind, ...(kind === 'task' && parent ? { parent } : {}) });
     const view = await this.openNested(bot.id, n.id);
     view?.focusComposer();
   }
@@ -2357,6 +2392,188 @@ export default class IcorChatPlugin extends Plugin {
     const opening = `${from ? `From your session "${from}"` : 'From your main chat'}: ${brief.trim()}`;
     void view.relay(opening).catch(() => undefined);
     return `Started the nested session "${name}". It is working on the brief in the background and shows under ${bot.name} in the Bots list.`;
+  }
+
+  /**
+   * AGENT PROJECTS AND TASKS (2.3.0): a bot starts an Agent Project (under its main chat) or an Agent Task (under a
+   * project: the one named, else the project it asks from, else its task's project, else right under its main chat).
+   * A project gets its brief as its first message; a task gets it as work handed over, so it stays open until its
+   * completion report, which closes it and comes back to the session that started it. The result says what was made.
+   */
+  async startAgentSessionFor(botId: string, kind: SessionKind, rawName: string, brief: string, opts: { project?: string | null; serves?: string | null }, fromId: string | null): Promise<string> {
+    const what = kindLabel(kind);
+    const bot = this.bots.byId(botId);
+    if (!bot) return `No ${what} was started: the bot is no longer in the bots folder.`;
+    const name = sessionName(rawName);
+    if (!name) return `No ${what} was started: give it a short name (up to 80 characters) that says what it ${kind === 'task' ? 'does' : 'covers'}.`;
+    if (!brief.trim()) return `No ${what} was started: write a first brief for it.`;
+    const from = fromId ? this.bots.nested(botId, fromId) : null;
+    // Inside a team's project or task, its tasks are the team's (2.3.0, round 3).
+    if (from?.team) return this.startTeamSessionFor(from.team, kind, rawName, brief, { project: opts.project ?? null, owner: null }, from);
+    const placed = placeNew(this.bots.sessionData.nested, botId, kind, from, opts.project?.trim() || null);
+    if ('refuse' in placed) return `No ${what} was started. ${placed.refuse}`;
+    // The person's own Project it serves, when the bot named one that exists.
+    let serves: string | null = null;
+    let servesNote = '';
+    if (kind === 'project' && opts.serves?.trim()) {
+      const link = opts.serves.trim().replace(/^\[\[|\]\]$/g, '').split('|')[0]!.replace(/\.md$/i, '');
+      const file = this.app.metadataCache.getFirstLinkpathDest(link, '');
+      if (file) serves = file.path;
+      else servesNote = ` There is no note called "${opts.serves.trim()}", so it serves no project yet.`;
+    }
+    const n = await this.bots.createNested(bot, name, 'bot', undefined, false, { kind, ...(placed.parent ? { parent: placed.parent } : {}), ...(serves ? { serves } : {}) });
+    const parent = placed.parent ? this.bots.nested(botId, placed.parent) : null;
+    const where = parent ? `under the Agent Project "${parent.name}"` : `under ${bot.name}'s main chat`;
+    if (kind === 'task') {
+      // The brief as work handed over: tracked until the task's completion report, which closes it.
+      const by = { bot: botId, session: fromId };
+      const id = await this.post.send({ from: by, to: { bot: botId, session: n.id }, text: brief.trim(), kind: 'handover', re: null, thread: null });
+      await this.bots.setHandover(botId, n.id, id);
+      return `Started the Agent Task "${name}" ${where}. Its brief went to it as work handed over (message ${id}); it reports back here with done when it is finished, and then it closes. It shows in the Bots list.`;
+    }
+    const view = await this.openNested(bot.id, n.id, { focus: false });
+    if (!view) return `The Agent Project "${name}" was recorded but could not be opened. The person can open it from the Bots list.`;
+    const opening = `${from ? `From your ${kindLabel(sessionKind(from)).replace('Agent ', '').toLowerCase()} "${from.name}"` : 'From your main chat'}: ${brief.trim()}`;
+    void view.relay(opening).catch(() => undefined);
+    return `Started the Agent Project "${name}" ${where}${serves ? `, serving [[${serves.replace(/\.md$/i, '')}]]` : ''}. It is working on the brief in the background and shows under ${bot.name} in the Bots list.${servesNote}`;
+  }
+
+  /* ------------------------------------------------ Agent Teams (2.3.0, round 3) */
+
+  /** A team's member by name or id, else its lead. */
+  private teamOwner(group: Group, who: string | null): Bot | null {
+    const norm = (s: string): string => s.trim().toLowerCase().replace(/^@|^\[\[|\]\]$/g, '');
+    const members = group.bots.map((id) => this.bots.byId(id)).filter((b): b is Bot => !!b);
+    if (!who?.trim()) return this.bots.byId(group.lead);
+    return members.find((b) => norm(b.id) === norm(who) || norm(b.name) === norm(who)) ?? null;
+  }
+
+  /**
+   * A TEAM'S PROJECTS AND TASKS (2.3.0): each one belongs to one owner bot of the team (the lead when none is named)
+   * and is that bot's own conversation, marked as the team's. It reports to the team's chat. Started from the team's
+   * chat (its lead), from a team project (a task under it), or by the person from the Bots list.
+   */
+  async startTeamSessionFor(groupId: string, kind: SessionKind, rawName: string, brief: string, opts: { project?: string | null; owner?: string | null }, from: NestedSession | null): Promise<string> {
+    const what = kindLabel(kind);
+    const group = this.bots.group(groupId);
+    if (!group) return `No ${what} was started: that team is gone.`;
+    const name = sessionName(rawName);
+    if (!name) return `No ${what} was started: give it a short name (up to 80 characters).`;
+    if (!brief.trim()) return `No ${what} was started: write a first brief for it.`;
+    if (kind === 'project' && from) return 'An Agent Project of a team is started from the team\'s own chat, not from inside one of its projects.';
+    const owner = this.teamOwner(group, opts.owner ?? (from ? from.bot : null));
+    if (!owner) return `No ${what} was started: "${opts.owner}" is not in the team ${group.name}. Its bots are: ${group.bots.map((id) => this.bots.byId(id)?.name ?? id).join(', ')}.`;
+    let parent: string | null = null;
+    if (kind === 'task') {
+      const pool = this.bots.sessionData.nested.filter((n) => n.team === group.id && sessionKind(n) === 'project');
+      if (opts.project?.trim()) {
+        const norm = (s: string): string => s.trim().toLowerCase();
+        const p = pool.find((x) => norm(x.id) === norm(opts.project!) || norm(x.name) === norm(opts.project!));
+        if (!p) return `No ${what} was started. The team has no Agent Project called "${opts.project}". Its projects are: ${pool.map((x) => `"${x.name}"`).join(', ') || 'none yet'}.`;
+        parent = p.id;
+      } else if (from) parent = sessionKind(from) === 'project' ? from.id : from.parent ?? null;
+    }
+    const n = await this.bots.createNested(owner, name, 'bot', undefined, false, { kind, team: group.id, ...(parent ? { parent } : {}) });
+    const under = parent ? this.bots.sessionData.nested.find((x) => x.team === group.id && x.id === parent) : null;
+    const by = from ? { bot: from.bot, session: from.id } : teamParty(group.id);
+    if (kind === 'task') {
+      const id = await this.post.send({ from: by, to: { bot: owner.id, session: n.id }, text: brief.trim(), kind: 'handover', re: null, thread: null });
+      await this.bots.setHandover(owner.id, n.id, id);
+      return `Started the team's Agent Task "${name}", owned by ${owner.name}${under ? `, under the team's project "${under.name}"` : ''}. Its brief went to it as work handed over (message ${id}); it reports back with done, and then it closes.`;
+    }
+    const view = await this.openNested(owner.id, n.id, { focus: false });
+    if (!view) return `The team's Agent Project "${name}" was recorded but could not be opened.`;
+    void view.relay(`From the Agent Team "${group.name}": ${brief.trim()}`).catch(() => undefined);
+    return `Started the team's Agent Project "${name}", owned by ${owner.name}. It works on the brief in the background and shows under the team in the Bots list.`;
+  }
+
+  /** The team's chat sends a message (its lead, with message_bot): from the team, along the same rules. */
+  async teamMessage(groupId: string, botName: string, sessionName: string | null, text: string, opts: MessageBotOptions = {}): Promise<string> {
+    const registry = this.bots;
+    const group = registry.group(groupId);
+    if (!group) return 'That team is gone.';
+    if (!text.trim()) return 'The message is empty.';
+    const from = teamParty(group.id);
+    const re = opts.replyTo?.trim() ? registry.exchange(opts.replyTo.trim()) : null;
+    if (opts.replyTo?.trim() && !re) return `There is no message "${opts.replyTo}" to reply to.`;
+    let to: Party;
+    if (opts.done) {
+      if (!re || re.kind !== 'handover' || !sameParty(re.to, from)) return 'Only work handed over to this team can be reported finished from here.';
+      const problems = completionProblems(text);
+      if (problems.length) return `Not sent: a completion report needs its substance, and ${problems.join('; ')}.`;
+      to = re.from;
+    } else {
+      // The team's own projects and tasks by name, then any bot.
+      const norm = (s: string): string => s.trim().toLowerCase();
+      const mine = registry.sessionData.nested.find((n) => n.team === group.id && (norm(n.name) === norm(sessionName ?? botName) || norm(n.id) === norm(sessionName ?? botName)));
+      if (mine) to = { bot: mine.bot, session: mine.id };
+      else {
+        const target = resolveTarget({ bot: botName, session: sessionName }, registry.bots, registry.sessionData.nested);
+        if (typeof target === 'string') return target;
+        to = { bot: target.bot.id, session: target.session?.id ?? null };
+      }
+      if (!re) {
+        const route = routeMessage(registry.sessionData.nested, from, to, { bot: (id) => (teamOfParty({ bot: id }) ? registry.group(teamOfParty({ bot: id })!)?.name ?? id : registry.byId(id)?.name ?? id), session: (n) => n.name });
+        if ('refuse' in route) return `Not sent. ${route.refuse}`;
+      }
+    }
+    const kind = opts.done ? 'done' : opts.handover ? 'handover' : 'ask';
+    const id = await this.post.send({ from, to, text, kind, re: re?.id ?? null, thread: re ? (re.thread ?? re.id) : null, forPerson: opts.forPerson ?? null });
+    return replyText({ id, to, state: 'delivered', text: '' }, this.post.nameOf(to));
+  }
+
+  /** Notes for a team's lead, told with its next turn in the team's chat. */
+  private readonly teamNotes = new Map<string, string[]>();
+
+  /** A team's chat as a place messages are delivered to (2.3.0): its lead answers there, in the team's own session. */
+  teamBox(groupId: string): PostBox {
+    return {
+      relay: async (text: string): Promise<string> => {
+        const group = this.bots.group(groupId);
+        if (!group) throw new Error('that team is gone');
+        const lead = this.bots.byId(group.lead);
+        if (!lead) throw new Error('the team has no lead');
+        const notes = this.teamNotes.get(groupId) ?? [];
+        this.teamNotes.delete(groupId);
+        const n = await this.bots.groupSessionOf(group, lead);
+        const at = Date.now();
+        const view = this.app.workspace.getLeavesOfType(VIEW_TYPE_GROUP).map((l) => l.view).find((v): v is GroupView => v instanceof GroupView && v.teamId === groupId) ?? null;
+        const card = view?.showIncoming(text) ?? null;
+        const answer = (await runGroupMember(this, group, lead, n, `${notes.length ? `${notes.join('\n')}\n\n` : ''}${text}`, undefined, { lead: true })).trim();
+        await this.bots.appendGroup(group, `> **Message to the team** · ${new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: ${threadGist(text, 400)}\n\n**[[${lead.id}]]** · ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}\n\n${answer}\n`, Date.now());
+        if (card) await view!.paintIncomingAnswer(card, lead, answer);
+        return answer;
+      },
+      tellBot: (note: string): void => {
+        this.teamNotes.set(groupId, [...(this.teamNotes.get(groupId) ?? []), note]);
+      },
+      sendAsPerson: (text: string): void => {
+        void this.openGroup(groupId).then(() => {
+          const view = this.app.workspace.getLeavesOfType(VIEW_TYPE_GROUP).map((l) => l.view).find((v): v is GroupView => v instanceof GroupView && v.teamId === groupId);
+          view?.sendFromCard(text);
+        });
+      },
+    };
+  }
+
+  /** claim (2.3.0): hold or let go of something a project shares with its tasks; without a name, what it holds now. */
+  async claimFor(botId: string, sessionIdOf: string | null, name: string, note: string, release: boolean): Promise<string> {
+    const self = sessionIdOf ? this.bots.nested(botId, sessionIdOf) : null;
+    const scope = claimScope(this.bots.sessionData.nested, self);
+    if (!scope) return 'Only an Agent Project and its tasks hold things for each other; this chat is not in a project.';
+    const scopeKey = nestedKey(scope.bot, scope.id);
+    const list = this.bots.claimsOf(scopeKey);
+    const holderName = (key: string): string => {
+      const k = parseKey(key);
+      const n = k.bot && k.nested ? this.bots.nested(k.bot, k.nested) : null;
+      return n ? `"${n.name}"` : key;
+    };
+    if (!name.trim()) return list.length ? `"${scope.name}" holds: ${list.map((c) => `"${c.name}" for ${holderName(c.holder)}${c.note ? ` (${c.note})` : ''}`).join('; ')}.` : `"${scope.name}" holds nothing right now.`;
+    const me = nestedKey(botId, sessionIdOf!);
+    const r = release ? releaseClaim(list, name, me) : claimIn(list, { name, holder: me, note: note.trim(), at: Date.now() }, holderName);
+    if ('refuse' in r) return r.refuse;
+    await this.bots.setClaims(scopeKey, r.claims);
+    return release ? `Let go of "${name.trim()}".` : `You hold "${name.trim()}" in "${scope.name}" until you let it go (claim with release: true), or until this task closes.`;
   }
 
   async relayToBot(id: string, message: string, via?: string): Promise<string> {
