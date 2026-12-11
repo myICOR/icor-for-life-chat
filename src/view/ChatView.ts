@@ -153,6 +153,7 @@ import { callContext, callLength, callRecapPrompt, cleanRecap, splitCallContext 
 import type { ReplyAction, ReplyActionContext } from './actions';
 import { cleanQuote, draftIsEmpty, joinQuoteRows, rowsNote, splitQuoteRows } from './stream/quotes';
 import type { QuoteRow } from './stream/quotes';
+import { stripCommentMarker } from '../comments/threads';
 
 /** The newest slice of a stored conversation painted on resume. */
 const REPLAY_CAP = 400;
@@ -168,6 +169,8 @@ interface SubmitOptions {
   quotes?: QuoteRow[];
   /** Set once the rows are in the text: the rows, for the bot's hidden note. */
   quoteRows?: QuoteRow[];
+  /** A comment thread's message (2.2.0): never the answer to an open question, never a /goal. */
+  comment?: boolean;
 }
 
 interface TranscriptEntry {
@@ -1160,6 +1163,20 @@ export class ChatView extends ItemView implements MirrorSource {
       onReply: (text, at) => this.quoteAndReply(text, at),
       onQuote: (quote, reply) => this.composer?.addQuote({ quote, reply }),
       onOpenSource: (src) => void this.plugin.comments?.openSource(src),
+      /* COMMENT THREADS (2.2.0): a comment's turn is one folded row; its answer is kept with its thread. */
+      commentThread: (id) => this.plugin.commentThreads?.get(id) ?? null,
+      onCommentAnswered: (id, text) => {
+        const store = this.plugin.commentThreads;
+        if (!store) return;
+        if (text.trim()) store.answer(id, text);
+        else store.unanswered(id);
+      },
+      onCommentReply: (id, words) => void this.plugin.comments?.replyIn(id, words),
+      onCommentResolve: (id, resolve) => (resolve ? this.plugin.comments?.resolve(id) : this.plugin.comments?.reopen(id)),
+      onCommentGoTo: (id) => {
+        const t = this.plugin.commentThreads?.get(id);
+        if (t) void this.plugin.comments?.goTo(t);
+      },
       botName: () => this.bot?.name ?? null,
       quoteKey: () => this.plugin.commandKey('quote-selection'),
       onQuestionState: (open) => this.composer?.setPlaceholder(open ? 'Type your answer, or ask something else' : null),
@@ -3064,13 +3081,13 @@ export class ChatView extends ItemView implements MirrorSource {
        phone alike (the card's own answer path reaches the session, or the
        computer). Pictures can't answer a question, so a message with one goes
        as a message. */
-    if (!opts.relayed && !opts.phone && !opts.quoteRows && attachments.length === 0 && text.trim() && this.stream?.answerOpenQuestion(text.trim())) {
+    if (!opts.relayed && !opts.phone && !opts.quoteRows && !opts.comment && attachments.length === 0 && text.trim() && this.stream?.answerOpenQuestion(text.trim())) {
       this.composer?.setStreaming(true);
       return;
     }
     /* /goal AS IN CLAUDE CODE (2.0.7, feedback 9 Dec 2026): `/goal <words>` sets or replaces the goal and starts the
        work, `/goal clear` (stop, off…) clears it at once, `/goal` alone shows it. The person's, at any time. */
-    const goalCmd = !opts.relayed && !opts.quoteRows && attachments.length === 0 ? goalCommand(text) : null;
+    const goalCmd = !opts.relayed && !opts.quoteRows && !opts.comment && attachments.length === 0 ? goalCommand(text) : null;
     if (goalCmd) {
       this.composer?.setStreaming(this.isBusy);
       this.composer?.setText('');
@@ -3198,7 +3215,7 @@ export class ChatView extends ItemView implements MirrorSource {
     /* The first prompt of a fresh conversation is pinned on send. The pin
        carries the words as typed, never the preamble the model receives: the
        tray answers "what did I ask", and the open note was not asked. */
-    if (!fromBot) this.pins = pinFirstPrompt(this.pins, { key: String(index), text, index });
+    if (!fromBot) this.pins = pinFirstPrompt(this.pins, { key: String(index), text: stripCommentMarker(text), index });
     this.renderPins();
     this.refreshContext();
     let outgoing = fromBot ? this.takeHandover(text) : this.takeHandover(this.takeMentionNotes(withContext(text, ctx, refs)));
@@ -4243,7 +4260,8 @@ export class ChatView extends ItemView implements MirrorSource {
     const fresh = this.transcript.slice(this.botLogged);
     if (fresh.length === 0) return;
     this.botLogged = this.transcript.length;
-    const turns: LoggedTurn[] = fresh.map((t) => ({ role: t.role, text: t.text, at: t.at, ...(t.via ? { via: t.via } : {}) }));
+    // A comment thread's marker is for the chat, not the conversation note (2.2.0).
+    const turns: LoggedTurn[] = fresh.map((t) => ({ role: t.role, text: t.role === 'user' ? stripCommentMarker(t.text) : t.text, at: t.at, ...(t.via ? { via: t.via } : {}) }));
     // What it changed and what it only read on the way, as links under its answer (1.4.3).
     const worked = this.workedOn(this.events.slice(this.botEventsLogged), [bot.file, bot.memoryFile]);
     this.botEventsLogged = this.events.length;
@@ -5593,6 +5611,21 @@ export class ChatView extends ItemView implements MirrorSource {
   /** Send these rows now (or queued behind the running turn), with no other words. */
   async sendComment(rows: QuoteRow[]): Promise<void> {
     await this.submit('', [], { quotes: rows });
+  }
+
+  /** A comment thread's message, its marker first (2.2.0): sent now, or queued behind the running turn. */
+  async sendCommentText(text: string): Promise<void> {
+    await this.submit(text, [], { comment: true });
+  }
+
+  /** The comment threads' rows say what became of them (an answer, a resolve somewhere else). */
+  refreshCommentThreads(): void {
+    this.stream?.refreshCommentThreads();
+  }
+
+  /** A comment thread's row, unfolded and in view. */
+  revealCommentThread(id: string): void {
+    this.stream?.revealCommentThread(id);
   }
 
   /** Put a row, its reply written, into this chat's box to be sent with others. */

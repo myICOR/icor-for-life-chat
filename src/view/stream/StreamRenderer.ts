@@ -42,6 +42,8 @@ import { nameColour } from '../../bots/face';
 import { fullTime, locateQuote, relativeTime, splitQuoteRows } from './quotes';
 import type { QuoteSource } from './quotes';
 import { QuoteBar } from './QuoteBar';
+import { parseCommentMarker, replyWords, threadFirstWords } from '../../comments/threads';
+import type { CommentThread } from '../../comments/threads';
 import { approvalPreview, didClause, liveClock, liveRowsWanted, rowMeta, turnLine } from '../../state/sessionState';
 import type { SessionState } from '../../state/sessionState';
 
@@ -179,6 +181,8 @@ interface Thread {
   answer: HTMLElement;
   state: ThreadState;
   setOpen: (open: boolean) => void;
+  /** A comment thread's row (2.2.0): its thread, and the words its turn answered with. */
+  comment?: { id: string; answer: string[]; foot: HTMLElement };
 }
 
 /** What a block hands the view when it asks which actions apply to it. */
@@ -258,6 +262,13 @@ export interface StreamCallbacks {
   onQuote?: (quote: string, reply: string) => void;
   /** A comment's place in a sent message was clicked: open the file there (2.0.6-comments). Absent: not a button. */
   onOpenSource?: (source: QuoteSource) => void;
+  /* COMMENT THREADS (2.2.0). A comment sent from a note is one folded row, like a side thread between bots; its
+     answer is kept with the thread, and the row offers the place, a reply and Resolve. Absent: drawn as before. */
+  commentThread?: (id: string) => CommentThread | null;
+  onCommentAnswered?: (id: string, text: string) => void;
+  onCommentReply?: (id: string, words: string) => void;
+  onCommentResolve?: (id: string, resolve: boolean) => void;
+  onCommentGoTo?: (id: string) => void;
   /** The answering bot's name, for "Reply to Holista". */
   botName?: () => string | null;
   /** What became of work from Linear (1.8.0-test.14, ICOR-40): answered on the issue, failed, still working. Absent: no footer. */
@@ -337,6 +348,8 @@ export class StreamRenderer {
   private threadIn: Thread | null = null;
   /** Received side threads still queued behind a running turn, by their turn's key: they take the answer when it begins. */
   private readonly pendingThreads = new Map<string, Thread>();
+  /** Every comment thread row drawn, in order (2.2.0). */
+  private readonly commentRows: Thread[] = [];
   /** The user turn being drawn was queued (a send while a turn runs). */
   private wellQueued = false;
   /** The faces drawn on those lines and messages. */
@@ -671,7 +684,7 @@ export class StreamRenderer {
           break;
         }
         this.wellQueued = event.queued === true;
-        const isThread = this.callbacks.party ? parseDelivered(event.text) !== null : false;
+        const isThread = (this.callbacks.party ? parseDelivered(event.text) !== null : false) || (this.callbacks.commentThread ? parseCommentMarker(event.text) !== null : false);
         this.appendUserWell(
           event.text, event.contextNote, event.images, event.contextPath, event.contexts ?? [], event.key ?? null, event.via ?? null,
         );
@@ -703,6 +716,8 @@ export class StreamRenderer {
           this.dropBlock(event.blockId);
           break;
         }
+        // A comment thread's answer is kept with it (2.2.0).
+        if (this.threadIn?.comment && this.threadIn.el.isConnected) this.threadIn.comment.answer.push(stripGoalLine(event.text || this.blockText.get(event.blockId) || ''));
         // The row stays for the whole turn (1.8.0-test.7): only its word changes.
         this.relabelWorking('working');
         this.commitThinking();
@@ -960,6 +975,11 @@ export class StreamRenderer {
       line.empty();
       setIcon(line.createSpan({ cls: 'aic-conn-line__icon' }), pickup.state === 'failed' ? 'plug-zap' : pickup.state === 'key' ? 'key-round' : 'plug');
       line.createSpan({ cls: 'aic-conn-line__text', text: pickupLine(pickup, this.callbacks.botName?.() ?? null) });
+      return;
+    }
+    const comment = this.callbacks.commentThread ? parseCommentMarker(text) : null;
+    if (comment) {
+      this.appendComment(comment, key, this.wellQueued);
       return;
     }
     const fromBot = this.callbacks.party ? parseDelivered(text) : null;
@@ -1595,6 +1615,7 @@ export class StreamRenderer {
 
   /** Every block in the column, in order. "Edit and resend" repaints from a clean slate. */
   reset(): void {
+    this.commentRows.length = 0;
     this.threadIn = null;
     this.pendingThreads.clear();
     for (const live of this.live.values()) live.closed = true;
@@ -3358,6 +3379,7 @@ export class StreamRenderer {
   private paintThread(t: Thread, state: ThreadState): void {
     t.state = state;
     t.el.dataset.state = state;
+    if (t.comment) return this.paintComment(t);
     t.stateEl.setText(threadStateWord(state));
   }
 
@@ -3392,9 +3414,121 @@ export class StreamRenderer {
     const t = this.threadIn;
     if (!t) return;
     this.threadIn = null;
+    // A comment thread's answer goes to its record (a replay tells it again; the record keeps it once).
+    if (t.comment) this.callbacks.onCommentAnswered?.(t.comment.id, t.comment.answer.filter((x) => x.trim()).join('\n\n'));
     this.stepsCard = null;
     this.closeToolGroup();
     this.paintThread(t, state);
+  }
+
+  /* ------------------------------------------------ comment threads (2.2.0) */
+
+  /**
+   * A comment sent from a note, or a reply in its thread: one folded line, "↳ Comment on Plan · Who reviews it? ·
+   * answered", that opens onto the words, the comment and the answer, with the place, a reply field and Resolve.
+   */
+  private appendComment(m: { id: string; reply: boolean; rest: string }, key: string | null, queued: boolean): void {
+    this.clearEmptyState();
+    this.closeToolGroup();
+    const rec = this.callbacks.commentThread?.(m.id) ?? null;
+    const { rows } = splitQuoteRows(m.rest);
+    const first = rows[0];
+    const path = rec?.path ?? first?.source?.path ?? '';
+    const name = path.split('/').pop()?.replace(/\.md$/i, '') || 'a note';
+    const said = m.reply ? replyWords(m.rest) : (first?.reply || (rec ? threadFirstWords(rec, 400) : ''));
+    const el = this.column.createDiv({ cls: 'aic-cthread' });
+    el.dataset.thread = m.id;
+    const row = el.createDiv({ cls: 'aic-cthread__row' });
+    const line = row.createEl('button', { cls: 'aic-cthread__line', type: 'button' });
+    line.setAttr('aria-expanded', 'false');
+    line.createSpan({ cls: 'aic-cthread__glyph', text: '↳' });
+    setIcon(line.createSpan({ cls: 'aic-cthread__face aic-cthread__icon' }), 'message-square');
+    const words = line.createSpan({ cls: 'aic-cthread__words' });
+    words.createSpan({ cls: 'aic-cthread__who', text: `${m.reply ? 'Reply on' : 'Comment on'} ${name}` });
+    words.append(' · ');
+    const gist = said.replace(/\s+/g, ' ').trim();
+    words.createSpan({ cls: 'aic-cthread__gist', text: gist.length > 90 ? `${gist.slice(0, 89).trimEnd()}…` : gist });
+    const stateEl = line.createSpan({ cls: 'aic-cthread__state' });
+    const body = el.createDiv({ cls: 'aic-cthread__body' });
+    body.hidden = true;
+    const ask = body.createDiv({ cls: 'aic-cthread__ask' });
+    // The words, as a quiet quote: "Go to the place" below is the one way to them.
+    if (!m.reply && first) ask.createDiv({ cls: 'aic-cthread__quote', text: first.quote.replace(/\s+/g, ' ') });
+    if (said) this.userText(ask.createDiv({ cls: 'aic-user-text aic-cthread__said' }), said);
+    const answer = body.createDiv({ cls: 'aic-cthread__answer' });
+    const foot = body.createDiv({ cls: 'aic-cthread__foot aic-cmt-foot' });
+    const setOpen = (open: boolean): void => {
+      body.hidden = !open;
+      el.toggleClass('is-open', open);
+      line.setAttr('aria-expanded', open ? 'true' : 'false');
+    };
+    line.addEventListener('click', () => setOpen(body.hidden));
+    el.addEventListener('keydown', (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape' || body.hidden) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      setOpen(false);
+      line.focus();
+    });
+    const t: Thread = { el, row, line, stateEl, body, ask, answer, state: queued ? 'queued' : 'working', setOpen, comment: { id: m.id, answer: [], foot } };
+    this.commentRows.push(t);
+    this.paintThread(t, t.state);
+    // An older row of the same thread gives its reply field to this one.
+    for (const r of this.commentRows) if (r !== t && r.comment?.id === m.id && r.el.isConnected) this.paintComment(r);
+    if (queued && key !== null) this.pendingThreads.set(key, t);
+    else this.hostThread(t);
+  }
+
+  /** A comment row's state word and its foot: answering, answered, resolved; Resolve or Reopen. */
+  private paintComment(t: Thread): void {
+    const c = t.comment;
+    if (!c) return;
+    const rec = this.callbacks.commentThread?.(c.id) ?? null;
+    const resolved = rec?.state === 'resolved';
+    t.el.toggleClass('is-resolved', resolved);
+    t.stateEl.setText(resolved ? 'resolved' : threadStateWord(t.state));
+    // The foot once the turn is over (a reply field while the bot answers would only wait).
+    const live = t.state === 'working' || t.state === 'queued';
+    c.foot.empty();
+    if (!rec || live) return;
+    const go = c.foot.createEl('button', { cls: 'aic-cmt-foot__go ik-btn ik-btn--sm ik-btn--ghost', type: 'button' });
+    setIcon(go.createSpan({ cls: 'aic-cmt-foot__icon' }), 'file-text');
+    go.createSpan({ text: 'Go to the place' });
+    go.addEventListener('click', () => this.callbacks.onCommentGoTo?.(c.id));
+    // A reply continues the thread here, in the same chat.
+    if (this.callbacks.onCommentReply && this.commentRows.filter((r) => r.comment?.id === c.id).at(-1) === t) {
+      const field = c.foot.createEl('input', { cls: 'aic-cmt-foot__reply', type: 'text' });
+      field.placeholder = resolved ? 'Reply to open it again  ↵' : 'Reply  ↵';
+      field.setAttr('aria-label', 'Reply in this comment thread');
+      field.addEventListener('keydown', (ev) => {
+        if (ev.key !== 'Enter' || ev.isComposing || !field.value.trim()) return;
+        ev.preventDefault();
+        const words = field.value.trim();
+        field.value = '';
+        this.callbacks.onCommentReply?.(c.id, words);
+      });
+    } else c.foot.createDiv({ cls: 'aic-comment__space' });
+    if (this.callbacks.onCommentResolve) {
+      const res = c.foot.createEl('button', { cls: 'aic-cmt-foot__resolve ik-btn ik-btn--sm', type: 'button' });
+      setIcon(res.createSpan({ cls: 'aic-cmt-foot__icon' }), resolved ? 'rotate-ccw' : 'check');
+      res.createSpan({ text: resolved ? 'Reopen' : 'Resolve' });
+      setTooltip(res, resolved ? 'Mark it on the note again' : 'Take the mark off the note; the thread stays here');
+      res.addEventListener('click', () => this.callbacks.onCommentResolve?.(c.id, !resolved));
+    }
+  }
+
+  /** The comment threads' records changed: every row says what became of its thread. */
+  refreshCommentThreads(): void {
+    for (const t of this.commentRows) if (t.el.isConnected) this.paintComment(t);
+  }
+
+  /** A comment thread's newest row, unfolded and in view. */
+  revealCommentThread(id: string): void {
+    const t = [...this.commentRows].reverse().find((r) => r.comment?.id === id && r.el.isConnected);
+    if (!t) return;
+    t.setOpen(true);
+    t.el.scrollIntoView({ block: 'center' });
+    t.line.focus();
   }
 
   /** A message_bot call (1.8.0-test.25): a side thread under this turn, the message in it, the answer to come. False: not drawable. */

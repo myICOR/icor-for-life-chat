@@ -2,6 +2,14 @@
 
 All notable changes to ICOR AI Chat. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.2.0] - 2026-12-11
+
+- **Comments on a note become threads.** A comment you send from words in a note (Live Preview, source or Reading view) starts a thread. In the chat it went to, the comment and the bot's answer are one folded row ("Comment on Plan · Who reviews it? · answered") that opens to the words, the comment and the answer, with Go to the place, a reply field and Resolve. A reply continues the thread in the same chat.
+- **The words stay marked on the note.** A quiet dotted underline, and a small mark in the margin with the number of messages. A click on it opens the thread beside it: the words, every message, a reply field, the chat it lives in, and Resolve. The marks move with your edits; a thread whose words were changed or deleted says so and can still be resolved.
+- **Resolve** takes the mark off the note. The thread stays in its chat, folded and marked resolved, and can be reopened.
+- **Comments in Context.** A Comments part for the note in front lists its open threads first, each with its first words and its state (waiting for the bot, answered, words changed); a click goes to the place and opens the thread. The command "Show the comments on this note" opens it.
+- Nothing is written into your note: the threads are kept in the plugin's own comment-threads.json. Canvases and PDFs keep the comment box as before; "Add to chat" still adds a comment to the message without starting a thread.
+
 ## [2.1.7] - 2026-12-10
 
 - **Reply where you read.** Quote and reply (the bar over selected words, a message's menu, and the command) now opens a small box right at the words: the quote and a field for your reply. Enter adds both to your message box and closes it; Shift+Enter is a new line, Escape closes without adding. The words stay lit while you write.
