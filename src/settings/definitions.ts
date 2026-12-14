@@ -144,7 +144,7 @@ export function settingDefinitions(input: DefinitionInput): GroupDefinition[] {
       id: 'conversations', heading: 'Conversations',
       items: [
         { name: 'Context awareness', sub: 'Send the note you have open and the text you selected.', control: { type: 'toggle', key: 'contextAwareness' } },
-        { name: 'Details in the message box', sub: 'The model, thinking time and plan use, under the box.', info: 'Off keeps the box simple. The Details chip in the message box switches this too.', control: { type: 'toggle', key: 'showComposerDetails' } },
+        { name: 'Details in the message box', sub: 'The model, thinking time and plan use, under the box.', info: 'Off keeps the box simple. Choose Show details from the runtime menu under the message box.', control: { type: 'toggle', key: 'showComposerDetails' } },
         { name: 'Simple mode', sub: 'Hide the AI\'s working steps: tools, commands, code.', info: 'Answers, questions for your OK, helpers and errors always show. Nothing is lost: off shows every step again. The Simple chip in the message box switches this too.', control: { type: 'toggle', key: 'simpleMode' } },
         { name: 'Mark the tab', sub: 'A dot on the chat tab when an answer is ready.', info: 'Only while you are looking elsewhere. It clears when you come back.', control: { type: 'toggle', key: 'finishBadge' } },
         { name: 'Chime when ready', sub: 'Two quiet notes when an answer is ready.', info: 'Only while you are looking elsewhere.', control: { type: 'toggle', key: 'finishChime' } },

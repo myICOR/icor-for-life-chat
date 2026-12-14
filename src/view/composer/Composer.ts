@@ -29,6 +29,7 @@
  * "Model": no measurement, no fact. */
 
 import { FEATURES, can } from '../../provider/capabilities';
+import { winOf } from '../dom';
 import { softTiming } from './shape';
 import { aiLine } from './aiLine';
 import { escapeAction, primaryAction } from '../../state/sessionState';
@@ -437,7 +438,7 @@ export class Composer {
     this.modeBtn = this.modeEl.createEl('button', { cls: 'aic-seg-btn ik-btn ik-btn--sm', type: 'button' });
     this.modeBtn.addEventListener('click', (ev) => this.openModeMenu(ev));
 
-    this.modelBtn = pickers.createEl('button', { cls: 'aic-text-btn ik-btn ik-btn--sm', type: 'button' });
+    this.modelBtn = pickers.createEl('button', { cls: 'aic-text-btn aic-model-btn ik-btn ik-btn--sm', type: 'button' });
     this.modelBtn.addEventListener('click', (ev) => this.openModelMenu(ev));
     this.effortBtn = pickers.createEl('button', { cls: 'aic-text-btn ik-btn ik-btn--sm', type: 'button' });
     this.effortBtn.addEventListener('click', (ev) => this.openEffortMenu(ev));
@@ -466,12 +467,7 @@ export class Composer {
       this.cb.onSimpleChange?.(this.state.simple);
       this.paintSimple();
     });
-    this.detailsBtn.addEventListener('click', () => {
-      this.state.showDetails = !this.detailsShown();
-      this.cb.onDetailsChange?.(this.state.showDetails);
-      this.paint();
-      this.autoGrow();
-    });
+    this.detailsBtn.addEventListener('click', () => this.toggleDetails());
 
     /* THE FACT THAT THESE OPEN A MENU, stated where a screen reader can hear
        it. The chevron was the only thing that ever said so, and it said it to
@@ -863,15 +859,39 @@ export class Composer {
    * next message, with what was said so far. An app that cannot do something
    * says so in its row, rather than failing later ("works best with Claude").
    */
+  private toggleDetails(): void {
+    this.state.showDetails = !this.detailsShown();
+    this.cb.onDetailsChange?.(this.state.showDetails);
+    this.paint();
+    this.autoGrow();
+    (this.detailsShown() ? this.modelBtn : this.aiLineBtn).focus({ preventScroll: true });
+  }
+
+  private runtimeRow(label: string, value?: string, logo?: string): DocumentFragment {
+    const title = winOf(this.aiLineBtn.ownerDocument).createFragment();
+    const row = title.createSpan({ cls: 'aic-runtime-row' });
+    if (logo) row.createEl('img', { attr: { src: logo, alt: '', width: 16, height: 16 } });
+    row.createSpan({ cls: 'aic-runtime-label', text: label });
+    if (value) {
+      row.createSpan({ cls: 'aic-runtime-value', text: value });
+      setIcon(row.createSpan({ cls: 'aic-runtime-next', attr: { 'aria-hidden': 'true' } }), 'chevron-right');
+    }
+    return title;
+  }
+
   private openAiMenu(evt: MouseEvent): void {
     const menu = new Menu();
     const current = this.state.provider ?? 'claude';
+    if (!this.providerOptions.length && !this.missingProviders.length) {
+      menu.addItem((item) => item.setTitle('No runtime found on this machine').setDisabled(true).setSection('app'));
+    }
     for (const option of this.providerOptions) {
       // What this app cannot do here, from the one capability table (provider/capabilities.ts).
       const locked = FEATURES.filter((f) => !can(option.id, f)).length ? ` · ${FEATURES.filter((f) => !can(option.id, f)).join(', ')}: not here (works best with Claude)` : '';
       menu.addItem((item) =>
         item
-          .setTitle(`${option.displayName}${locked}`)
+          .setTitle(this.runtimeRow(`${option.displayName}${option.alpha ? ' · Alpha' : ''}${locked}`, undefined, this.providerLogos[option.id]))
+          .setDisabled(!!this.state.providerLocked && !this.cb.onProviderSwitch && current !== option.id)
           .setChecked(current === option.id)
           .setSection('app')
           .onClick(() => {
@@ -893,53 +913,18 @@ export class Composer {
     for (const gone of this.missingProviders) {
       menu.addItem((item) => item.setTitle(`${gone.displayName} · ${gone.reason}`).setDisabled(true).setSection('app'));
     }
-    menu.addItem((item) => item.setTitle(`Model: ${this.modelLabel() ?? 'Default'}…`).setIcon('cpu').setSection('more').onClick(() => this.openModelMenu(evt)));
+    menu.addItem((item) => item.setTitle(this.runtimeRow('Model', this.modelLabel() ?? 'Default')).setIcon('cpu').setSection('more').onClick(() => this.openModelMenu(evt)));
     if (!this.effortBtn.hidden) {
       const effort = EFFORTS.find((e) => e.id === this.state.effort)?.label ?? 'Medium';
-      menu.addItem((item) => item.setTitle(`Effort: ${effort}…`).setIcon('gauge').setSection('more').onClick(() => this.openEffortMenu(evt)));
+      menu.addItem((item) => item.setTitle(this.runtimeRow('Effort', effort)).setIcon('gauge').setSection('more').onClick(() => this.openEffortMenu(evt)));
     }
-    menu.addItem((item) => item.setTitle('Show the details').setIcon('sliders-horizontal').setSection('more').onClick(() => {
-      this.state.showDetails = true;
-      this.cb.onDetailsChange?.(true);
-      this.paint();
-    }));
-    this.showMenu(menu, evt);
+    menu.addItem((item) => item.setTitle(this.detailsShown() ? 'Hide details' : 'Show details')
+      .setIcon('sliders-horizontal').setSection('details').onClick(() => this.toggleDetails()));
+    this.showMenu(menu, evt, true);
   }
 
   private openProviderMenu(evt: MouseEvent): void {
-    /* THE PROVIDER CHIP IS THE SWITCH (1.8.0-test.6): in a running conversation it opens the same list as the AI
-       line (every app, what each lacks, then model and effort), and another app takes over from the next message. */
-    if (this.state.providerLocked && this.cb.onProviderSwitch) {
-      this.openAiMenu(evt);
-      return;
-    }
-    const menu = new Menu();
-    if (this.state.providerLocked) {
-      menu.addItem((item) => item.setTitle('A conversation belongs to one runtime').setDisabled(true));
-      this.showMenu(menu, evt);
-      return;
-    }
-    if (this.providerOptions.length === 0) {
-      menu.addItem((item) => item.setTitle('No runtime found on this machine').setDisabled(true));
-      this.showMenu(menu, evt);
-      return;
-    }
-    for (const option of this.providerOptions) {
-      menu.addItem((item) =>
-        item
-          .setTitle(option.alpha ? `${option.displayName} · Alpha` : option.displayName)
-          .setChecked((this.state.provider ?? 'claude') === option.id)
-          .onClick(() => {
-            this.state.provider = option.id;
-            this.catalog = null;
-            this.resolvedModel = null;
-            this.state.model = '';
-            this.paint();
-            this.cb.onProviderChange?.(option.id);
-          }),
-      );
-    }
-    this.showMenu(menu, evt);
+    this.openAiMenu(evt);
   }
 
   /** Every image currently attached, in attach order. */
@@ -1228,12 +1213,7 @@ export class Composer {
       menu.addItem((item) => item.setTitle(`AI: ${words}…`).setIcon('cpu').setSection('ai').onClick(() => this.openAiMenu(evt)));
       const details = this.detailsShown();
       menu.addItem((item) =>
-        item.setTitle(details ? 'Hide details' : 'Show details').setIcon('sliders-horizontal').setSection('ai').onClick(() => {
-          this.state.showDetails = !details;
-          this.cb.onDetailsChange?.(this.state.showDetails);
-          this.paint();
-          this.autoGrow();
-        }),
+        item.setTitle(details ? 'Hide details' : 'Show details').setIcon('sliders-horizontal').setSection('ai').onClick(() => this.toggleDetails()),
       );
     }
     this.showMenu(menu, evt);
@@ -1250,7 +1230,7 @@ export class Composer {
       menu.addItem((item) =>
         item.setTitle('No model list yet. It arrives with the first session and is kept for next time.').setDisabled(true),
       );
-      this.showMenu(menu, evt);
+      this.showMenu(menu, evt, true);
       return;
     }
     for (const choice of catalog) {
@@ -1266,7 +1246,7 @@ export class Composer {
           }),
       );
     }
-    this.showMenu(menu, evt);
+    this.showMenu(menu, evt, true);
   }
 
   private openEffortMenu(evt: MouseEvent): void {
@@ -1287,15 +1267,16 @@ export class Composer {
           }),
       );
     }
-    this.showMenu(menu, evt);
+    this.showMenu(menu, evt, true);
   }
 
-  private showMenu(menu: Menu, evt: MouseEvent): void {
+  private showMenu(menu: Menu, evt: MouseEvent, runtime = false): void {
     /* Drawn in the page, never as the system's own menu (1.8.0-test.6): with Obsidian's "native menus" on, the
        switch opened as a macOS menu without its sections, styles or greyed rows, and could not be checked. */
     (menu as unknown as { setUseNativeMenu?: (v: boolean) => void }).setUseNativeMenu?.(false);
     const dom = (menu as unknown as { dom?: HTMLElement }).dom;
     if (dom) dom.addClass('aic-menu');
+    if (runtime) dom?.addClass('aic-runtime-menu');
     menu.showAtMouseEvent(evt);
   }
 
@@ -1722,13 +1703,13 @@ export class Composer {
     const hideRuntime = this.state.hideRuntimeControls === true;
     this.providerBtn.hidden = hideRuntime;
     this.modeEl.hidden = hideRuntime;
-    // Leave the row (1.8.0-test.18): Details is in the Ask menu, Simple in the settings, Apps in the + menu.
-    this.detailsBtn.hidden = true;
+    this.detailsBtn.hidden = hideRuntime || !this.detailsShown();
     this.paintSimple();
     this.simpleBtn.hidden = true;
     this.appsBtn.hidden = true;
     const details = this.detailsShown();
     this.metaEl.toggleClass('aic-details-off', !hideRuntime && !details);
+    this.metaEl.toggleClass('aic-details-on', !hideRuntime && details);
     if (hideRuntime) {
       this.effortBtn.hidden = true;
       this.modelBtn.hidden = true;
@@ -1737,8 +1718,8 @@ export class Composer {
       return;
     }
     this.detailsBtn.empty();
-    setIcon(this.detailsBtn.createSpan({ cls: 'aic-details-icon' }), details ? 'chevron-left' : 'sliders-horizontal');
-    this.detailsBtn.createSpan({ cls: 'aic-lbl', text: details ? 'Less' : 'Details' });
+    setIcon(this.detailsBtn.createSpan({ cls: 'aic-details-icon' }), details ? 'chevrons-down-up' : 'sliders-horizontal');
+
     this.detailsBtn.setAttr('aria-expanded', String(details));
     const detailsWords = details
       ? 'Hide the details: which AI and model answer, how long it thinks, and how much of your plan is used.'
@@ -1787,9 +1768,7 @@ export class Composer {
 
     const label = this.modelLabel();
     this.modelBtn.empty();
-    /* With no catalogue and no reported model the trigger says whose default
-       will answer, which is true; "Model" alone was a placeholder wearing a
-       control's clothes. */
+    // The adjacent runtime control identifies whose default will answer.
     labelled(this.modelBtn, label ?? `${providerName} default model`, label ? shortModel(label) : 'Default');
     this.modelBtn.toggleClass('is-unset', label === null);
     setTooltip(
@@ -1811,15 +1790,19 @@ export class Composer {
     this.effortBtn.hidden = this.catalog !== null && this.catalog.length > 0 && allowed !== null && allowed.length === 0;
     this.effortBtn.empty();
     const effortLabel = effort?.label ?? 'Medium';
-    labelled(this.effortBtn, effortLabel, effortLabel.length > 4 ? effortLabel.slice(0, 3) : effortLabel);
+    labelled(this.effortBtn, effortLabel, effortLabel === 'Medium' ? 'Med' : effortLabel);
     setTooltip(this.effortBtn, `How long it thinks before it answers: ${effortLabel}. Longer is more careful and uses more of your plan.`);
     this.effortBtn.setAttr('aria-label', `Reasoning effort: ${effort?.label ?? 'Medium'}`);
 
     /* The details are off: the AI, the model and the effort still stand, as one
        line. Painted from the same values as the three chips, on every paint, so
        it changes the moment one of them does. */
-    // Runtime, model and effort share one menu. Details controls the usage readout.
-    this.aiLineBtn.hidden = false;
+    // Switch between the summary and directly editable controls, even without usage data.
+    this.aiLineBtn.hidden = details;
+    for (const [btn, caption] of [[this.providerBtn, 'Runtime'], [this.modelBtn, 'Model'], [this.effortBtn, 'Effort']] as const) {
+      const field = btn.createSpan({ cls: 'aic-picker-caption', text: caption, attr: { 'aria-hidden': 'true' } });
+      btn.prepend(field);
+    }
     this.aiLineBtn.setAttr('aria-haspopup', 'menu');
     this.aiLineBtn.empty();
     {
@@ -1833,8 +1816,9 @@ export class Composer {
         this.aiLineBtn.createSpan({ cls: 'aic-middot', text: '·' });
         this.aiLineBtn.createSpan({ cls: 'aic-ai-line__effort', text: line.effort });
       }
-      this.aiLineBtn.setAttr('aria-label', `${line.spoken}. Show the details.`);
-      setTooltip(this.aiLineBtn, `${line.spoken}. Click for the details.`);
+      setIcon(this.aiLineBtn.createSpan({ cls: 'aic-runtime-next', attr: { 'aria-hidden': 'true' } }), 'chevron-down');
+      this.aiLineBtn.setAttr('aria-label', `${line.spoken}. Choose runtime, model or effort.`);
+      setTooltip(this.aiLineBtn, line.spoken);
     }
 
     this.paintTail();

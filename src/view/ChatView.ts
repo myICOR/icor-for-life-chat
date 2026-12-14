@@ -1,3 +1,4 @@
+import { pendingMessage } from './composer/pending';
 import { Outbox } from './composer/outbox';
 import type { Waiting } from './composer/outbox';
 /* One tab, one conversation. The view owns its DOM and its session and nothing
@@ -22,7 +23,7 @@ import type { NestedSession } from '../bots/sessions';
 import { SubagentInline } from './SubagentInline';
 import { PROVIDER_DOMAINS } from './composer/aiLine';
 import { botFaceIn } from '../bots/faceIn';
-import { FileView, ItemView, MarkdownView, Menu, Notice, Platform, TFile, normalizePath, setIcon, setTooltip } from 'obsidian';
+import { FileView, ItemView, MarkdownView, Menu, Modal, Notice, Platform, TFile, normalizePath, setIcon, setTooltip } from 'obsidian';
 import type { WorkspaceLeaf } from 'obsidian';
 import { registerBotTabIcon } from '../bots/tabIcon';
 import { newId } from '../phone/seal';
@@ -1096,13 +1097,19 @@ export class ChatView extends ItemView implements MirrorSource {
     this.runningEl = pane.running;
     this.watchRunningWidth(pane.running);
     this.composer = pane.composer;
-    const dock = this.contentEl.querySelector<HTMLElement>('.aic-dock');
-    if (dock) {
-      const details = dock.createEl('details', { cls: 'aic-context-info' });
-      details.createEl('summary', { text: 'Message context' });
-      const body = details.createDiv();
-      details.ontoggle = () => { if (details.open) this.describeContext(body); };
-    }
+    const { metaEl, factsEl } = pane.composer;
+    const inspect = metaEl.createEl('button', { cls: 'aic-context-btn', type: 'button', attr: { 'aria-label': 'Message context', 'aria-haspopup': 'dialog' } });
+    setIcon(inspect.createSpan(), 'layers');
+    inspect.createSpan({ text: 'Context' });
+    setTooltip(inspect, 'Message context');
+    metaEl.insertBefore(inspect, factsEl);
+    inspect.onclick = () => {
+      const modal = new Modal(this.app);
+      modal.modalEl.addClass('aic-message-context');
+      modal.titleEl.setText('Message context');
+      this.describeContext(modal.contentEl);
+      modal.open();
+    };
     this.paintProviderLogo();
     this.helperView = new SubagentInline(pane.root, pane.scroller, {
       app: this.app,
@@ -3083,14 +3090,14 @@ export class ChatView extends ItemView implements MirrorSource {
 
   private preparing = false;
 
-  private async submit(text: string, attachments: Attachment[] = [], opts: SubmitOptions = {}): Promise<void> {
+  private async submit(text: string, attachments: Attachment[] = [], opts: SubmitOptions = {}, fromQueue = false): Promise<void> {
     try {
       if (!opts.relayed && !opts.card && !opts.phone && !opts.comment && !opts.quotes?.length && !attachments.length && this.stream?.answerOpenQuestion(text.trim())) {
         this.composer?.setStreaming(true);
         return;
       }
       this.freezeInput(text, opts);
-      if (!opts.relayed && !this.mirror && (this.isBusy || this.preparing || this.answeringBot > 0) && !goalCommand(text)) {
+      if (!opts.relayed && !this.mirror && (this.isBusy || this.preparing || this.answeringBot > 0 || (!fromQueue && this.heldPerson.length > 0)) && !goalCommand(text)) {
         await this.enqueuePerson(text, attachments, opts);
         return;
       }
@@ -4125,7 +4132,7 @@ export class ChatView extends ItemView implements MirrorSource {
   /* ----------------------------------------------------------------- bots */
 
   /** The bot's words for this session, read from its files. `fresh`: no working session to resume. */
-  private contextInfo: string[] = [];
+  private contextInfo: Array<readonly [string, string]> = [];
 
   private describeContext(body: HTMLElement): void {
     this.refreshContext();
@@ -4133,14 +4140,21 @@ export class ChatView extends ItemView implements MirrorSource {
     const own = this.engine === 'own-key';
     const prompt = [REPLY_GUIDE, own ? vaultSystemPrompt(this.vaultContext, MOBILE_TOOLS.map((t) => t.name)) : this.findingGuide(), this.botContext?.instructions].filter(Boolean).join('\n\n');
     body.empty();
+    const row = (label: string, value: string) => {
+      const line = body.createDiv({ cls: 'aic-context-row' });
+      line.createSpan({ text: label });
+      line.createSpan({ text: value });
+    };
+    const runtime = own ? 'API key' : this.provider === 'claude' ? 'Claude Code' : 'Codex';
+    row('Session', runtime + (this.session ? ' · Active' : this.resumeSessionId ? ' · Resuming' : ' · New'));
+    row('Base instructions', prompt.length.toLocaleString() + ' characters');
+    for (const [label, value] of this.contextInfo) row(label, value);
+    row('Active note', active?.path ?? 'None');
+    if (active?.selection) row('Selection', active.selection.split('\n').length + ' lines · ' + active.selection.length.toLocaleString() + ' characters');
+    for (const ref of this.refs) row(ref.label, ref.paths.length + (ref.paths.length === 1 ? ' path' : ' paths'));
+    const self = this.selfParty();
+    row('Open handovers', String(self ? this.plugin.bots.openJobsFor(self).length : 0));
     for (const text of [
-      `${own ? 'API key' : this.provider} · ${this.session ? 'session in use' : this.resumeSessionId ? 'resume' : 'fresh'}`,
-      `Base instructions · ${prompt.length} characters · ${new TextEncoder().encode(prompt).length} bytes`,
-      own ? `Tool definitions · ${JSON.stringify(MOBILE_TOOLS).length} characters` : 'Runtime tools and connectors counted separately by provider',
-      ...this.contextInfo,
-      active ? `${active.path}${active.selection ? ' · Selection · ' + active.selection.split('\n').length + ' lines · ' + active.selection.length + ' characters' : ''}` : 'No active note attached',
-      ...this.refs.map((r) => `${r.label} · ${r.paths.length} paths`),
-      `Open handovers · ${this.selfParty() ? this.plugin.bots.openJobsFor(this.selfParty()!).length : 0}`,
       ...(active?.selection && active.selection.length > 12000 ? ['Selection shortened to 12,000 characters'] : []),
       ...(this.refs.flatMap((r) => r.paths).length > 12 ? ['First 12 paths attached. Additional paths listed within 2,400 characters, then deferred.'] : []),
       ...(own && (this.vaultContext.about?.text.length ?? 0) > 24000 ? ['Profile shortened to 24,000 characters'] : []),
@@ -4148,6 +4162,10 @@ export class ChatView extends ItemView implements MirrorSource {
     if (this.botId && !this.botContext) body.createDiv({ text: 'Bot instructions will be read when the session opens.' });
     if (active?.selection) body.createEl('blockquote', { text: active.selection.slice(0, 220) });
     if (active) body.createEl('button', { text: 'Remove active note' }).onclick = () => { this.contextPinned = false; this.describeContext(body); };
+    const sizes = body.createEl('details');
+    sizes.createEl('summary', { text: 'How context is counted' });
+    sizes.createEl('p', { text: 'Base instructions take ' + new TextEncoder().encode(prompt).length.toLocaleString() + ' bytes. ' +
+      (own ? 'Tool definitions add ' + JSON.stringify(MOBILE_TOOLS).length.toLocaleString() + ' characters.' : 'The provider counts runtime tools and connectors separately.') });
   }
 
   private async prepareBot(fresh: boolean): Promise<void> {
@@ -4160,10 +4178,10 @@ export class ChatView extends ItemView implements MirrorSource {
     const index = bot.skills.length ? await readVaultContext(this.app.vault.adapter) : this.vaultContext;
     const skills = assignedSkills(bot.skills, index.skills);
     this.contextInfo = [
-      `Memory · ${memory.length} characters${memory.length > 8000 ? ' · shortened, recent facts retained' : ''}`,
-      `Recent history · ${recent.length} characters`,
-      ...skills.map((s) => `On demand · ${s.path}`),
-      ...bot.skills.filter((name) => !assignedSkills([name], skills).length).map((name) => `Missing skill · ${name}`),
+      ['Memory', memory.length > 8000 ? `Shortened from ${memory.length.toLocaleString()} characters · recent facts retained` : memory.length.toLocaleString() + ' characters'],
+      ['Recent history', recent.length ? recent.length.toLocaleString() + ' characters' : 'None'],
+      ...skills.map((s) => ['On demand', s.path] as const),
+      ...bot.skills.filter((name) => !assignedSkills([name], skills).length).map((name) => ['Missing skill', name] as const),
     ];
     const instructions = botInstructions({
       bot, memory, recent, desktop: this.engine !== 'own-key', others: registry.bots.filter((b) => b.id !== bot.id), conversations: this.plugin.archiveFolder(), skills,
@@ -4442,7 +4460,7 @@ export class ChatView extends ItemView implements MirrorSource {
   private heldTurns: Array<() => void> = [];
   /** The person's messages held while this chat answers another bot (2.1.0): shown at once, and they go before any
    *  bot message that waits here. */
-  private heldPerson: Array<{ run: () => void; drop: () => void; cancel: (preserve?: boolean) => void }> = [];
+  private heldPerson: Array<{ editing: () => boolean; run: () => void; drop: () => void; cancel: (preserve?: boolean) => void }> = [];
 
   private queueRow(text: string, files: Attachment[], opts: SubmitOptions, failed = false, finish?: () => void, reject?: (err: Error) => void, restored?: Waiting<PendingInput>): void {
     const outbox = !opts.card && this.draftKey ? new Outbox<PendingInput>(this.app, this.draftKey) : null;
@@ -4452,25 +4470,24 @@ export class ChatView extends ItemView implements MirrorSource {
       catch { new Notice('This queued message could not be saved on this device. Keep this tab open.'); }
     };
     if (!restored) persist();
-    const row = (this.contentEl.querySelector<HTMLElement>('.aic-dock') ?? this.contentEl).createDiv({ cls: 'aic-pending' });
-    row.createSpan({ text: restored ? 'Unsent' : failed ? 'Send failed' : 'Queued' });
-    const field = row.createEl('textarea', { attr: { 'aria-label': 'Queued message' } });
-    field.value = text;
-    field.readOnly = !!opts.card;
-    field.oninput = () => { pending.text = field.value; persist(); };
-    const labels = [...(opts.snapshot?.refs ?? []).map((r) => r.label), ...files.map((f) => f.name)];
-    if (labels.length) row.createSpan({ text: labels.join(', ') });
+    const { row, editing } = pendingMessage(this.contentEl.querySelector<HTMLElement>('.aic-dock') ?? this.contentEl, {
+      text, status: restored ? 'Unsent' : failed ? 'Send failed' : 'Queued', readOnly: !!opts.card,
+      labels: [...(opts.snapshot?.refs ?? []).map((r) => r.label), ...files.map((f) => f.name)],
+      onChange: (value) => { pending.text = value; persist(); },
+      onRetry: failed ? () => { entry.drop(); entry.run(); } : undefined,
+      onCancel: () => { entry.cancel(); this.releaseHeldTurn(); },
+      onResume: () => this.releaseHeldTurn(),
+    });
     const entry = {
+      editing,
       run: () => {
-        if (!field.value.trim() && !files.length && !opts.quotes?.length) { persist(true); finish?.(); return; }
-        void this.submit(field.value, files, opts).then(() => { persist(true); finish?.(); }, reject);
+        if (!pending.text.trim() && !files.length && !opts.quotes?.length) { persist(true); finish?.(); this.releaseHeldTurn(); return; }
+        void this.submit(pending.text, files, opts, !failed).then(() => { persist(true); finish?.(); }, reject);
       },
       drop: () => row.remove(),
       cancel: (preserve = false) => { if (!preserve) persist(true); this.heldPerson = this.heldPerson.filter((x) => x !== entry); row.remove(); reject?.(new Error('Cancelled')); },
     };
-    if (failed) row.createEl('button', { text: 'Retry' }).onclick = () => { entry.drop(); entry.run(); };
-    else this.heldPerson.push(entry);
-    row.createEl('button', { text: 'Cancel' }).onclick = () => entry.cancel();
+    if (!failed) this.heldPerson.push(entry);
   }
 
   private enqueuePerson(text: string, files: Attachment[], opts: SubmitOptions): Promise<void> {
@@ -4483,6 +4500,7 @@ export class ChatView extends ItemView implements MirrorSource {
   /** The next held turn, once nothing runs: the person's first, then the bots'. */
   private releaseHeldTurn(): void {
     if (this.preparing || this.isBusy || this.composer?.isStreaming === true || this.closing) return;
+    if (this.heldPerson[0]?.editing()) return;
     const person = this.heldPerson.shift();
     if (person) {
       person.drop();
