@@ -1,4 +1,4 @@
-/* ICOR kit 1.15.0, copied from icor-for-life-objects/kit by kit/sync.mjs. Do not edit this copy: change kit/ in ICOR Objects, then sync. */
+/* ICOR kit 1.17.0, copied from icor-for-life-objects/kit by kit/sync.mjs. Do not edit this copy: change kit/ in ICOR Objects, then sync. */
 /* Instant creation (kit 1.9.0, ICOR-77): a new note opens at once, no dialog first.
  *
  * Feedback, 5 Dec 2026: "creating new notes or journal entries and probably also other content should never show an upfront

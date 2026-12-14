@@ -13,16 +13,17 @@ import type IcorChatPlugin from '../main';
 import type { Bot } from './format';
 import type { Group, NestedSession } from './sessions';
 import { peerSessionName } from './sessions';
-import { botInstructions } from './instructions';
+import { readVaultContext } from '../vault/vaultContext';
+import { assignedSkills, botInstructions } from './instructions';
 import { providerFor } from '../provider/registry';
 import { isProviderId } from '../provider/types';
-import type { PendingApproval, ProviderId, ProviderSession } from '../provider/types';
+import type { QuestionAnswer, PendingApproval, ProviderId, ProviderSession } from '../provider/types';
 import { REPLY_GUIDE } from '../model/replyGuide';
 import { splitExtraPath } from '../provider/extraPath';
 import { obsidianBridge } from '../obsidian/bridge';
 import { can } from '../provider/capabilities';
 import type { MessageBotOptions } from '../provider/types';
-import { treeOf } from './tree';
+import { teamParty, treeOf } from './tree';
 
 /** What the team's lead is told about the team (2.3.0): its bots and its projects with their tasks and owners. */
 function teamContext(plugin: IcorChatPlugin, group: Group): { name: string; members: string[]; projects: Array<{ name: string; owner: string; tasks: string[] }>; loose: string[] } {
@@ -39,15 +40,27 @@ function teamContext(plugin: IcorChatPlugin, group: Group): { name: string; memb
 /** How long a member may take before the group says it did not answer. */
 const MEMBER_TIMEOUT_MS = 240_000;
 
-export async function runGroupMember(plugin: IcorChatPlugin, group: Group, bot: Bot, n: NestedSession, message: string, ask?: (request: PendingApproval) => void, opts: { lead?: boolean } = {}): Promise<string> {
+// The lead's provider session is shared by the Team pane and background deliveries.
+const rooms = new Map<string, Promise<void>>();
+export async function inRoom<T>(id: string, work: () => Promise<T>): Promise<T> {
+  const turn = (rooms.get(id) ?? Promise.resolve()).then(work);
+  const tail = turn.then(() => { return undefined; }, () => { return undefined; });
+  rooms.set(id, tail);
+  try { return await turn; } finally { if (rooms.get(id) === tail) rooms.delete(id); }
+}
+
+export type TeamApproval = PendingApproval & { answer?: (value: QuestionAnswer) => void };
+
+export async function runGroupMember(plugin: IcorChatPlugin, group: Group, bot: Bot, n: NestedSession, message: string, ask?: (request: TeamApproval) => void, opts: { lead?: boolean; signal?: AbortSignal } = {}): Promise<string> {
   const held = n.provider && isProviderId(n.provider) ? n.provider : null;
   const main = plugin.bots.sessions[bot.id]?.provider;
   const provider: ProviderId = held ?? (main && isProviderId(main) ? main : plugin.settings.defaultProvider);
   const runtime = providerFor(provider);
   if (!runtime) throw new Error(`${bot.name}'s app is not available here`);
   const memory = await plugin.bots.readMemory(bot);
+  const skills = bot.skills.length ? assignedSkills(bot.skills, (await readVaultContext(plugin.app.vault.adapter)).skills) : [];
   const instructions = botInstructions({
-    bot, memory, recent: '', others: plugin.bots.bots.filter((b) => b.id !== bot.id), conversations: plugin.archiveFolder(), skills: [],
+    bot, memory, recent: '', others: plugin.bots.bots.filter((b) => b.id !== bot.id), conversations: plugin.archiveFolder(), skills, desktop: true, canMessageBots: opts.lead, canStartAgentSessions: opts.lead,
     session: { name: n.name, group: group.name }, canStartSessions: false, canStartHelpers: can(provider, 'subagents'), nestedSessions: [],
     /* THE LEAD SPEAKS FOR THE AGENT TEAM (2.3.0): it starts the team's projects and tasks, each with an owner bot of the
        team, and messages them and other bots for the team. The other members answer in the team's chat only. */
@@ -78,7 +91,7 @@ export async function runGroupMember(plugin: IcorChatPlugin, group: Group, bot: 
     // Each member answers with its own keys only (1.8.0-test.34, ICOR-81).
     keyEnv: plugin.keys.envFor(bot.id, provider),
     obsidian: {
-      ...obsidianBridge(plugin.app, { pageBrowser: plugin.pageBrowser }),
+      ...obsidianBridge(plugin.app, { pending: () => plugin.post.pending(teamParty(group.id)), pageBrowser: plugin.pageBrowser }),
       ...(opts.lead ? {
         messageBot: (b: string, s: string | null, text: string, o?: MessageBotOptions) => plugin.teamMessage(group.id, b, s, text, o ?? {}),
         startAgentSession: (kind: 'project' | 'task', name: string, brief: string, o: { project?: string | null; owner?: string | null }) => plugin.startTeamSessionFor(group.id, kind, name, brief, o, null),
@@ -94,7 +107,16 @@ export async function runGroupMember(plugin: IcorChatPlugin, group: Group, bot: 
   return new Promise<string>((resolve, reject) => {
     let session: ProviderSession | null = null;
     let last = '';
+    let settled = false;
+    const stop = (): void => {
+      const current = session;
+      if (current) void current.interrupt().catch(() => undefined);
+      done(() => reject(new Error('Stopped')));
+    };
     const done = (fn: () => void): void => {
+      if (settled) return;
+      settled = true;
+      opts.signal?.removeEventListener('abort', stop);
       window.clearTimeout(timer);
       session?.dispose();
       session = null;
@@ -105,13 +127,18 @@ export async function runGroupMember(plugin: IcorChatPlugin, group: Group, bot: 
       window.clearTimeout(timer);
       timer = window.setTimeout(() => done(() => reject(new Error('it took too long to answer'))), MEMBER_TIMEOUT_MS);
     };
+    if (opts.signal?.aborted) { stop(); return; }
+    opts.signal?.addEventListener('abort', stop, { once: true });
     try {
       session = runtime.open(config, {
         onEvent: (event) => {
           if (event.stream !== null) return;
           if (event.kind === 'session' && event.sessionId) void plugin.bots.rememberNested(bot.id, n.id, { provider, sessionId: event.sessionId });
           if (event.kind === 'text-final' && event.text.trim()) last = event.text;
-          if (event.kind === 'turn-end') done(() => resolve(last || event.text || ''));
+          if (event.kind === 'turn-end') done(() => {
+            if (event.isError) reject(new Error(event.text || 'Provider error'));
+            else resolve(last || event.text || '');
+          });
           if (event.kind === 'aborted') done(() => resolve(last));
           if (event.kind === 'error') done(() => reject(new Error(event.message)));
         },
@@ -120,7 +147,13 @@ export async function runGroupMember(plugin: IcorChatPlugin, group: Group, bot: 
         onApprovalRequest: (request) => {
           if (!ask) return request.resolve('deny');
           window.clearTimeout(timer);
-          ask({ ...request, resolve: (choice) => { restart(); request.resolve(choice); } });
+          ask({ ...request, resolve: (choice) => { if (!settled) { restart(); request.resolve(choice); } },
+            answer: (value) => {
+              if (settled) return;
+              restart();
+              session?.answerQuestion?.(request.toolUseId, value);
+            },
+          });
         },
         onApprovalSettled: () => undefined,
         onModeRefused: () => undefined,

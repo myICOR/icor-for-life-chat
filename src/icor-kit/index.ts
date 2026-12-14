@@ -1,4 +1,4 @@
-/* ICOR kit 1.15.0, copied from icor-for-life-objects/kit by kit/sync.mjs. Do not edit this copy: change kit/ in ICOR Objects, then sync. */
+/* ICOR kit 1.17.0, copied from icor-for-life-objects/kit by kit/sync.mjs. Do not edit this copy: change kit/ in ICOR Objects, then sync. */
 /* The ICOR kit: how every ICOR for Life plugin reads the vault's structure, in one place.
  *
  * Source of truth: kit/ in the ICOR Objects repository. Each plugin carries a COPY (node kit/sync.mjs <its repo>), so
@@ -49,7 +49,7 @@ export * from './fresh';
 export * from './avatar';
 export * from './update-guard';
 
-export const kitVersion = '1.15.0';
+export const kitVersion = '1.17.0';
 
 /** Where an ICOR for Life vault keeps its structure. */
 export const SCHEMA_PATH = '_System/schema.json';

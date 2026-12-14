@@ -1,4 +1,4 @@
-/* ICOR kit 1.15.0, copied from icor-for-life-objects/kit by kit/sync.mjs. Do not edit this copy: change kit/ in ICOR Objects, then sync. */
+/* ICOR kit 1.17.0, copied from icor-for-life-objects/kit by kit/sync.mjs. Do not edit this copy: change kit/ in ICOR Objects, then sync. */
 /* ICOR kit: the update guard (kit 1.12.0, 1.12.1, 1.12.2, feedback, 7 Dec 2026: before ICOR for Life 3.0 goes public, every plugin gets an
  * update guard, so the first public release already protects members from later breaking changes).
  *
@@ -1218,3 +1218,39 @@ export function updateGuard(plugin: GuardPlugin, options: GuardOptions): UpdateG
 
 // The quiet line under every guarded plugin's settings header (header() calls the hooks).
 registerHeaderHook((page, pluginId) => { GUARDS.get(pluginId)?.settingsLine(page); });
+
+/** Coordinate reviewed scaffold edits across kit copies in this vault. A sync peer
+ * can still change a file, so compare the full previous value at each write. */
+const vaultWriter = Symbol.for('icor.scaffold.writer');
+export interface VaultPatch { path: string; before: string; after: string }
+export interface PatchIO {
+  read(path: string): Promise<string>;
+  replace(change: VaultPatch): Promise<void>;
+  checkpoint(progress: number): Promise<void>;
+  backup(changes: VaultPatch[]): Promise<void>;
+}
+
+export async function applyVaultPatch(vault: object, changes: VaultPatch[], io: PatchIO): Promise<void> {
+  const lock = vault as { [vaultWriter]?: boolean };
+  if (lock[vaultWriter]) throw new Error('Another ICOR update is running.');
+  const edits = changes.filter((c) => c.before !== c.after);
+  if (!edits.length) return;
+  if (new Set(edits.map((c) => c.path)).size !== edits.length || edits.some((c) => safeVaultPath(c.path) !== c.path)) throw new Error('Invalid update paths.');
+  lock[vaultWriter] = true;
+  try {
+    const check = async (c: VaultPatch, value: string) => {
+      if (await io.read(c.path) !== value) throw new Error(`${c.path} changed. Review it again.`);
+    };
+    for (const c of edits) await check(c, c.before);
+    await io.backup(edits);
+    await io.checkpoint(0);
+    let count = 0;
+    for (const c of edits) {
+      await check(c, c.before);
+      await io.replace(c);
+      await check(c, c.after);
+      await io.checkpoint(++count);
+    }
+    for (const c of edits) await check(c, c.after);
+  } finally { delete lock[vaultWriter]; }
+}

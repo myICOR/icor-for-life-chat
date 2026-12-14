@@ -1,4 +1,4 @@
-/* ICOR kit 1.15.0, copied from icor-for-life-objects/kit by kit/sync.mjs. Do not edit this copy: change kit/ in ICOR Objects, then sync. */
+/* ICOR kit 1.17.0, copied from icor-for-life-objects/kit by kit/sync.mjs. Do not edit this copy: change kit/ in ICOR Objects, then sync. */
 /* The daily page's parts (kit 1.7.0): the rows, groups, menu, toast and skeleton every ICOR plugin draws with in the
  * right sidebar, and the shim that keeps kit 1.5/1.6's `daily.section()` working. Spec: "design - Agenda and Context
  * sidebar" (5 Dec 2026), which replaced the in-pane side of "design - Daily page side section".

@@ -1,4 +1,4 @@
-/* ICOR kit 1.15.0, copied from icor-for-life-objects/kit by kit/sync.mjs. Do not edit this copy: change kit/ in ICOR Objects, then sync. */
+/* ICOR kit 1.17.0, copied from icor-for-life-objects/kit by kit/sync.mjs. Do not edit this copy: change kit/ in ICOR Objects, then sync. */
 /* Context (kit 1.7.0): the right sidebar's tab that follows the tab you work in. Spec: "design - Agenda and Context
  * sidebar" (5 Dec 2026, Linear ICOR-59 / ICOR-71).
  *

@@ -2,6 +2,15 @@
 
 All notable changes to ICOR AI Chat. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.4.0] - 2026-12-14
+
+- Copy an image from a conversation with a right-click or long press.
+- A Team can answer through its lead or let everyone speak. Stop interrupts the current round. Queued corrections can be edited or cancelled independently of the next draft.
+- One request collects the work it handed out. Open the progress line for evidence. Retry a failed report without repeating the work. Decisions stay above the composer until accepted or dismissed.
+- Message context shows the active selection and deferred material. Assigned skills load by path, recent memory survives shortening, and API-key chats keep the vault rules.
+- Desktop chats can look up ICOR records, read a section of a live note and propose a linked capture through the suite. Each capture requires confirmation.
+- Review folder compatibility checks conversation properties and stock guidance locally. An approved update makes a verified backup. The same command offers restoration.
+
 ## [2.3.1] - 2026-12-14
 
 - **Stay where you read.** Scroll up in a chat to read something, and it stays there while answers stream in and other bots' messages, held follow-ups, a goal's next step or cards arrive. Before, every new turn pulled you to the bottom. At the bottom, the chat follows the newest words as before, also while a long history or an answer lays out.

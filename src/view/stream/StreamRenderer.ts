@@ -1,3 +1,4 @@
+import type { BotPost, Exchange } from '../../bots/post';
 /* The message stream: append-mostly DOM, one renderer per transcript.
  *
  * Every event either appends a node or mutates the one node it names, which is
@@ -24,7 +25,8 @@ import type { BoundAction } from '../actions';
 import { fallbackPurpose, isDocumentedNothingFound } from '../../provider/tooling';
 import type { ApprovalChoice, QuestionAnswer } from '../../provider/types';
 import { isAnswered, joinChoices } from '../../provider/questions';
-import { Lightbox } from './Lightbox';
+import { Lightbox, type LightboxImage } from './Lightbox';
+import { imageSourceOf, wireImageMenu } from './imageMenu';
 import { hiddenPathOptions, renderHiddenEmbeds } from '../hiddenEmbeds';
 import { hiddenVaultPath } from '../../model/hiddenEmbeds';
 import { neutraliseUntrustedMarkdown, stripRemoteMedia } from '../../safety/untrusted';
@@ -253,7 +255,7 @@ export interface StreamCallbacks {
   partyFace?: (wrap: HTMLElement, bot: string, size: number) => StreamFace | null;
   exchange?: (id: string) => { state: 'waiting' | 'answered' | 'failed' | 'open' | 'done'; answer: string | null } | null;
   /** The person settles a card from a bot-to-bot thread (2.1.0): got it, or a thread's limit go on / stop. */
-  onSettleCard?: (cardId: string, choice: 'ok' | 'go-on' | 'stop' | 'answer', answer?: string) => void;
+  onSettleCard?: (cardId: string, choice: 'ok' | 'go-on' | 'stop' | 'answer', answer?: string) => Promise<void> | void;
   onOpenTalk?: (other: Party, exchangeId: string | null, from: HTMLElement) => void;
   /** Retry on a failed side thread (1.8.0-test.25): send the message again. Absent: no Retry. */
   onRetryExchange?: (exchangeId: string) => boolean;
@@ -372,6 +374,7 @@ export class StreamRenderer {
   private held: Array<{ el: HTMLElement; run: () => void }> = [];
   private pressIn: Node | null = null;
   private unlisten: (() => void) | null = null;
+  private unwireImageMenu: (() => void) | null = null;
 
   /** Whether the person is selecting in this element: words selected that touch it, or the mouse pressed inside it. */
   selectionIn(el: HTMLElement): boolean {
@@ -405,7 +408,22 @@ export class StreamRenderer {
   ) {
     // Any element in the right document will do; the Lightbox mounts on that
     // document's body so a popout window gets its own overlay.
-    this.lightbox = new Lightbox(this.column);
+    /* A right click (a long press on a phone) on a picture opens its menu,
+       full size too (2.3.2, ICOR-87): Copy image above all. */
+    this.lightbox = new Lightbox(this.column, (overlay, img, current) =>
+      wireImageMenu(overlay, this.app, (target) => {
+        const image = current();
+        if (target !== img || !image || image.video) return null;
+        return { source: { path: image.path ?? null, src: image.src }, sourcePath: this.sourcePath };
+      }),
+    );
+    this.unwireImageMenu = wireImageMenu(this.column, this.app, (target) => {
+      // By its tag, not instanceof: in a popout window the picture belongs to that window's realm.
+      const el = target as Element | null;
+      const img = typeof el?.matches === 'function' && el.matches('img.aic-zoomable') ? (el as HTMLImageElement) : null;
+      if (!img || !this.column.contains(img) || img.closest('a')) return null;
+      return { source: imageSourceOf(this.app, img, this.sourcePath), sourcePath: this.sourcePath };
+    });
     const doc = this.column.ownerDocument;
     const onPress = (ev: PointerEvent): void => { this.pressIn = ev.target instanceof Node ? ev.target : null; };
     const onLetGo = (): void => { this.pressIn = null; this.releaseHeld(); };
@@ -442,7 +460,8 @@ export class StreamRenderer {
       if (!img || !this.column.contains(img)) return false;
       const all = Array.from(this.column.querySelectorAll<HTMLImageElement>('img.aic-zoomable'));
       const from = img.closest<HTMLElement>('.aic-user-image') ?? img;
-      this.lightbox.open({ src: img.currentSrc || img.src, alt: img.alt }, { from, index: all.indexOf(img), all: all.map((i) => ({ src: i.currentSrc || i.src, alt: i.alt })) });
+      const entry = (i: HTMLImageElement): LightboxImage => ({ src: i.currentSrc || i.src, alt: i.alt, path: imageSourceOf(this.app, i, this.sourcePath).path });
+      this.lightbox.open(entry(img), { from, index: all.indexOf(img), all: all.map(entry) });
       return true;
     };
     this.column.addEventListener('click', (ev: MouseEvent) => {
@@ -987,6 +1006,12 @@ export class StreamRenderer {
       return;
     }
     const fromBot = this.callbacks.party ? parseDelivered(text) : null;
+    if (fromBot?.id.startsWith('summary-')) {
+      this.sealActivity('done', null);
+      this.endThread('answered');
+      this.clearEmptyState();
+      return;
+    }
     if (fromBot) {
       this.appendDelivered(fromBot, key, this.wellQueued);
       return;
@@ -3688,6 +3713,47 @@ export class StreamRenderer {
   }
 
   /** The cards on screen, by id. */
+  private readonly jobRows = new Map<string, HTMLDetailsElement>();
+  private dockIndex = 0;
+
+  paintJobs(post: BotPost, exchanges: Exchange[]): void {
+    const batches = new Map<string, Exchange[]>();
+    for (const e of exchanges) if (e.batch) {
+      const jobs = batches.get(e.batch) ?? [];
+      jobs.push(e);
+      batches.set(e.batch, jobs);
+    }
+    const latest = [...batches.keys()].pop();
+    for (const [id, row] of this.jobRows) {
+      if (batches.has(id)) continue;
+      row.remove();
+      this.jobRows.delete(id);
+    }
+    for (const [id, jobs] of batches) {
+      if (!this.jobRows.has(id) && jobs[0]?.report === 'sent' && id !== latest) continue;
+      const row = this.jobRows.get(id) ?? this.column.createEl('details', { cls: 'aic-results' });
+      this.jobRows.set(id, row);
+      const stamp = jobs.map((e) => [e.id, e.state, e.answeredAt, e.report, e.result?.length].join(':')).join('|');
+      if (row.dataset.revision === stamp && row.isConnected) continue;
+      row.dataset.revision = stamp;
+      if (!row.isConnected) this.column.append(row);
+      const was = row.open;
+      const done = jobs.filter((e) => e.state === 'done' || e.state === 'answered').length;
+      const status = jobs[0]?.report;
+      const summary = `${done} of ${jobs.length} complete${status === 'retry' ? ' · Report waiting for delivery' : status === 'sent' && jobs.some((e) => e.answeredAt && e.answeredAt > e.at + 900000) ? ' · Updated' : ''}`;
+      row.empty();
+      row.createEl('summary', { text: summary, attr: { 'aria-label': summary + '. Show exchanges' } });
+      if (status === 'retry') row.createEl('button', { text: 'Retry report' }).onclick = () => { void post.flush(id, true, true); };
+      for (const e of jobs) {
+        row.createDiv({ text: `${post.nameOf(e.to)} · ${e.state}` });
+        row.createDiv({ text: e.request });
+        row.createDiv({ text: e.result ?? e.answer ?? '' });
+        if (e.state === 'failed') row.createEl('button', { text: 'Retry job' }).onclick = () => { void post.retry(e); };
+      }
+      row.open = was;
+    }
+  }
+
   private readonly cardEls = new Map<string, HTMLElement>();
 
   /**
@@ -3695,7 +3761,7 @@ export class StreamRenderer {
    * says, the way to the whole exchange, and how to settle it. Drawn once per card; `cards` is every unsettled one.
    */
   paintCards(cards: ReadonlyArray<{
-    id: string; kind: CardKind; from: Party; text: string; title: string; other: Party;
+    draft?: string; id: string; kind: CardKind; from: Party; text: string; title: string; other: Party;
     /** 2.1.3: what the card is in one word, whether it asks, the answers offered, who asked and who passed it on. */
     kindWord?: string; question?: boolean; options?: string[]; fromName?: string; also?: string[];
     /** 2.3.1: made before this chat was opened, so not news for its jump button. */
@@ -3734,7 +3800,7 @@ export class StreamRenderer {
       setIcon(icon, c.kind === 'finished' ? 'check' : c.kind === 'failed' ? 'circle-alert' : c.kind === 'budget' ? 'pause' : c.kind === 'stale' ? 'moon' : c.kind === 'overtime' ? 'timer' : c.question ? 'message-circle-question' : 'info');
       icon.setAttr('aria-label', iconWords[c.kind]);
       setTooltip(icon, iconWords[c.kind]);
-      kindRow.createSpan({ cls: 'aic-kicker aic-pcard__kindword', text: (c.kindWord ?? 'Note').toUpperCase() });
+      kindRow.createSpan({ cls: 'aic-kicker aic-pcard__kindword', text: c.kindWord ?? 'Note' });
       kindRow.createSpan({ cls: 'aic-pcard__kindsub', text: c.question ? 'Answer it here; it goes to the bot that asked.' : c.kind === 'budget' ? 'Choose below.' : 'For you to know.' });
       const head = el.createDiv({ cls: 'aic-pcard__head' });
       const face = head.createSpan({ cls: 'aic-pcard__face' });
@@ -3757,7 +3823,10 @@ export class StreamRenderer {
         const send = (words: string): void => {
           if (!words.trim()) return;
           for (const b of Array.from(answer.querySelectorAll('button, input'))) (b as HTMLButtonElement).disabled = true;
-          settle(c.id, 'answer', words.trim());
+          input.value = words.trim();
+          void Promise.resolve(settle(c.id, 'answer', words.trim())).finally(() => {
+            for (const b of Array.from(answer.querySelectorAll('button, input'))) (b as HTMLButtonElement).disabled = false;
+          });
         };
         if (c.options?.length) {
           const opts = answer.createDiv({ cls: 'aic-pcard__options' });
@@ -3771,7 +3840,8 @@ export class StreamRenderer {
         }
         const reply = answer.createDiv({ cls: 'aic-pcard__reply' });
         const input = reply.createEl('input', { cls: 'aic-pcard__input', type: 'text' });
-        input.placeholder = c.options?.length ? 'Or answer in your own words…' : `Answer ${who}…`;
+        input.value = c.draft ?? '';
+        input.placeholder = c.options?.length ? 'Your answer…' : `Answer ${who}…`;
         input.setAttr('aria-label', `Your answer to ${who}`);
         const go = reply.createEl('button', { cls: 'ik-btn ik-btn--sm', type: 'button', text: 'Send' });
         setTooltip(go, `Send your answer to ${who} (Enter)`);
@@ -3784,6 +3854,7 @@ export class StreamRenderer {
       }
       const foot = el.createDiv({ cls: 'aic-pcard__foot' });
       const open = foot.createEl('button', { cls: 'aic-pcard__link', type: 'button', text: 'Open the exchange' });
+      open.hidden = !this.callbacks.onOpenTalk;
       setTooltip(open, 'Show the whole conversation between the bots');
       open.addEventListener('click', () => this.callbacks.onOpenTalk?.(c.other, null, open));
       if (settle) {
@@ -3791,20 +3862,50 @@ export class StreamRenderer {
         if (c.kind === 'budget') {
           const stop = acts.createEl('button', { cls: 'ik-btn ik-btn--sm', type: 'button', text: 'Stop here' });
           setTooltip(stop, 'Hold this thread; the held message is not sent');
-          stop.addEventListener('click', () => settle(c.id, 'stop'));
+          stop.addEventListener('click', () => void settle(c.id, 'stop'));
           const go = acts.createEl('button', { cls: 'ik-btn ik-btn--sm', type: 'button', text: 'Keep going' });
           setTooltip(go, `Send the held message; the bots may exchange ${THREAD_BUDGET} more`);
-          go.addEventListener('click', () => settle(c.id, 'go-on'));
+          go.addEventListener('click', () => void settle(c.id, 'go-on'));
         } else {
           const ok = acts.createEl('button', { cls: c.question ? 'aic-pcard__link' : 'ik-btn ik-btn--sm', type: 'button', text: c.question ? 'Dismiss' : 'Got it' });
           setTooltip(ok, c.question ? 'Remove the card without answering' : 'Seen: remove the card');
-          ok.addEventListener('click', () => settle(c.id, 'ok'));
+          ok.addEventListener('click', () => void settle(c.id, 'ok'));
         }
       }
       this.cardEls.set(c.id, el);
       this.keepWorkingLast();
-      if (this.callbacks.following?.() !== false) el.scrollIntoView({ block: 'nearest' });
+      if (!c.question && this.callbacks.following?.() !== false) el.scrollIntoView({ block: 'nearest' });
     }
+    const dock = this.column.closest('.aic-root')?.querySelector<HTMLElement>('.aic-dock');
+    if (!dock) return;
+    const pending = cards.filter((c) => c.question || c.kind === 'budget');
+    const holder = dock.querySelector<HTMLElement>('.aic-decisions') ?? dock.createDiv({ cls: 'aic-decisions' });
+    dock.prepend(holder);
+    const nav = holder.querySelector<HTMLElement>('.aic-decisions-nav') ?? holder.createDiv({ cls: 'aic-decisions-nav' });
+    const display = (): void => {
+      this.dockIndex = Math.max(0, Math.min(this.dockIndex, pending.length - 1));
+      holder.hidden = !pending.length;
+      dock.closest('.aic-root')?.toggleClass('has-decisions', pending.length > 0);
+      nav.hidden = pending.length < 2;
+      nav.empty();
+      nav.createSpan({ text: `Decision ${this.dockIndex + 1} of ${pending.length}`, attr: { 'aria-live': 'polite' } });
+      for (const [delta, label] of [[-1, 'Previous'], [1, 'Next']] as const) {
+        const button = nav.createEl('button', { text: label, attr: { 'aria-label': label + ' decision' } });
+        button.onclick = () => {
+          this.dockIndex = (this.dockIndex + delta + pending.length) % pending.length;
+          display();
+          nav.querySelectorAll('button')[delta === 1 ? 1 : 0]?.focus();
+        };
+      }
+      pending.forEach((c, i) => {
+        const el = this.cardEls.get(c.id);
+        if (!el) return;
+        if (el.parentElement !== holder) holder.append(el);
+        el.hidden = i !== this.dockIndex;
+        el.setAttr('aria-label', c.title);
+      });
+    };
+    display();
   }
 
   /** "Also asked by Channela": the bots that passed the same question on. */
@@ -3842,6 +3943,8 @@ export class StreamRenderer {
     this.quoteBar?.destroy();
     this.unlisten?.();
     this.unlisten = null;
+    this.unwireImageMenu?.();
+    this.unwireImageMenu = null;
     this.held = [];
     this.quoteBar = null;
     for (const f of this.b2bFaces) f.destroy();

@@ -1,6 +1,9 @@
-/* ICOR kit 1.15.0, copied from icor-for-life-objects/kit by kit/sync.mjs. Do not edit this copy: change kit/ in ICOR Objects, then sync. */
-/* The schema the ICOR kit falls back on when a vault has none: _System/schema.json of ICOR for Life 3.0, made by
- * node kit/sync.mjs --schema-from <schema.json>. Data only; read it through defaultSchema(). */
+/* ICOR kit 1.17.0, copied from icor-for-life-objects/kit by kit/sync.mjs. Do not edit this copy: change kit/ in ICOR Objects, then sync. */
+/* The schema the ICOR kit falls back on when a vault has none: _System/schema.json of the ICOR for Life scaffold,
+ * copied in kit/scaffold-schema.json. Made by node kit/tools/schema-from-scaffold.mjs <schema.json>; never edit it by
+ * hand. What the kit keeps on purpose beside the scaffold's schema (KIT_KEEPS):
+ *   planner-item.done_here: ICOR Planner 1.14.0 writes it beside done_local when a tick says done (kit 1.4.1)
+ * Data only; read it through defaultSchema(). */
 export const DEFAULT_SCHEMA: unknown = {
   "$comment": "The structure of an ICOR for Life folder: every type of note, where it lives, its fields, the values a field allows and which types its links point to. Plugins, scripts, skills and any AI read this one file. Change the structure here first. Colours: a type's `color` names a key of `palette`; a folder wears its stage's colour, and a type's own folder (its `folder`) wears its type's colour. A type's `labels` gives the words shown for a field's values (a project's `status: active` reads Started); `optional_when` names a required field a note may leave empty while another field has one of the listed values (a draft project may have no goal yet). A type's `quick` lists the fields shown while writing, two or three at most: the properties ICOR Objects offers on an object made inline in a note, the rest stay in the Properties panel. `shared` names the fields any type may carry without listing them: `from` links to the note an object was made in (a line of a daily note turned into an object), written by ICOR Objects, never required. A person's or company's `image` links to a picture in 10 Files/Images (their photo, a logo): ICOR Objects and the other plugins show it as the note's avatar wherever its type's icon would be (round for a person, a rounded square for a company); without one they show the type's icon.",
   "schema": 1,
@@ -27,7 +30,7 @@ export const DEFAULT_SCHEMA: unknown = {
     "11 Databases": "Objects.base (every object, a view per type), and data too large or row-shaped for notes; no notes"
   },
   "files": {
-    "$comment": "Where a file goes inside 10 Files, by its extension. An AI, the guard (_System/Tools/guard-paths.py) and the ICOR Objects plugin all follow this map; a file whose extension is not here goes to 00 Inbox.",
+    "$comment": "Where a file goes inside 10 Files, by its extension. An AI, the guard (_System/Tools/guard-paths.py) and the ICOR Objects plugin all follow this map; a file whose extension is not here goes to 00 Inbox. A kind with `notes` may hold notes too, and one with `any_file` takes any file inside it (an artifact's folder: its note, its .html page and what the page uses) without claiming an extension elsewhere: an .html report may still sit in Documents.",
     "Images": {
       "what": "pictures, screenshots, photos, drawings",
       "extensions": [
@@ -92,6 +95,12 @@ export const DEFAULT_SCHEMA: unknown = {
         "txt",
         "csv"
       ]
+    },
+    "Artifacts": {
+      "what": "the pages your AI built that you keep (evergreen artifacts): one folder each, <Title>/, with its note <Title>.md, its page <Title>.html and any file the page uses",
+      "extensions": [],
+      "notes": true,
+      "any_file": true
     }
   },
   "stages": {
@@ -351,8 +360,8 @@ export const DEFAULT_SCHEMA: unknown = {
     },
     "artifact": {
       "label": "Artifact",
-      "description": "A page a bot made on request: a dashboard, a small website, a mockup, an explainer or a chart. One self-contained page (CSS and JavaScript inline, nothing from the web) in a folder with its note; the note says what it is for and links to what it serves. It opens in the system browser. Only the pieces worth keeping are filed here; a throwaway mockup stays in the Workbench.",
-      "folder": "04 Notes/Artifacts",
+      "description": "A page an AI built on request: a dashboard, a mini app, a small website, a mockup, an explainer or a chart. Always files in this folder, opened in Obsidian; never a claude.ai artifact, a ChatGPT canvas or a file outside the folder. While it is work in progress it stays in its Workbench folder, 08 Workbench/<YYYY-MM-DD> <Title>/ (`made_in`): its note, <Title>.md, says what it is for and links to what it serves, and `entry` names the page beside it: <Title>.html, one self-contained page (CSS, JavaScript and data inline, nothing from the web) that ICOR Interface opens in a sandboxed tab, or the note itself for a Markdown dashboard (Bases embeds, links, tables). An artifact is a file, not a note: when the person says it is evergreen, the note and its page move here unchanged, to 10 Files/Artifacts/<Title>/ (file-artifact.py), and the work folder moves to Done; a mockup looked at once stays in the Workbench.",
+      "folder": "10 Files/Artifacts",
       "template": "artifact.md",
       "icon": "app-window",
       "color": "control",
@@ -377,6 +386,7 @@ export const DEFAULT_SCHEMA: unknown = {
       "values": {
         "artifact_type": [
           "dashboard",
+          "app",
           "website",
           "mockup",
           "explainer",
@@ -407,7 +417,8 @@ export const DEFAULT_SCHEMA: unknown = {
           "many": true
         }
       },
-      "path": "<Title>/<Title>.md"
+      "path": "<Title>/<Title>.md",
+      "made_in": "08 Workbench"
     },
     "handwriting": {
       "label": "Handwritten note",
@@ -655,6 +666,10 @@ export const DEFAULT_SCHEMA: unknown = {
         },
         "key_element": {
           "to": "key-element",
+          "many": false
+        },
+        "source": {
+          "to": "source",
           "many": false
         }
       },
@@ -1309,7 +1324,7 @@ export const DEFAULT_SCHEMA: unknown = {
     },
     "conversation": {
       "label": "Conversation",
-      "description": "One conversation with the AI: a bot's day (one note a day, linked to the bot) or a saved chat. The bot, the notes it was asked about and the notes it worked on are links. Written by ICOR Agents as the conversation goes.",
+      "description": "One conversation with the AI: a bot's day (one note a day, linked to the bot) or a saved chat. The bot, the notes it was asked about and the notes it worked on are links. Written by ICOR Agents as the conversation goes. A nested session of a bot has its name in `session` and the conversation it was started from in `parent`; a group session has its bots in `bots`.",
       "folder": "09 AI/Conversations",
       "template": null,
       "icon": "messages-square",
@@ -1324,13 +1339,24 @@ export const DEFAULT_SCHEMA: unknown = {
         "bot",
         "provider",
         "source",
-        "session_ids"
+        "session_ids",
+        "session",
+        "parent",
+        "bots"
       ],
       "values": {},
       "links": {
         "bot": {
           "to": "bot",
           "many": false
+        },
+        "parent": {
+          "to": "conversation",
+          "many": false
+        },
+        "bots": {
+          "to": "bot",
+          "many": true
         }
       },
       "path": "YYYY/MM/YYYY-MM-DD <name>.md"

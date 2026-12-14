@@ -16,7 +16,7 @@ import { parsePickup, pickupLine } from '../connectors/pickup';
 import { linearHeadline, parseLinear } from '../linear/inbox';
 import type { Bot } from './format';
 import type { NestedSession } from './sessions';
-import { readPledges } from './promises';
+import { readPledges, PLEDGE_CAP } from './promises';
 import type { Pledge } from './promises';
 
 /** One side of an exchange: a bot's main chat (`session` null) or one of its nested sessions. */
@@ -49,6 +49,9 @@ export interface Exchange {
   re?: string | null;
   /** On a thread's first message: how many messages the thread may carry before the person is asked (2.1.0). */
   allow?: number;
+  batch?: string;
+  report?: 'sending' | 'sent' | 'retry';
+  result?: string;
 }
 
 /** A card in the chat the person works in (2.1.0): something from a bot-to-bot thread that needs them or that they
@@ -67,6 +70,8 @@ export interface PersonCard {
   text: string;
   at: number;
   settled: boolean;
+  requestId?: string;
+  draft?: string;
   /** Other bots that passed the same question on (2.1.3): one question, one card. */
   alsoFrom?: Party[];
   /** A message held back by the thread's limit (`budget`): sent when the person lets them go on. */
@@ -113,6 +118,9 @@ export function readExchanges(raw: unknown): ExchangeStore {
       id: r.id, from, to, request: r.request,
       answer: typeof r.answer === 'string' ? r.answer : null,
       state,
+      ...(typeof r.batch === 'string' ? { batch: r.batch } : {}),
+      ...(typeof r.result === 'string' ? { result: r.result } : {}),
+      ...(r.report === 'sending' || r.report === 'sent' || r.report === 'retry' ? { report: r.report } : {}),
       at: typeof r.at === 'number' ? r.at : 0,
       answeredAt: typeof r.answeredAt === 'number' ? r.answeredAt : null,
       kind,
@@ -139,13 +147,36 @@ export function readExchanges(raw: unknown): ExchangeStore {
       ...(also.length ? { alsoFrom: also } : {}),
       at: typeof r.at === 'number' ? r.at : 0,
       settled: r.settled === true,
+      ...(typeof r.requestId === 'string' ? { requestId: r.requestId } : {}),
+      ...(typeof r.draft === 'string' ? { draft: r.draft } : {}),
       held: h && hFrom && hTo && typeof h.text === 'string'
         ? { from: hFrom, to: hTo, text: h.text, kind: h.kind === 'handover' || h.kind === 'done' ? h.kind : 'ask', re: typeof h.re === 'string' ? h.re : null }
         : null,
     });
   }
   const pledges = readPledges(raw && typeof raw === 'object' ? (raw as { pledges?: unknown }).pledges : null);
-  return { exchanges: out.slice(-EXCHANGE_CAP), cards: cards.slice(-CARD_CAP), pledges };
+  return compactRecord({ exchanges: out, cards, pledges });
+}
+
+/** History limits apply only to closed work. Keep the whole thread and batch of any live request. */
+export function compactRecord(store: ExchangeStore): ExchangeStore {
+  const recent = <T>(list: T[], cap: number, live: (x: T) => boolean) => {
+    const keep = new Set(list.filter((x) => !live(x)).slice(-cap));
+    return list.filter((x) => live(x) || keep.has(x));
+  };
+  const cards = recent(store.cards ?? [], CARD_CAP, (x) => !x.settled);
+  const pledges = recent(store.pledges ?? [], PLEDGE_CAP, (x) => x.state === 'open');
+  const threads = new Set(cards.filter((x) => !x.settled).map((x) => x.thread));
+  const jobs = new Set(pledges.filter((x) => x.state === 'open').map((x) => x.exchange));
+  const batches = new Set<string>();
+  for (const e of store.exchanges) {
+    if (jobs.has(e.id) || e.state === 'open' || e.state === 'waiting' || (e.batch && e.report !== 'sent')) {
+      threads.add(e.thread ?? e.id);
+      if (e.batch) batches.add(e.batch);
+    }
+  }
+  const exchanges = recent(store.exchanges, EXCHANGE_CAP, (e) => threads.has(e.thread ?? e.id) || !!(e.batch && batches.has(e.batch)));
+  return { cards, exchanges, pledges };
 }
 
 /** How many cards the record keeps (the newest). */
@@ -423,6 +454,7 @@ export function deliveredNote(m: DeliveredMessage, where: string): string {
   const kind = m.kind ?? 'ask';
   const forYou = 'If something in it needs the person (a decision or question only they can answer, a blocker, a change to anything live, a finished result), put it on a line of its own that starts with "For you:": the person sees that line as a card in the chat they work in; the rest stays between the bots.';
   const reach = `bot "${m.from.bot}"${m.from.session ? `, session "${m.from.session}"` : ''}`;
+  if (m.id.startsWith('summary-')) return 'These are the results of one request. Answer the person once in the main conversation. Never repeat a decision already on a card. Do not start another exchange automatically.';
   switch (kind) {
     case 'nudge':
       return 'This is a reminder from ICOR Agents, not a message from a bot: nothing goes back by itself. Act on it now.';

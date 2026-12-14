@@ -1,3 +1,5 @@
+import { lookup, capture, excerpt } from './icor';
+import type { RangeRead } from './icor';
 /* WHAT A BOT SEES AND DOES IN OBSIDIAN ITSELF. Claude Code runs beside
  * Obsidian, not in it: it reads and writes the vault's files, but it could not
  * tell which note the person has in front of them, nor put one there. Feedback,
@@ -430,6 +432,7 @@ function windowLines(layout: Layout, front: TabInfo | null): string[] {
 }
 
 export interface BridgeOptions {
+  pending?: () => unknown;
   /** The chat the tools are called from, so a note opens beside it and never on top of it. */
   chatLeaf?: () => WorkspaceLeaf | null;
   /** The system browser, for a web page when no view in Obsidian shows .html (2.0.10); without it such a page does not open. */
@@ -462,6 +465,8 @@ export function obsidianBridge(app: App, options: BridgeOptions = {}): ObsidianB
   };
 
   return {
+    lookup: (input) => lookup(app, input, options.pending),
+    capture: (input) => capture(app, input),
     async onScreen(): Promise<string> {
       const layout = layoutOf(app);
       const front = frontTab(layout);
@@ -498,7 +503,7 @@ export function obsidianBridge(app: App, options: BridgeOptions = {}): ObsidianB
       return pageText(file, await openPage(app, chatLeaf(), file, { newTab, browser: options.pageBrowser ?? null }));
     },
 
-    async readOpen(path?: string): Promise<string> {
+    async readOpen(path?: string, range?: RangeRead): Promise<string> {
       let file: TFile | null = null;
       let t: TabInfo | null = null;
       if (path) {
@@ -517,9 +522,9 @@ export function obsidianBridge(app: App, options: BridgeOptions = {}): ObsidianB
       if (leaf?.view instanceof MarkdownView) {
         const text = leaf.view.editor.getValue();
         const saved = await app.vault.cachedRead(file).catch(() => text);
-        return `${file.path}, as in the editor${where}${saved === text ? '' : ' (with edits not saved yet)'}:\n\n${clip(text, 60_000)}`;
+        return `${file.path}, as in the editor${where}${saved === text ? '' : ' (with edits not saved yet)'}:\n\n${excerpt(text, range)}`;
       }
-      if (file.extension === 'md' || file.extension === 'canvas' || file.extension === 'base') return `${file.path} (${leaf ? 'open, read' : 'not open'}, from disk):\n\n${clip(await app.vault.cachedRead(file), 60_000)}`;
+      if (file.extension === 'md' || file.extension === 'canvas' || file.extension === 'base') return `${file.path} (${leaf ? 'open, read' : 'not open'}, from disk):\n\n${excerpt(await app.vault.cachedRead(file), range)}`;
       return `${file.path} is a ${file.extension} file; open it to see it, or read it from disk.`;
     },
 

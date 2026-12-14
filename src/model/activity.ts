@@ -116,6 +116,11 @@ export function activitySentence(rows: readonly ActivityRow[]): string {
 
 /** The sentence and how many clauses it has: one clause already says the count, so the group heading leaves its own out (1.8.0-test.7: "5 other calls · 8.3 s 5 calls"). */
 export function activitySummary(rows: readonly ActivityRow[]): { sentence: string; clauses: number } {
+  const reads = rows.map((r) => r.name.replace(/^mcp__obsidian__|^obsidian[._]/, ''));
+  if (reads.length && reads.every((s) => ['read_open', 'on_screen', 'links', 'icor_lookup'].includes(s))) {
+    const what = reads.includes('icor_lookup') ? 'ICOR records' : 'the open note';
+    return { sentence: `Checked ${what}${reads.includes('links') ? ' and its links' : ''}`, clauses: 1 };
+  }
   const c = activityCounts(rows);
   const parts: string[] = [];
   if (c.read > 0) parts.push(`read ${plural(c.read, c.readNotes ? 'note' : 'file', c.readNotes ? 'notes' : 'files')}`);

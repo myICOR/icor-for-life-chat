@@ -1,19 +1,10 @@
-/* A GROUP SESSION: SEVERAL BOTS IN ONE CONVERSATION (1.8.0-test.3).
- *
- * Feedback, 3 Dec 2026 (09 AI/Decisions.md): group sessions are a group, not a
- * merge. Each bot answers from its own note, memory, skills and model, in a
- * session of its own for this group; one leads and answers first; every answer
- * carries its bot's face and name; nothing is merged. Everything said in the
- * group is shared with every bot in it, and the group says so at the top, with
- * who is listening.
- *
- * A message goes to the bots one after the other, the lead first, each with
- * what was said in the group so far and what the others have just answered.
- * Each answer is drawn as its bot's card and kept in the group's note,
- * `<date> Group · <group> conversation.md`. */
-
-import type { ApprovalChoice, PendingApproval } from '../provider/types';
-import { runGroupMember } from '../bots/groupRunner';
+import { Outbox } from './composer/outbox';
+import type { Waiting } from './composer/outbox';
+import type { TeamApproval } from '../bots/groupRunner';
+import { teamParty } from '../bots/tree';
+import { sameParty, cardKindWord, cardAsk, personCardTitle } from '../bots/botMessages';
+import type { ApprovalChoice } from '../provider/types';
+import { inRoom, runGroupMember } from '../bots/groupRunner';
 import { ItemView, Notice, setIcon } from 'obsidian';
 import type { WorkspaceLeaf } from 'obsidian';
 import { INK_PLUGIN_ATTR, INK_PLUGIN_NAME, VIEW_TYPE_GROUP } from '../constants';
@@ -31,20 +22,20 @@ const hhmm = (ms: number): string => new Date(ms).toLocaleTimeString([], { hour:
 const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 /** What a member receives: the group, who is in it, what was said so far, and what the others answered just now. */
-export function groupMessage(input: { group: string; members: readonly string[]; you: string; text: string; earlier: ReadonlyArray<{ who: string; text: string }>; justNow: ReadonlyArray<{ who: string; text: string }>; lead: boolean }): string {
+export function groupMessage(input: { group: string; members: readonly string[]; you: string; text: string; earlier: ReadonlyArray<{ who: string; text: string }>; justNow: ReadonlyArray<{ who: string; text: string }>; lead: boolean; summary?: boolean }): string {
   const lines = [`↪ In the Agent Team "${input.group}" (with ${input.members.join(', ')}). The person wrote: ${input.text.trim()}`];
-  const earlier = input.earlier.slice(-10);
+  const earlier = input.earlier.slice(-4);
   if (earlier.length) {
     lines.push('', 'Earlier in the team:');
-    for (const t of earlier) lines.push(`- ${t.who}: ${clip(t.text.replace(/\s+/g, ' ').trim(), 500)}`);
+    for (const t of earlier) lines.push(`- ${t.who}: ${clip(t.text.replace(/\s+/g, ' ').trim(), 280)}`);
   }
   if (input.justNow.length) {
     lines.push('', 'Just now, before you:');
-    for (const t of input.justNow) lines.push(`- ${t.who}: ${clip(t.text.replace(/\s+/g, ' ').trim(), 1200)}`);
+    for (const t of input.justNow) lines.push(`- ${t.who}: ${clip(t.text.replace(/\s+/g, ' ').trim(), 400)}`);
   }
   lines.push(
     '',
-    input.lead
+    input.summary ? 'Speak for the team. Give one short answer with sources. Delegate only when needed. Never invent a member’s view.' : input.lead
       ? `You lead this Agent Team, ${input.you}: answer first, from your own field, briefly. The others answer after you.`
       : `Answer as ${input.you}, from your own field, briefly; add what the others have not said, or say in one line that you have nothing to add.`,
     'Everything you say here is read by every bot in the team.',
@@ -58,6 +49,22 @@ export class GroupView extends ItemView {
   private composer: Composer | null = null;
   private said: Array<{ who: string; text: string }> = [];
   private busy = false;
+  private everyone = false;
+  private active: AbortController | null = null;
+  private question: TeamApproval | null = null;
+  private queue: Array<{ cancel: (preserve?: boolean) => void; run: () => void }> = [];
+
+  private paintCards(): void {
+    if (!this.stream || !this.group) return;
+    const self = teamParty(this.group.id);
+    const post = this.plugin.post;
+    this.stream.paintCards(this.plugin.bots.cardsFor(self).map((c) => {
+      const ask = cardAsk(c.text);
+      return { ...c, other: c.from, title: personCardTitle(c.kind, post.nameOf(c.from)), kindWord: cardKindWord(c.kind, c.text),
+        question: c.kind === 'for-you' && ask.question, options: ask.options, fromName: post.nameOf(c.from), text: ask.question ? ask.text : c.text };
+    }));
+    this.stream.paintJobs(post, this.plugin.bots.exchangeData.exchanges.filter((e) => sameParty(e.from, self)));
+  }
   private faces: BotFace[] = [];
 
   constructor(leaf: WorkspaceLeaf, private readonly plugin: IcorChatPlugin) {
@@ -88,6 +95,7 @@ export class GroupView extends ItemView {
   }
 
   override async onOpen(): Promise<void> {
+    this.registerEvent(this.plugin.bots.on('exchange', () => this.paintCards()));
     this.paint();
   }
 
@@ -96,6 +104,8 @@ export class GroupView extends ItemView {
   }
 
   private clear(): void {
+    this.active?.abort();
+    for (const q of this.queue.splice(0)) q.cancel(true);
     for (const f of [...this.faces, ...this.headFaces]) f.destroy();
     this.faces = [];
     this.headFaces = [];
@@ -135,18 +145,30 @@ export class GroupView extends ItemView {
 
     const scroller = root.createDiv({ cls: 'aic-stream' });
     const column = scroller.createDiv({ cls: 'aic-column' });
-    this.stream = new StreamRenderer(this.app, this, column, '', { onApproval: () => undefined, renderHost: this.plugin.renderHostFor() });
-    if (!this.said.length) this.stream.note(`${members.find((b) => b.id === group.lead)?.name ?? 'The lead'} answers first, then the others, each from its own notes and memory.`);
+    this.stream = new StreamRenderer(this.app, this, column, '', { onApproval: () => undefined,
+      onQuestion: (id, value) => { if (this.question?.toolUseId === id) { this.question.answer?.(value); this.question = null; } },
+      onSettleCard: (id, choice, answer) => this.plugin.post.settle(id, choice, answer),
+      renderHost: this.plugin.renderHostFor() });
+    if (!this.said.length) this.stream.note(`${members.find((b) => b.id === group.lead)?.name ?? 'The lead'} speaks for the team. Choose Hear everyone for individual replies.`);
     const dock = root.createDiv({ cls: 'aic-dock' });
     this.composer = new Composer(dock, { streaming: false, mode: 'default', model: '', effort: 'medium', hideRuntimeControls: true }, {
-      onSubmit: (text) => void this.send(text),
-      onStop: () => undefined,
+      canSubmit: (text, files, quotes) => {
+        if (files.length || quotes.length) { new Notice('Teams accept text and note links. Your draft is still here.'); return false; }
+        if (!this.group || !this.plugin.bots.byId(this.group.lead)) { new Notice('Choose a team lead before sending.'); return false; }
+        return !!text.trim() && !!this.stream;
+      },
+      onSubmit: (text) => { void this.send(text).catch((err: Error) => new Notice(err.message)); },
+      onStop: () => this.active?.abort(),
       onModeChange: () => undefined,
       onModelChange: () => undefined,
       onEffortChange: () => undefined,
       onNotice: (message) => new Notice(message),
     });
     this.composer.setPlaceholder(`Write to ${members.map((b) => b.name).join(' and ')}…`);
+    this.paintCards();
+    for (const entry of new Outbox<{ everyone: boolean }>(this.app, 'team:' + group.id).read()) {
+      void this.send(entry.text, entry.payload.everyone, false, entry).catch((e: Error) => new Notice(e.message));
+    }
     if (!this.said.length) void this.replayTalk(group);
   }
 
@@ -166,6 +188,10 @@ export class GroupView extends ItemView {
     head.empty();
     const members = this.members(group);
     head.createDiv({ cls: 'aic-group__name', text: group.name });
+    const mode = head.createEl('select', { attr: { 'aria-label': 'Who replies' } });
+    for (const label of ['Lead summary', 'Hear everyone']) mode.createEl('option', { text: label });
+    mode.selectedIndex = this.everyone ? 1 : 0;
+    mode.onchange = () => { this.everyone = mode.selectedIndex === 1; };
     const who = head.createDiv({ cls: 'aic-group__members' });
     for (const bot of members) {
       const m = who.createDiv({ cls: `aic-group__member${bot.id === group.lead ? ' is-lead' : ''}` });
@@ -280,12 +306,64 @@ export class GroupView extends ItemView {
     line.createSpan({ cls: 'aic-tabhead__title', text: members.map((b) => b.name).join(', ') });
   }
 
-  private async send(text: string): Promise<void> {
+  private async send(text: string, everyone = this.everyone, card = false, restored?: Waiting<{ everyone: boolean }>): Promise<void> {
     const group = this.group;
-    const stream = this.stream;
-    if (!group || !stream || !text.trim() || this.busy) return;
+    if (!group || !this.stream || (!restored && !text.trim())) throw new Error('Team unavailable');
+    if (this.busy || restored) {
+      const outbox = card ? null : new Outbox<{ everyone: boolean }>(this.app, 'team:' + group.id);
+      const pending = restored ?? { id: crypto.randomUUID(), text, payload: { everyone } };
+      const persist = (remove = false): void => {
+        try { outbox?.update(pending, remove); }
+        catch { new Notice('Could not save this queue. Keep the team open.'); }
+      };
+      if (!restored) persist();
+      return new Promise((resolve, reject) => {
+        const row = this.contentEl.querySelector<HTMLElement>('.aic-dock')!.createDiv({ cls: 'aic-pending' });
+        row.createSpan({ text: restored ? 'Unsent' : 'Queued' });
+        const field = row.createEl('textarea', { attr: { 'aria-label': 'Queued team message' } });
+        field.value = text;
+        field.readOnly = card;
+        field.oninput = () => { pending.text = field.value; persist(); };
+        const entry = {
+          cancel: (preserve = false) => {
+            if (!preserve) persist(true);
+            this.queue = this.queue.filter((x) => x !== entry);
+            row.remove();
+            if (card) reject(new Error('Cancelled')); else resolve();
+          },
+          run: () => {
+            row.remove();
+            if (!field.value.trim()) { persist(true); resolve(); return; }
+            this.send(field.value, everyone, card).then(() => { persist(true); resolve(); }, reject);
+          },
+        };
+        if (restored) row.createEl('button', { text: 'Retry' }).onclick = entry.run;
+        else this.queue.push(entry);
+        row.createEl('button', { text: 'Cancel' }).onclick = () => entry.cancel();
+      });
+    }
+    const active = new AbortController();
+    this.active = active;
     this.busy = true;
     this.composer?.setStreaming(true);
+    try {
+      await inRoom(group.id, async () => {
+        if (active.signal.aborted) throw new Error('Stopped');
+        const self = teamParty(group.id);
+        this.plugin.post.begin(self);
+        try { await this.round(group, text, everyone, active.signal, card); }
+        finally { this.plugin.post.end(self); }
+      });
+    } finally {
+      this.active = null;
+      this.busy = false;
+      this.composer?.setStreaming(false);
+      this.queue.shift()?.run();
+    }
+  }
+
+  private async round(group: Group, text: string, everyone: boolean, signal: AbortSignal, requireAnswer = false): Promise<void> {
+    const stream = this.stream!;
     const now = Date.now();
     stream.appendUserWell(text.trim(), null, [], null, [], null);
     // A room opened at once is "New group" until its first message names it, before anything is written (1.8.0-test.27).
@@ -293,28 +371,36 @@ export class GroupView extends ItemView {
       this.paintHead(group);
       (this.leaf as unknown as { updateHeader?: () => void }).updateHeader?.();
     }
-    void this.plugin.bots.appendGroup(group, `**You** · ${hhmm(now)}\n\n${text.trim()}\n`, now);
-    const members = this.members(group);
+    await this.plugin.bots.appendGroup(group, `**You** · ${hhmm(now)}\n\n${text.trim()}\n`, now);
+    const members = this.members(group).sort((a, b) => Number(b.id === group.lead) - Number(a.id === group.lead));
+    if (!members.some((b) => b.id === group.lead)) throw new Error('Team lead missing');
     const justNow: Array<{ who: string; text: string }> = [];
     const earlier = [...this.said];
     this.said.push({ who: 'You', text });
     for (const bot of members) {
+      if (signal.aborted) break;
+      if (!everyone && bot.id !== group.lead) continue;
       const card = this.memberCard(bot);
       try {
         const n = await this.plugin.bots.groupSessionOf(group, bot);
         // Its own session for this group, run by the plugin itself: no tab opens for it (1.8.0-test.4).
-        const answer = (await runGroupMember(this.plugin, group, bot, n, groupMessage({ group: group.name, members: members.map((b) => b.name), you: bot.name, text, earlier, justNow, lead: bot.id === group.lead }), (request) => this.askApproval(card, bot, request), { lead: bot.id === group.lead })).trim() || '(no answer)';
+        const answer = (await runGroupMember(this.plugin, group, bot, n, groupMessage({ group: group.name, members: members.map((b) => b.name), you: bot.name, text, earlier, justNow, summary: !everyone, lead: bot.id === group.lead }), (request) => this.askApproval(card, bot, request), { lead: bot.id === group.lead, signal })).trim() || '(no answer)';
         await this.paintAnswer(card, bot, answer);
         justNow.push({ who: bot.name, text: answer });
         this.said.push({ who: bot.name, text: answer });
-        void this.plugin.bots.appendGroup(group, `**[[${bot.id}]]** · ${hhmm(Date.now())}\n\n${answer}\n`, Date.now());
+        await this.plugin.bots.appendGroup(group, `**[[${bot.id}]]** · ${hhmm(Date.now())}\n\n${answer}\n`, Date.now());
       } catch (error) {
         card.querySelector('.aic-group-answer__body')?.setText(`${bot.name} could not answer: ${error instanceof Error ? error.message : String(error)}`);
         card.removeClass('is-pending');
+        if (requireAnswer) throw error;
+      } finally {
+        card.querySelector('.aic-group-approval')?.remove();
+        if (this.question) {
+          this.stream?.apply({ kind: 'tool-approval-resolved', toolUseId: this.question.toolUseId, allowed: false, stream: null });
+          this.question = null;
+        }
       }
     }
-    this.busy = false;
-    this.composer?.setStreaming(false);
   }
 
   /* A TEAM'S CHAT RECEIVES MESSAGES (2.3.0): from its projects and tasks and from other bots. The lead answers each one
@@ -338,15 +424,15 @@ export class GroupView extends ItemView {
   }
 
   /** The person's answer on a card, sent here as their own message. */
-  sendFromCard(text: string): void {
-    void this.send(text);
+  sendFromCard(text: string): Promise<void> {
+    return this.send(text, false, true);
   }
 
   /** A member asks to run something: the question under its face, with Deny, Allow once and Always allow. */
-  private askApproval(card: HTMLElement, bot: Bot, request: PendingApproval): void {
+  askApproval(card: HTMLElement, bot: Bot, request: TeamApproval): void {
     if (request.questions?.length) {
-      // A choice card needs the bot's own chat; here it is declined in words.
-      request.resolve('deny');
+      this.question = request;
+      this.stream?.apply({ kind: 'tool-question', toolUseId: request.toolUseId, questions: request.questions, stream: null });
       return;
     }
     const box = card.createDiv({ cls: 'aic-group-approval' });

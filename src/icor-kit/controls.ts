@@ -1,4 +1,4 @@
-/* ICOR kit 1.15.0, copied from icor-for-life-objects/kit by kit/sync.mjs. Do not edit this copy: change kit/ in ICOR Objects, then sync. */
+/* ICOR kit 1.17.0, copied from icor-for-life-objects/kit by kit/sync.mjs. Do not edit this copy: change kit/ in ICOR Objects, then sync. */
 /* The kit's controls (kit 1.8.0, ICOR-70): one segmented control and the work-state glyphs every ICOR plugin draws the
  * same way. Feedback, 5 Dec 2026, on Focus's Today/Map/List and the Planner tray's tabs: "tabs like this are not properly
  * INKLINERL designed yet ... ensure that all the designs are properly refactored and use common tokens".

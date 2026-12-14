@@ -1,3 +1,5 @@
+import { Outbox } from './composer/outbox';
+import type { Waiting } from './composer/outbox';
 /* One tab, one conversation. The view owns its DOM and its session and nothing
  * else; it never imports a provider SDK, only the Provider seam that wraps
  * whichever runtime answers. */
@@ -164,7 +166,10 @@ const ARCHIVE_READ_CAP = 5000;
 /** The plain state a session shows while handed off to a terminal running Remote Control. */
 /** One line of the conversation as this tab heard it, in order. */
 /** How a message is sent: relayed from a call, from the phone, or about parts of an answer (1.8.0-test.11). */
+interface PendingInput { files: Attachment[]; opts: SubmitOptions }
 interface SubmitOptions {
+  card?: boolean;
+  snapshot?: { ctx: NoteContext | null; refs: ContextRef[]; mentioned: MentionTarget[] };
   relayed?: boolean;
   phone?: { context: NoteContext | null };
   /** The rows the message carries: parts of answers or of notes, each with the person's reply (2.0.6-comments). */
@@ -547,7 +552,7 @@ export class ChatView extends ItemView implements MirrorSource {
   /** How to find and open things, with the vault's type-to-folder map when it has a schema (1.3.0). */
   private findingGuide(): string {
     const schema = this.vaultContext.schema;
-    const map = schema ? schemaMap(schema.text, schema.path) : null;
+    const map = schema ? schemaMap(schema.text, schema.path, true) : null;
     const guide = findingGuide(vaultSearchLine(this.vaultContext.searchTools ?? null));
     return map ? `${guide}\n\n${map}` : guide;
   }
@@ -1049,6 +1054,11 @@ export class ChatView extends ItemView implements MirrorSource {
         simple: this.plugin.settings.simpleMode === true,
       },
       callbacks: {
+        canSubmit: () => {
+          if (!this.remoteControlHandedOff) return true;
+          new Notice('Bring the chat back from Remote Control before sending.');
+          return false;
+        },
         onSubmit: (text, attachments, rows) => { this.scrollToEnd(); void this.submit(text, attachments, { quotes: rows }); },
         onStop: () => void this.stop(),
         onModeChange: (mode) => void this.changeMode(mode),
@@ -1086,6 +1096,13 @@ export class ChatView extends ItemView implements MirrorSource {
     this.runningEl = pane.running;
     this.watchRunningWidth(pane.running);
     this.composer = pane.composer;
+    const dock = this.contentEl.querySelector<HTMLElement>('.aic-dock');
+    if (dock) {
+      const details = dock.createEl('details', { cls: 'aic-context-info' });
+      details.createEl('summary', { text: 'Message context' });
+      const body = details.createDiv();
+      details.ontoggle = () => { if (details.open) this.describeContext(body); };
+    }
     this.paintProviderLogo();
     this.helperView = new SubagentInline(pane.root, pane.scroller, {
       app: this.app,
@@ -1139,7 +1156,7 @@ export class ChatView extends ItemView implements MirrorSource {
       // Retry on a failed side thread (1.8.0-test.25): the same message to the same bot again.
       onRetryExchange: (id) => this.retryExchange(id),
       // A card from a bot-to-bot thread settled by the person (2.1.0).
-      onSettleCard: (id, choice, answer) => void this.plugin.post.settle(id, choice, answer),
+      onSettleCard: (id, choice, answer) => this.plugin.post.settle(id, choice, answer),
       // Work from Linear (1.8.0-test.14, ICOR-40): what became of the answer, for the card's footer.
       linearResult: (id) => this.plugin.linearInbox?.result(id) ?? null,
       // A queued message goes now: the current step stops (the Stop path) and the message, still queued, is next (1.8.0-test.7).
@@ -2384,6 +2401,7 @@ export class ChatView extends ItemView implements MirrorSource {
       this.pins = pinsFromState((state as { pins?: unknown }).pins);
       this.renderPins();
     }
+    this.restoreQueue();
     this.takeDraft();
     await super.setState(state, result as Parameters<ItemView['setState']>[1]);
     // A pane restored still handed off to Remote Control repaints its history
@@ -2415,6 +2433,9 @@ export class ChatView extends ItemView implements MirrorSource {
   private async teardown(): Promise<void> {
     this.closing = true;
     this.keepDraft();
+    for (const q of this.heldPerson.splice(0)) q.cancel(true);
+    for (const release of this.heldTurns.splice(0)) release();
+    this.relayFailed('Chat closed');
     this.cancelGoalTimers();
     if (this.chipTick !== null) window.clearTimeout(this.chipTick);
     this.chipTick = null;
@@ -2987,7 +3008,7 @@ export class ChatView extends ItemView implements MirrorSource {
          Every chat may ask for a connector's key with a box (0.42.0). */
       obsidian: {
         // This chat's own tab, so a note the bot opens goes beside it, never on top of it (2.0.5).
-        ...obsidianBridge(this.app, { chatLeaf: () => this.leaf, pageBrowser: this.plugin.pageBrowser }),
+        ...obsidianBridge(this.app, { pending: () => this.plugin.post.pending(this.selfParty()), chatLeaf: () => this.leaf, pageBrowser: this.plugin.pageBrowser }),
         ...(this.botId && !this.groupId ? { messageBot: (bot: string, session: string | null, text: string, o?: MessageBotOptions) => this.messageBot(bot, session, text, o) } : {}),
         // Promises it makes and keeps (2.1.0): tracked until their report comes.
         ...(this.botId && !this.groupId ? { trackPromise: (p: { what: string; dueInMinutes: number | null; bot: string | null; session: string | null; keep: string | null }) => this.trackPromise(p) } : {}),
@@ -3046,11 +3067,47 @@ export class ChatView extends ItemView implements MirrorSource {
    * error line, the composer stuck, and a relay waiting forever. Now it lands
    * in the chat as an error, which also settles a waiting relay.
    */
+  private freezeInput(text: string, opts: SubmitOptions): void {
+    if (opts.snapshot) return;
+    if (opts.card || opts.relayed || opts.phone) {
+      opts.snapshot = { ctx: opts.phone ? this.phoneContext(opts.phone.context) : null, refs: [], mentioned: [] };
+      return;
+    }
+    this.refreshContext();
+    const ctx = this.plugin.settings.contextAwareness && this.contextPinned ? this.context : null;
+    const refs = [...this.refs.map((r) => this.refreshRef(r)), ...this.linkedRefs(text)];
+    opts.snapshot = { ctx: ctx ? { ...ctx } : null, refs, mentioned: this.mentionedIn(text) };
+    this.refs = [];
+    this.refreshContext();
+  }
+
+  private preparing = false;
+
   private async submit(text: string, attachments: Attachment[] = [], opts: SubmitOptions = {}): Promise<void> {
     try {
-      await this.prepareVideos(attachments);
-      await this.submitTurn(text, attachments, opts);
+      if (!opts.relayed && !opts.card && !opts.phone && !opts.comment && !opts.quotes?.length && !attachments.length && this.stream?.answerOpenQuestion(text.trim())) {
+        this.composer?.setStreaming(true);
+        return;
+      }
+      this.freezeInput(text, opts);
+      if (!opts.relayed && !this.mirror && (this.isBusy || this.preparing || this.answeringBot > 0) && !goalCommand(text)) {
+        await this.enqueuePerson(text, attachments, opts);
+        return;
+      }
+      this.preparing = true;
+      try {
+        await this.prepareVideos(attachments);
+        await this.submitTurn(text, attachments, opts);
+      } finally {
+        this.preparing = false;
+        window.setTimeout(() => this.releaseHeldTurn(), 0);
+      }
     } catch (error) {
+      if (opts.card) throw error;
+      if (opts.relayed) this.relayFailed(String(error));
+      if (opts.snapshot && !opts.relayed) {
+        this.queueRow(text, attachments, opts, true);
+      }
       console.warn('[icor-for-life-chat] a send failed', error);
       this.composer?.setStreaming(false);
       this.store.apply({ kind: 'error', message: `The message could not be sent: ${error instanceof Error ? error.message : String(error)}`, stream: null });
@@ -3098,14 +3155,7 @@ export class ChatView extends ItemView implements MirrorSource {
       text = joinQuoteRows(rows, text);
       opts = { ...opts, quotes: [], quoteRows: rows };
     }
-    /* A QUESTION IS WAITING: the words in the box are its answer, here and on a
-       phone alike (the card's own answer path reaches the session, or the
-       computer). Pictures can't answer a question, so a message with one goes
-       as a message. */
-    if (!opts.relayed && !opts.phone && !opts.quoteRows && !opts.comment && attachments.length === 0 && text.trim() && this.stream?.answerOpenQuestion(text.trim())) {
-      this.composer?.setStreaming(true);
-      return;
-    }
+    this.freezeInput(text, opts);
     /* /goal AS IN CLAUDE CODE (2.0.7, feedback 9 Dec 2026): `/goal <words>` sets or replaces the goal and starts the
        work, `/goal clear` (stop, off…) clears it at once, `/goal` alone shows it. The person's, at any time. */
     const goalCmd = !opts.relayed && !opts.quoteRows && !opts.comment && attachments.length === 0 ? goalCommand(text) : null;
@@ -3147,18 +3197,9 @@ export class ChatView extends ItemView implements MirrorSource {
     /* A MENTION IS A REFERENCE, NOT A SEND (1.8.0-test.10, feedback). A message that names another bot or a nested
        session with @ goes to this chat like any other; the mention travels with it as a pointer (which bot or
        session, its name and id), and the bot reaches out itself with message_bot when the person asks it to. */
-    /* The person writes while this chat answers another bot (1.8.0-test.25): their message waits for that side thread
-       to end, so neither is read into the other's answer. */
-    if (!opts.relayed && this.answeringBot > 0 && this.isBusy) {
-      /* NEVER BLOCKED (2.1.0, Tom: "the chat shouldn't be blocked by communicating between the different bots"): the
-         message shows at once as waiting, and goes first when the side thread ends, before any bot message. */
-      const other = this.answering[this.answering.length - 1];
-      const drop = this.stream?.holdWell(text, `Goes next, once ${this.bot?.name ?? 'the bot'} has answered ${other?.fromName ?? 'another bot'}.`) ?? (() => undefined);
-      this.heldPerson.push({ run: () => void this.submit(text, attachments, opts), drop });
-      return;
-    }
-    const mentioned = !opts.relayed ? this.mentionedIn(text) : [];
+    const { ctx, refs, mentioned } = opts.snapshot!;
     if (this.remoteControlHandedOff) {
+      if (opts.card) throw new Error('Remote Control is active');
       // Two live writers on one session file fork it silently; the terminal's
       // CLI is the only writer while this pane is handed off.
       new Notice('This chat is open in a terminal with Remote Control. Bring it back before sending here.');
@@ -3173,13 +3214,15 @@ export class ChatView extends ItemView implements MirrorSource {
     /* Read before any of the turn's bookkeeping, and only while the block is
        still owed: once it has travelled, a send never waits on the adapter
        again. Both engines pass through here, so neither needs its own read. */
-    if (this.engine === 'own-key') return this.submitOwnKey(text, attachments);
+    if (this.engine === 'own-key') return this.submitOwnKey(text, attachments, opts);
     if (this.botId && !this.session) await this.prepareBot(this.resumeSessionId === null && this.store.state.sessionId === null);
     // The vault's own words (and its search tools) are read before a session starts, so they reach it (1.5.11).
     if (!this.session) await this.refreshVaultContext();
     const session = this.ensureSession();
     if (!session) {
       this.composer?.setStreaming(false);
+      if (!opts.relayed && !opts.card) this.queueRow(text, attachments, opts, true);
+      if (opts.card) throw new Error('No session');
       // ensureSession put its reason in the chat as an error, which settles a waiting relay.
       return;
     }
@@ -3189,7 +3232,6 @@ export class ChatView extends ItemView implements MirrorSource {
     /* A MESSAGE FROM ANOTHER BOT (1.8.0-test.25, ICOR-74) is a side thread: it carries no open note of the person's
        and none of the notes meant for the person's next message. */
     const fromBot = opts.relayed === true && parseDelivered(text) !== null;
-    const ctx = fromBot ? null : opts.phone ? this.phoneContext(opts.phone.context) : this.plugin.settings.contextAwareness && this.contextPinned ? this.context : null;
     const index = this.turnCounter;
     this.turnCounter += 1;
     this.transcript.push({ role: 'user', text, index, at: Date.now(), ...(this.nextTurnVia ? { via: this.nextTurnVia } : {}) });
@@ -3203,8 +3245,6 @@ export class ChatView extends ItemView implements MirrorSource {
     /* THE MESSAGE'S CONTEXT, assembled once. Groups are re-resolved so the
        count the chip shows is the count the model gets; links in the text
        become note refs; the open note stays first because it always was. */
-    const refs = [...this.refs.map((r) => this.refreshRef(r)), ...this.linkedRefs(text)];
-    this.refs = [];
     const contexts: TurnContext[] = [];
     if (ctx) contexts.push({ kind: 'active', label: ctx.basename, count: 1, path: ctx.path });
     for (const ref of refs) {
@@ -3242,6 +3282,7 @@ export class ChatView extends ItemView implements MirrorSource {
     let outgoing = fromBot ? this.takeHandover(text) : this.takeHandover(this.takeMentionNotes(withContext(text, ctx, refs)));
     // Work other bots handed this session and it has not reported finished (2.1.0): told with every message, restarts included.
     const self = this.selfParty();
+    if (self && !fromBot) this.plugin.post.begin(self);
     const jobs = self ? this.plugin.bots.openJobsFor(self).filter((j) => !(fromBot && parseDelivered(text)?.id === j.id)) : [];
     if (jobs.length) outgoing = `${outgoing}\n\n${wrapHidden(openJobsNote(jobs, (p) => this.plugin.post.nameOf(p)))}`;
     if (mentioned.length) outgoing = `${outgoing}\n\n${wrapHidden(mentionNote(mentioned))}`;
@@ -3280,16 +3321,14 @@ export class ChatView extends ItemView implements MirrorSource {
    * vs `runOwnKeyTurnNow`), and a single method trying to hold both reads
    * worse than two short ones.
    */
-  private async submitOwnKey(text: string, attachments: Attachment[]): Promise<void> {
+  private async submitOwnKey(text: string, attachments: Attachment[], opts: SubmitOptions): Promise<void> {
     // Pictures travel as image blocks (1.0.4); before that they were dropped with a notice.
     const images: TurnImage[] = shownImages(attachments);
     const video = videoExtras(attachments);
-    const ctx = this.plugin.settings.contextAwareness && this.contextPinned ? this.context : null;
+    const { ctx, refs, mentioned } = opts.snapshot!;
     const index = this.turnCounter;
     this.turnCounter += 1;
     this.transcript.push({ role: 'user', text, index, at: Date.now(), ...(this.nextTurnVia ? { via: this.nextTurnVia } : {}) });
-    const refs = [...this.refs.map((r) => this.refreshRef(r)), ...this.linkedRefs(text)];
-    this.refs = [];
     const contexts: TurnContext[] = [];
     if (ctx) contexts.push({ kind: 'active', label: ctx.basename, count: 1, path: ctx.path });
     for (const ref of refs) {
@@ -3323,7 +3362,8 @@ export class ChatView extends ItemView implements MirrorSource {
     this.refreshContext();
     this.scrollToBottom();
 
-    const typed = this.takeHandover(this.takeMentionNotes(withContext(text, ctx, refs)));
+    let typed = opts.relayed ? text : this.takeHandover(this.takeMentionNotes(withContext(text, ctx, refs)));
+    if (mentioned.length) typed += '\n' + mentionNote(mentioned);
     const prompt = video.note ? `${typed}\n\n${video.note}` : typed;
     const modelImages = [...modelPictures(attachments), ...video.images];
     /* A turn that failed must not stop the ones after it: a rejected chain
@@ -3388,7 +3428,7 @@ export class ChatView extends ItemView implements MirrorSource {
     await this.refreshVaultContext();
     let system = `${vaultSystemPrompt(this.vaultContext, MOBILE_TOOLS.map((tool) => tool.name))}\n\n${REPLY_GUIDE}`;
     if (this.botId) {
-      if (!this.botContext) await this.prepareBot(this.ownKeyHistory.length === 0);
+      await this.prepareBot(this.ownKeyHistory.length === 0);
       if (this.botContext) system = `${system}\n\n${this.botContext.instructions}`;
     }
     const controller = new AbortController();
@@ -4041,6 +4081,11 @@ export class ChatView extends ItemView implements MirrorSource {
     if (event.kind === 'user-turn') this.startTicking();
     if (event.kind === 'aborted' || event.kind === 'error') this.stopTicking();
     if (event.kind === 'turn-end') this.stopTicking();
+    if (event.stream === null && ['turn-end', 'error', 'aborted'].includes(event.kind)) {
+      const self = this.selfParty();
+      if (self) this.plugin.post.end(self);
+      window.setTimeout(() => this.releaseHeldTurn(), 0);
+    }
     // A goal set before this plain chat had a session id is kept with it now (2.0.7).
     if (event.kind === 'session' && this.goalUnsaved && this.goalKey) {
       const goal = this.goalUnsaved;
@@ -4080,6 +4125,31 @@ export class ChatView extends ItemView implements MirrorSource {
   /* ----------------------------------------------------------------- bots */
 
   /** The bot's words for this session, read from its files. `fresh`: no working session to resume. */
+  private contextInfo: string[] = [];
+
+  private describeContext(body: HTMLElement): void {
+    this.refreshContext();
+    const active = this.contextPinned && this.plugin.settings.contextAwareness ? this.context : null;
+    const own = this.engine === 'own-key';
+    const prompt = [REPLY_GUIDE, own ? vaultSystemPrompt(this.vaultContext, MOBILE_TOOLS.map((t) => t.name)) : this.findingGuide(), this.botContext?.instructions].filter(Boolean).join('\n\n');
+    body.empty();
+    for (const text of [
+      `${own ? 'API key' : this.provider} · ${this.session ? 'session in use' : this.resumeSessionId ? 'resume' : 'fresh'}`,
+      `Base instructions · ${prompt.length} characters · ${new TextEncoder().encode(prompt).length} bytes`,
+      own ? `Tool definitions · ${JSON.stringify(MOBILE_TOOLS).length} characters` : 'Runtime tools and connectors counted separately by provider',
+      ...this.contextInfo,
+      active ? `${active.path}${active.selection ? ' · Selection · ' + active.selection.split('\n').length + ' lines · ' + active.selection.length + ' characters' : ''}` : 'No active note attached',
+      ...this.refs.map((r) => `${r.label} · ${r.paths.length} paths`),
+      `Open handovers · ${this.selfParty() ? this.plugin.bots.openJobsFor(this.selfParty()!).length : 0}`,
+      ...(active?.selection && active.selection.length > 12000 ? ['Selection shortened to 12,000 characters'] : []),
+      ...(this.refs.flatMap((r) => r.paths).length > 12 ? ['First 12 paths attached. Additional paths listed within 2,400 characters, then deferred.'] : []),
+      ...(own && (this.vaultContext.about?.text.length ?? 0) > 24000 ? ['Profile shortened to 24,000 characters'] : []),
+    ]) body.createDiv({ text });
+    if (this.botId && !this.botContext) body.createDiv({ text: 'Bot instructions will be read when the session opens.' });
+    if (active?.selection) body.createEl('blockquote', { text: active.selection.slice(0, 220) });
+    if (active) body.createEl('button', { text: 'Remove active note' }).onclick = () => { this.contextPinned = false; this.describeContext(body); };
+  }
+
   private async prepareBot(fresh: boolean): Promise<void> {
     const bot = this.bot;
     if (!bot) return;
@@ -4087,20 +4157,16 @@ export class ChatView extends ItemView implements MirrorSource {
     const memory = await registry.readMemory(bot);
     const nested = this.nested;
     const recent = fresh ? (nested ? await registry.readNestedRecent(bot, nested, RECENT_CAP) : await registry.readRecent(bot, RECENT_CAP)) : '';
-    // Its assigned skills, whole (the vault's list may not be read yet when a bot tab opens).
-    const skills: Array<{ name: string; path: string; text: string }> = [];
-    if (bot.skills.length) {
-      const vault = this.vaultContext.skills.length ? this.vaultContext : await readVaultContext(this.app.vault.adapter);
-      for (const s of assignedSkills(bot.skills, vault.skills)) {
-        try {
-          skills.push({ name: s.name, path: s.path, text: await this.app.vault.adapter.read(s.path) });
-        } catch {
-          // A skill that cannot be read is left out; the bot still has its name in the vault's list.
-        }
-      }
-    }
+    const index = bot.skills.length ? await readVaultContext(this.app.vault.adapter) : this.vaultContext;
+    const skills = assignedSkills(bot.skills, index.skills);
+    this.contextInfo = [
+      `Memory · ${memory.length} characters${memory.length > 8000 ? ' · shortened, recent facts retained' : ''}`,
+      `Recent history · ${recent.length} characters`,
+      ...skills.map((s) => `On demand · ${s.path}`),
+      ...bot.skills.filter((name) => !assignedSkills([name], skills).length).map((name) => `Missing skill · ${name}`),
+    ];
     const instructions = botInstructions({
-      bot, memory, recent, others: registry.bots.filter((b) => b.id !== bot.id), conversations: this.plugin.archiveFolder(), skills,
+      bot, memory, recent, desktop: this.engine !== 'own-key', others: registry.bots.filter((b) => b.id !== bot.id), conversations: this.plugin.archiveFolder(), skills,
       // What this chat really can do (1.8.0-test.3): a bot never claims a session or a helper it has no tool for.
       session: nested ? { name: nested.name, group: nested.group ? registry.group(nested.group)?.name ?? null : null } : null,
       canStartSessions: can(this.engine === 'own-key' ? 'own-key' : this.provider, 'bot starts a nested session') && !nested?.group,
@@ -4376,14 +4442,47 @@ export class ChatView extends ItemView implements MirrorSource {
   private heldTurns: Array<() => void> = [];
   /** The person's messages held while this chat answers another bot (2.1.0): shown at once, and they go before any
    *  bot message that waits here. */
-  private heldPerson: Array<{ run: () => void; drop: () => void }> = [];
+  private heldPerson: Array<{ run: () => void; drop: () => void; cancel: (preserve?: boolean) => void }> = [];
+
+  private queueRow(text: string, files: Attachment[], opts: SubmitOptions, failed = false, finish?: () => void, reject?: (err: Error) => void, restored?: Waiting<PendingInput>): void {
+    const outbox = !opts.card && this.draftKey ? new Outbox<PendingInput>(this.app, this.draftKey) : null;
+    const pending = restored ?? { id: crypto.randomUUID(), text, payload: { files, opts } };
+    const persist = (remove = false): void => {
+      try { outbox?.update(pending, remove); }
+      catch { new Notice('This queued message could not be saved on this device. Keep this tab open.'); }
+    };
+    if (!restored) persist();
+    const row = (this.contentEl.querySelector<HTMLElement>('.aic-dock') ?? this.contentEl).createDiv({ cls: 'aic-pending' });
+    row.createSpan({ text: restored ? 'Unsent' : failed ? 'Send failed' : 'Queued' });
+    const field = row.createEl('textarea', { attr: { 'aria-label': 'Queued message' } });
+    field.value = text;
+    field.readOnly = !!opts.card;
+    field.oninput = () => { pending.text = field.value; persist(); };
+    const labels = [...(opts.snapshot?.refs ?? []).map((r) => r.label), ...files.map((f) => f.name)];
+    if (labels.length) row.createSpan({ text: labels.join(', ') });
+    const entry = {
+      run: () => {
+        if (!field.value.trim() && !files.length && !opts.quotes?.length) { persist(true); finish?.(); return; }
+        void this.submit(field.value, files, opts).then(() => { persist(true); finish?.(); }, reject);
+      },
+      drop: () => row.remove(),
+      cancel: (preserve = false) => { if (!preserve) persist(true); this.heldPerson = this.heldPerson.filter((x) => x !== entry); row.remove(); reject?.(new Error('Cancelled')); },
+    };
+    if (failed) row.createEl('button', { text: 'Retry' }).onclick = () => { entry.drop(); entry.run(); };
+    else this.heldPerson.push(entry);
+    row.createEl('button', { text: 'Cancel' }).onclick = () => entry.cancel();
+  }
+
+  private enqueuePerson(text: string, files: Attachment[], opts: SubmitOptions): Promise<void> {
+    return new Promise((resolve, reject) => this.queueRow(text, files, opts, false, resolve, opts.card ? reject : () => resolve()));
+  }
   /** A turn ended with follow-ups queued in the CLI: bot messages wait a moment, so the CLI's own next turn (the
    *  person's) starts first and a bot's message is never read into it. */
   private followUpGraceUntil = 0;
 
   /** The next held turn, once nothing runs: the person's first, then the bots'. */
   private releaseHeldTurn(): void {
-    if (this.isBusy || this.composer?.isStreaming === true || this.closing) return;
+    if (this.preparing || this.isBusy || this.composer?.isStreaming === true || this.closing) return;
     const person = this.heldPerson.shift();
     if (person) {
       person.drop();
@@ -4405,8 +4504,9 @@ export class ChatView extends ItemView implements MirrorSource {
   }
 
   /** The person's answer on a card, sent here as their own message (2.1.3): a turn of its own, or queued. */
-  sendAsPerson(text: string): void {
-    void this.submit(text);
+  async sendAsPerson(text: string): Promise<void> {
+    if (this.closing || this.engine === 'own-key' || this.mirror) throw new Error('No desktop destination');
+    await this.submit(text, [], { card: true });
   }
 
   /**
@@ -4471,7 +4571,7 @@ export class ChatView extends ItemView implements MirrorSource {
       });
       return `This thread has carried ${n} messages, its limit. The person was asked in their chat whether you keep going; your message is held and goes only if they say so. Stop messaging about it now.`;
     }
-    const id = await this.plugin.post.send({ from, to, text, kind, re: reOf, thread, forPerson: opts.forPerson ?? null });
+    const id = await this.plugin.post.send({ from, to, text, kind, re: reOf, thread, forPerson: opts.forPerson ?? null, forwardRequest: opts.forwardRequest ?? null });
     // The main chats it passes see it go by, without a turn of their own.
     for (const main of passNotes) this.plugin.post.passNote(main, `${this.plugin.post.nameOf(from)} messaged ${toName} (message ${id}): ${threadGist(text, 200)}`);
     const target = this.plugin.post.target(to);
@@ -4590,7 +4690,7 @@ export class ChatView extends ItemView implements MirrorSource {
       const other = !sameParty(c.from, self) ? c.from : root && !sameParty(root.to, self) ? root.to : (c.held?.to ?? c.from);
       const ask = cardAsk(c.text);
       return {
-        id: c.id, kind: c.kind, from: c.from, text: ask.question ? ask.text : c.text, title: personCardTitle(c.kind, this.plugin.post.nameOf(c.from)), other,
+        id: c.id, draft: c.draft, kind: c.kind, from: c.from, text: ask.question ? ask.text : c.text, title: personCardTitle(c.kind, this.plugin.post.nameOf(c.from)), other,
         kindWord: cardKindWord(c.kind, c.text), question: c.kind === 'for-you' && ask.question, options: ask.options,
         fromName: this.plugin.post.nameOf(c.from), also: (c.alsoFrom ?? []).map((p) => this.plugin.post.nameOf(p)),
         // Waiting since before this chat was opened: drawn late (the bots load after the chat), never counted as new.
@@ -4598,6 +4698,7 @@ export class ChatView extends ItemView implements MirrorSource {
       };
     });
     this.stream.paintCards(cards);
+    this.stream.paintJobs(this.plugin.post, registry.exchangeData.exchanges.filter((e) => sameParty(e.from, self)));
   }
 
   private openTalk(other: Party, focusId: string | null, from: HTMLElement | null): void {
@@ -5103,12 +5204,13 @@ export class ChatView extends ItemView implements MirrorSource {
   /** A message handed over from another chat, or from another plugin (`via` names it): sent here, answered back. */
   relay(text: string, via?: string): Promise<string> {
     // A message from another bot (1.8.0-test.10): a side thread of its own.
+    if (this.closing) return Promise.reject(new Error('Chat closed'));
     const delivered = parseDelivered(text);
     const fromBot = delivered !== null;
     /* A SIDE THREAD NEVER JOINS A RUNNING TURN (1.8.0-test.25, ICOR-74): the app would read it in the middle of the
        person's turn and mix it into their answer. It waits until this chat is idle, and behind every message the
        person queued here (2.1.0), then runs as a turn of its own. */
-    if (fromBot && (this.isBusy || this.composer?.isStreaming === true || this.heldPerson.length > 0)) {
+    if (fromBot && (this.preparing || this.answeringBot > 0 || this.isBusy || this.composer?.isStreaming === true || this.heldPerson.length > 0)) {
       return new Promise((resolve, reject) => {
         this.heldTurns.push(() => {
           this.relay(text, via).then(resolve, reject);
@@ -5637,6 +5739,14 @@ export class ChatView extends ItemView implements MirrorSource {
      opens on the same session. A tab in the background keeps its box as it is. */
   private get draftKey(): string | null {
     return this.heldBotId ?? this.hostKey;
+  }
+
+  private restoreQueue(): void {
+    if (this.draftKey && !this.contentEl.querySelector('.aic-pending')) {
+      for (const entry of new Outbox<PendingInput>(this.app, this.draftKey).read()) {
+        this.queueRow(entry.text, entry.payload.files, entry.payload.opts, true, undefined, undefined, entry);
+      }
+    }
   }
 
   private keepDraft(): void {
