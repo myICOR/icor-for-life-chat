@@ -6218,3 +6218,40 @@ body.aic-simple .aic-root .aic-activity .aic-toolgroup, body.aic-simple .aic-roo
 /* A message to an Agent Team (2.3.0): a quiet line over the lead's answer card, like a side thread's line. */
 .aic-team-incoming { margin-top: var(--size-4-3, 12px); }
 .aic-team-incoming__line { color: var(--aic-dim); font-size: var(--ik-t-meta, 12px); line-height: 1.45; }
+
+/* STAY WHERE YOU READ (2.3.1, ICOR-86). Scrolled up, the chat stays put; this round button above the composer is the
+   way back to the newest message, and says how many came in meanwhile ("2 new"). It floats, so it wears the small
+   float shadow; its count is plain text in the button, never the marker. 32 px under a mouse, 44 px on touch. */
+.aic-root .aic-jump {
+  position: absolute;
+  z-index: 3;
+  bottom: calc(100% + var(--size-4-2, 8px));
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--size-2-2, 4px);
+  min-width: 32px;
+  height: 32px;
+  padding: 0 var(--size-4-2, 8px);
+  border: 0;
+  border-radius: var(--aic-r-pill);
+  background: var(--ik-bg, var(--background-primary));
+  color: var(--ik-text-2, var(--text-muted));
+  box-shadow: var(--ik-float-sm, var(--shadow-s)), 0 0 0 1px var(--ik-border, var(--background-modifier-border));
+  font-size: var(--ik-t-meta, 12px);
+  font-weight: var(--font-medium, 500);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.aic-root .aic-jump[hidden] { display: none; }
+.aic-root .aic-jump:hover { color: var(--ik-text, var(--text-normal)); background: var(--ik-bg-2, var(--background-secondary)); }
+.aic-root .aic-jump:focus-visible { outline: 1.5px solid var(--ik-text-2, var(--text-muted)); outline-offset: 1px; }
+.aic-root .aic-jump__icon { display: inline-grid; place-items: center; }
+.aic-root .aic-jump__icon .svg-icon { width: 16px; height: 16px; }
+.aic-root .aic-jump__words:empty { display: none; }
+.aic-root .aic-jump.has-new { color: var(--ik-text, var(--text-normal)); padding-inline: var(--size-4-2, 8px) var(--size-4-3, 12px); }
+.is-phone .aic-root .aic-jump { min-width: 44px; height: 44px; }
+.aic-root.is-in-helper .aic-jump,
+.aic-root.is-in-talk .aic-jump { display: none; }

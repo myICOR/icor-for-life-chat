@@ -49,6 +49,7 @@ import { iconButton, winOf } from './dom';
 import { isSessionId } from '../model/sessionId';
 import { ChatStore } from '../state/store';
 import { StreamRenderer } from './stream/StreamRenderer';
+import { ScrollFollow } from './stream/scrollFollow';
 import type { Composer } from './composer/Composer';
 import type { Statusline } from './composer/Statusline';
 import { buildPane } from './pane';
@@ -128,7 +129,7 @@ import { inTabArea } from '../obsidian/windows';
 import { ASK_BOT_WAIT_MS, clampSpeed, renderCall, spokenPart, spokenRequest, voiceReply } from '../voice/protocol';
 import { peerSessionName } from '../bots/sessions';
 import { stepWords } from '../state/steps';
-import { answersGoBack, cardAsk, cardKindWord, completionProblems, personCardTitle, kindOf, mentionNote, mentionTargets, openJobsNote, parseDelivered, pinnedText, refFor, replyText, resolveTarget, sameParty, sessionLabel, sideThreadNote, threadCallout, threadGist } from '../bots/botMessages';
+import { answersGoBack, budgetCardText, cardAsk, cardKindWord, completionProblems, personCardTitle, kindOf, mentionNote, mentionTargets, openJobsNote, parseDelivered, pinnedText, refFor, replyText, resolveTarget, sameParty, sessionLabel, sideThreadNote, threadCallout, threadGist } from '../bots/botMessages';
 import type { DeliveredMessage, MentionTarget, Party } from '../bots/botMessages';
 import { parentSpot, projectOf, routeMessage, sessionKind, treeOf } from '../bots/tree';
 import { BotTalkView } from './BotTalkView';
@@ -227,7 +228,8 @@ export class ChatView extends ItemView implements MirrorSource {
    * back from leaf state on a reopen. */
   private provider: ProviderId;
   private column: HTMLElement | null = null;
-  private scroller: HTMLElement | null = null;
+  /** Follows the newest words only while you are at the bottom; the way back when you are not (2.3.1, ICOR-86). */
+  private follow: ScrollFollow | null = null;
   private statusline: Statusline | null = null;
   private context: NoteContext | null = null;
   private contextPinned = true;
@@ -1047,7 +1049,7 @@ export class ChatView extends ItemView implements MirrorSource {
         simple: this.plugin.settings.simpleMode === true,
       },
       callbacks: {
-        onSubmit: (text, attachments, rows) => void this.submit(text, attachments, { quotes: rows }),
+        onSubmit: (text, attachments, rows) => { this.scrollToEnd(); void this.submit(text, attachments, { quotes: rows }); },
         onStop: () => void this.stop(),
         onModeChange: (mode) => void this.changeMode(mode),
         onModelChange: (model) => void this.changeModel(model),
@@ -1074,7 +1076,9 @@ export class ChatView extends ItemView implements MirrorSource {
       },
       facts: () => FACT_VISIBILITY,
     });
-    this.scroller = pane.scroller;
+    this.follow?.destroy();
+    this.follow = new ScrollFollow(pane.scroller, pane.column, pane.dock);
+    this.register(() => { this.follow?.destroy(); this.follow = null; });
     this.anchorToBottomOnResize(pane.scroller);
     this.column = pane.column;
     this.pinsEl = pane.pins;
@@ -1115,6 +1119,7 @@ export class ChatView extends ItemView implements MirrorSource {
     this.refreshEngineStatus();
 
     this.stream = new StreamRenderer(this.app, this, this.column, '', {
+      following: () => this.follow?.following !== false,
       // The bot that answers here, as a face: beside "thinking", and on the rows of the subagents it sends.
       face: (wrap, size, state, still) => {
         const bot = this.plugin.bots.byId(this.botId);
@@ -2711,6 +2716,16 @@ export class ChatView extends ItemView implements MirrorSource {
    * and subagent bookkeeping cannot collide with the live session after.
    */
   private async replay(sessionId: string): Promise<void> {
+    // A whole history drawn is not news: the jump button counts only what comes in after it.
+    const done = this.follow?.hush();
+    try {
+      await this.replayEntries(sessionId);
+    } finally {
+      done?.();
+    }
+  }
+
+  private async replayEntries(sessionId: string): Promise<void> {
     const store = this.sessionStore;
     const { entries, omitted } = store
       ? await store.read(sessionId, this.plugin.vaultPath, REPLAY_CAP)
@@ -4057,9 +4072,9 @@ export class ChatView extends ItemView implements MirrorSource {
     this.goalAfterTurn(event);
     this.maybeRelease(event);
     this.statusline?.render(this.store.state);
-    // A message just sent: the view goes to it, wherever it was scrolled.
-    if (event.kind === 'user-turn') this.scrollToEnd();
-    else this.scrollToBottom();
+    // A new turn follows only while you are at the bottom (2.3.1, ICOR-86): a bot's message, a held follow-up or a
+    // goal's next step never pulls you down from what you read. Your own message took you down when you sent it.
+    this.scrollToBottom();
   }
 
   /* ----------------------------------------------------------------- bots */
@@ -4451,10 +4466,10 @@ export class ChatView extends ItemView implements MirrorSource {
       const n = registry.threadMessages(thread).length;
       await this.plugin.post.card({
         kind: 'budget', thread, to: root?.from ?? from, from,
-        text: `${n} messages on "${threadGist(root?.request ?? text, 80)}". ${origin.name} wants to send ${toName}: ${threadGist(text, 160)}`,
+        text: budgetCardText(this.plugin.post.nameOf(from), toName, n, threadGist(root?.request ?? text, 80), threadGist(text, 160)),
         held: { from, to, text: text.trim(), kind, re: reOf },
       });
-      return `This thread has carried ${n} messages, its limit. The person was asked in their chat whether you go on; your message is held and goes only if they say so. Stop messaging about it now.`;
+      return `This thread has carried ${n} messages, its limit. The person was asked in their chat whether you keep going; your message is held and goes only if they say so. Stop messaging about it now.`;
     }
     const id = await this.plugin.post.send({ from, to, text, kind, re: reOf, thread, forPerson: opts.forPerson ?? null });
     // The main chats it passes see it go by, without a turn of their own.
@@ -4578,6 +4593,8 @@ export class ChatView extends ItemView implements MirrorSource {
         id: c.id, kind: c.kind, from: c.from, text: ask.question ? ask.text : c.text, title: personCardTitle(c.kind, this.plugin.post.nameOf(c.from)), other,
         kindWord: cardKindWord(c.kind, c.text), question: c.kind === 'for-you' && ask.question, options: ask.options,
         fromName: this.plugin.post.nameOf(c.from), also: (c.alsoFrom ?? []).map((p) => this.plugin.post.nameOf(p)),
+        // Waiting since before this chat was opened: drawn late (the bots load after the chat), never counted as new.
+        old: c.at < (this.follow?.since ?? 0),
       };
     });
     this.stream.paintCards(cards);
@@ -5000,9 +5017,9 @@ export class ChatView extends ItemView implements MirrorSource {
     }
     if (event.kind === 'session' && event.model) this.composer?.setModel(event.model);
     this.statusline?.render(this.store.state);
-    // A message just sent: the view goes to it, wherever it was scrolled.
-    if (event.kind === 'user-turn') this.scrollToEnd();
-    else this.scrollToBottom();
+    // A new turn follows only while you are at the bottom (2.3.1, ICOR-86): a bot's message, a held follow-up or a
+    // goal's next step never pulls you down from what you read. Your own message took you down when you sent it.
+    this.scrollToBottom();
   }
 
   /** The phone's send: to the computer, whose chat answers and comes back through the mirror. */
@@ -5068,6 +5085,7 @@ export class ChatView extends ItemView implements MirrorSource {
   sendFromPhone(text: string, images: TurnPicture[], context: unknown): void {
     if (!text.trim() && !images.length) return;
     const attachments: Attachment[] = images.map((i, n) => ({ id: `phone-${Date.now()}-${n}`, name: i.name, mediaType: i.mediaType, data: i.data, previewUrl: `data:${i.mediaType};base64,${i.data}` }));
+    this.scrollToEnd();
     void this.submit(text, attachments, { phone: { context: (context as NoteContext | null) ?? null } });
   }
 
@@ -5990,10 +6008,7 @@ export class ChatView extends ItemView implements MirrorSource {
    * wanted.
    */
   private scrollToBottom(): void {
-    const el = this.scroller;
-    if (!el) return;
-    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 160;
-    if (nearBottom) window.requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
+    this.follow?.follow();
   }
 
   /* THE CONVERSATION MOVES WITH THE BOX. When the pane gets shorter (a phone's
@@ -6007,8 +6022,12 @@ export class ChatView extends ItemView implements MirrorSource {
     const observer = new ResizeObserver(() => {
       const now = el.clientHeight;
       const delta = last - now;
+      const was = last;
       last = now;
-      if (delta !== 0) el.scrollTop += delta;
+      // A pane hidden for a moment (no height) is not a resize; and reading further up, what you read stays put (ICOR-86).
+      if (delta === 0 || now === 0 || was === 0) return;
+      if (this.follow?.following === false) return;
+      el.scrollTop += delta;
     });
     observer.observe(el);
     this.register(() => observer.disconnect());
@@ -6026,13 +6045,7 @@ export class ChatView extends ItemView implements MirrorSource {
   }
 
   private scrollToEnd(): void {
-    const el = this.scroller;
-    if (!el) return;
-    // Two frames: the first lets the replayed blocks lay out, the second
-    // measures a scrollHeight that is finally true.
-    window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
-    });
+    this.follow?.jump();
   }
 }
 
