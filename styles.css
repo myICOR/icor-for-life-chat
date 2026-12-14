@@ -6255,3 +6255,106 @@ body.aic-simple .aic-root .aic-activity .aic-toolgroup, body.aic-simple .aic-roo
 .is-phone .aic-root .aic-jump { min-width: 44px; height: 44px; }
 .aic-root.is-in-helper .aic-jump,
 .aic-root.is-in-talk .aic-jump { display: none; }
+
+/* 2.3.2 (ICOR-87): the image menu. Obsidian's menu sits below its modal layer,
+   where the lightbox is; the picture's menu opens above it. A long press on a
+   phone opens this menu, not the system's own picture callout. */
+.menu.aic-image-menu {
+  z-index: calc(var(--layer-modal, 200) + 1);
+}
+.aic-root img.aic-zoomable,
+.aic-lightbox-img {
+  -webkit-touch-callout: none;
+}
+
+/* Reading and decision controls scale with the vault's editor font. */
+.aic-root {
+  --ik-t-read: max(15px, calc(var(--font-text-size, 16px) * 0.9375));
+  --ik-t-ui: max(13.5px, calc(var(--font-text-size, 16px) * 0.84375));
+  --ik-t-meta: max(12px, calc(var(--font-text-size, 16px) * 0.75));
+}
+.aic-root .aic-assistant {
+  max-width: min(100%, 68ch);
+  padding: 0;
+  background: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+.aic-root .aic-assistant, .aic-root .aic-user-text, .aic-root .aic-group-answer__body,
+.aic-root .aic-composer textarea.aic-input.aic-input.aic-input.aic-input {
+  font-family: var(--aic-body, var(--font-interface));
+  font-size: var(--ik-t-read, 15px);
+  line-height: 1.6;
+}
+.aic-root .aic-assistant table { display: block; max-width: 100%; overflow-x: auto; }
+.aic-root .aic-assistant code { font-family: var(--font-monospace); }
+.aic-root .aic-dock { max-height: 68%; overflow-y: auto; }
+.aic-root.aic-writing-full .aic-dock { max-height: none; }
+.aic-results, .aic-context-info, .aic-decisions, .aic-pending {
+  margin-inline: auto;
+  max-width: 70ch;
+  font-size: var(--ik-t-ui, 13.5px);
+  line-height: 1.48;
+  overflow-wrap: anywhere;
+}
+.aic-results, .aic-context-info { color: var(--text-muted); padding-block: var(--size-4-1, 4px); }
+.aic-context-info { max-height: 22vh; overflow-y: auto; }
+.aic-results summary, .aic-context-info summary {
+  font-size: var(--ik-t-meta, 12px);
+  line-height: 1.34;
+  cursor: pointer;
+}
+.aic-results > div { color: var(--text-normal); white-space: pre-wrap; }
+.aic-results > div:nth-of-type(3n+1) { margin-top: var(--size-4-2, 8px); font-weight: var(--font-semibold); }
+.aic-decisions { max-height: 32vh; overflow-y: auto; }
+.aic-decisions-nav, .aic-pending { display: flex; align-items: center; flex-wrap: wrap; gap: var(--size-4-1, 4px); }
+.aic-pending textarea { min-width: 6ch; flex: 1; font-size: inherit; }
+.aic-root .aic-decisions [hidden], .aic-root .aic-decisions[hidden] { display: none; }
+.aic-root .aic-decisions .aic-pcard { gap: var(--size-4-1, 4px); margin-block: 4px 8px; padding: 8px 10px; }
+.aic-root .aic-pcard__kind, .aic-root .aic-pcard__foot { flex-wrap: wrap; }
+.aic-root .aic-pcard__kindword { flex: none; white-space: nowrap; font-size: var(--ik-t-meta, 12px); }
+.aic-root .aic-pcard__kindsub { display: none; }
+.aic-root .aic-pcard__body { font-size: var(--ik-t-ui, 13.5px); line-height: 1.48; }
+.aic-root .aic-pcard__body p { margin-block: 0; }
+.aic-root .aic-pcard__options button { white-space: normal; height: auto; overflow-wrap: anywhere; }
+.aic-root :is(.aic-results,.aic-context-info,.aic-decisions,.aic-pending) :focus-visible { outline: var(--ik-focus-w, 1.5px) solid var(--aic-focus-edge); outline-offset: -1px; }
+@media (pointer: coarse) {
+  .aic-root.aic-root.aic-root :is(.aic-dock,.aic-results,.aic-group__head) :is(button,input,summary,select) { min-height: var(--ik-touch, 44px); }
+}
+
+
+.aic-root.aic-root.aic-root .aic-pickers > .aic-provider-btn,
+.aic-root.aic-root.aic-root .aic-pickers > .aic-text-btn,
+.aic-root.aic-root.aic-root .aic-pane-header .aic-icon-btn:is(.aic-handoff-off,.aic-rc-off) { display: none; }
+.aic-root .aic-pickers { min-width: 0; max-width: 100%; }
+.aic-root.aic-root.aic-root .aic-pcard__options button { min-height: 32px; padding-inline: var(--size-4-2, 8px); font-size: var(--ik-t-ui, 13.5px); }
+.aic-root .aic-results { margin-block: 10px; }
+.aic-root .aic-decisions-nav { justify-content: flex-end; font-size: var(--ik-t-meta, 12px); }
+.aic-root .aic-decisions-nav span { margin-right: auto; }
+.aic-root .aic-decisions-nav button { font-size: inherit; }
+@media (pointer: coarse) {
+  .aic-root.aic-root.aic-root .aic-pcard__options button { min-height: var(--ik-touch, 44px); }
+}
+
+.aic-root .aic-dock > :is(.aic-decisions,.aic-composer,.aic-meta,.aic-context-info,.aic-pending),
+.aic-root .aic-results { width: 100%; max-width: calc(var(--ik-t-read, 15px) * 40); }
+.aic-root .aic-column { max-width: calc(var(--ik-t-read, 15px) * 40 + 32px); }
+.aic-root .aic-results { padding-inline: 0; }
+.aic-root .aic-decisions-nav button { height: 28px; }
+.aic-root.has-decisions .aic-dock .aic-composer:not(.is-full) { padding-block: 8px; }
+.aic-root.has-decisions .aic-dock .aic-composer:not(.is-full) > .aic-input { min-height: 24px; }
+.aic-root.has-decisions .aic-dock .aic-tray { margin-bottom: 4px; }
+.aic-root.has-decisions .aic-column { padding-block: 12px; }
+
+@media (pointer: coarse) {
+  .aic-root.aic-root.aic-root.aic-root .aic-dock :is(button,input,summary),
+  .aic-root.aic-root.aic-root.aic-root .aic-action .aic-seg--lean .aic-seg-btn,
+  .aic-root.aic-root.aic-root.aic-root .aic-results :is(summary,button),
+  .aic-root.aic-root.aic-root.aic-root .aic-group__head :is(input,button,select) {
+    min-height: var(--ik-touch, 44px);
+    min-width: var(--ik-touch, 44px);
+  }
+  .aic-root .aic-decisions-nav { flex-wrap: wrap; }
+  .aic-root .aic-decisions { max-height: 36vh; }
+  .aic-root .aic-action { flex-wrap: wrap; }
+}

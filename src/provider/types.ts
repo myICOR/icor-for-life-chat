@@ -1,3 +1,4 @@
+import type { Lookup, Capture, RangeRead } from '../obsidian/icor';
 /* THE PROVIDER SEAM. The one interface the view talks to, and the one every
  * agent runtime implements.
  *
@@ -232,6 +233,7 @@ export interface MessageBotOptions {
   done?: boolean;
   /** What the person must decide or know: a card in the chat they work in. */
   forPerson?: string | null;
+  forwardRequest?: string | null;
 }
 
 export interface ObsidianBridge {
@@ -240,7 +242,9 @@ export interface ObsidianBridge {
   /** Opens a note or file of the vault; says what it did, or why it could not. */
   openNote(path: string, newTab: boolean): Promise<string>;
   /** An open note as it is in the editor, unsaved edits included; a canvas as its cards and lines; else the file. */
-  readOpen(path?: string): Promise<string>;
+  readOpen(path?: string, range?: RangeRead): Promise<string>;
+  lookup?(input: Lookup): Promise<string>;
+  capture?(input: Capture): Promise<string>;
   /** Puts a place in front: a heading or line of a note (scrolled to, optionally selected), or cards of a canvas; optionally beside the current one. */
   show(input: ShowInput): Promise<string>;
   /** Edits a canvas through its open view, so each change appears and nothing unsaved is lost. */

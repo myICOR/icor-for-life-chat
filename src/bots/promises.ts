@@ -83,7 +83,8 @@ export function readPledges(raw: unknown): Pledge[] {
       nudges: typeof r.nudges === 'number' ? r.nudges : 0,
     });
   }
-  return out.slice(-PLEDGE_CAP);
+  const history = new Set(out.filter((p) => p.state !== 'open').slice(-PLEDGE_CAP));
+  return out.filter((p) => p.state === 'open' || history.has(p));
 }
 
 /** What a party owes and has not kept, oldest first. */

@@ -1,4 +1,4 @@
-/* ICOR kit 1.15.0, copied from icor-for-life-objects/kit by kit/sync.mjs. Do not edit this copy: change kit/ in ICOR Objects, then sync. */
+/* ICOR kit 1.17.0, copied from icor-for-life-objects/kit by kit/sync.mjs. Do not edit this copy: change kit/ in ICOR Objects, then sync. */
 /* ICOR kit: an object's avatar (kit 1.11.0, feedback, 6 Dec 2026: "For person we should add a profile image property that
  * gets used across the app e.g. in the map it would show those images. same for companies with company logos. and if no
  * image is added it shows only the object icon.")

@@ -1,4 +1,4 @@
-/* ICOR kit 1.15.0, copied from icor-for-life-objects/kit by kit/sync.mjs. Do not edit this copy: change kit/ in ICOR Objects, then sync. */
+/* ICOR kit 1.17.0, copied from icor-for-life-objects/kit by kit/sync.mjs. Do not edit this copy: change kit/ in ICOR Objects, then sync. */
 /* ICOR kit 1.2.0: the settings page every ICOR for Life plugin draws (kit/settings.ts draws the parts), and the type
    badge (kit/index.ts typeBadge) every plugin draws the same way. It sits on
    INKLINE's plugin kit (ik-btn, ik-field, ik-key, ik-chip, ik-seg, ik-empty) and reads only its tokens, each with

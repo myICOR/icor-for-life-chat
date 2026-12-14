@@ -37,9 +37,8 @@ export interface ContextRef {
  * An attachment is a `@"path"` reference the CLI reads in full before the
  * model answers. Twelve of those is a generous message; a tag with two hundred
  * notes under it would be two hundred files read up front, most of them for
- * nothing. The rest are LISTED, and the model reads what it needs. The list is
- * still the whole group, so nothing the user added is silently dropped - the
- * cap changes how a note arrives, never whether it is named.
+ * nothing. Additional paths are listed within a separate character budget.
+ * A count and group name identify the remainder for lookup.
  */
 export const ATTACH_CAP = 12;
 
@@ -61,6 +60,7 @@ export function contextRefsBlock(refs: readonly ContextRef[], exclude: string | 
   if (refs.length === 0) return '';
   const seen = new Set<string>(exclude ? [exclude] : []);
   let attached = 0;
+  let remaining = 2400;
   const lines: string[] = [];
   for (const ref of refs) {
     const fresh = ref.paths.filter((p) => {
@@ -81,7 +81,13 @@ export function contextRefsBlock(refs: readonly ContextRef[], exclude: string | 
     }
     if (listed.length > 0) {
       lines.push('More notes in this context, read them on demand:');
-      for (const path of listed) lines.push(path);
+      let omitted = 0;
+      for (const path of listed) {
+        if (path.length + 1 > remaining) { omitted++; continue; }
+        remaining -= path.length + 1;
+        lines.push(path);
+      }
+      if (omitted) lines.push(`[${omitted} more paths deferred. Look up ${ref.label} in the vault before claiming full coverage.]`);
     }
   }
   return lines.join('\n');

@@ -11,7 +11,7 @@ export const REPLY_GUIDE = [
   'How your replies are shown: this chat renders Obsidian Markdown, read in Obsidian on a computer or a phone.',
   '- When you mention a note, file or picture in this vault, link it with its path from the vault root: [[02 Journal/2026/12/2026-12-01_example.md|Today was amazing]]. The person taps it to open it. Never write an absolute file path, a file:// link or a Markdown link to a vault file.',
   '- To show a note, a section of one, or a picture inside your reply, embed it: ![[path/to/note.md]], ![[path/to/note.md#Heading]], ![[10 Files/Images/photo.png]].',
-  '- Use Markdown tables, lists, checklists and code blocks where they help. Keep answers short.',
+  '- Use Markdown tables, lists, checklists and code blocks where they help. Keep answers short. Lead with the conclusion and link to the exact source heading.',
   '- For work with three or more steps, keep a step list with your to-do or plan tool when you have one (TodoWrite on Claude, update_plan on Codex): write the steps in plain words first, mark one as in progress while you do it (with its words while it runs, such as "Reading the notes"), and mark each done as soon as it is. The person sees the list as a card above your work. Skip it for a quick answer.',
 ].join('\n');
 

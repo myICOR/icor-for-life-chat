@@ -1,3 +1,5 @@
+import { compatible, VaultReview, reviewVault, interruptedReview } from './vault/compatibility';
+import { invalidateSkills } from './vault/vaultContext';
 /* ICOR AI Chat - a chat panel inside the vault.
  *
  * The plugin is a window, not a second brain: it hosts an agent runtime's
@@ -22,7 +24,7 @@ import { completionProblems, replyText, resolveTarget, sameParty, threadGist } f
 import type { Party } from './bots/botMessages';
 import type { PostBox } from './bots/post';
 import type { MessageBotOptions } from './provider/types';
-import { runGroupMember } from './bots/groupRunner';
+import { inRoom, runGroupMember } from './bots/groupRunner';
 import { deleteNeedsConfirm } from './bots/sessionList';
 import type { SessionAction } from './bots/sessionList';
 import { ConfirmModal } from './view/ConfirmModal';
@@ -383,10 +385,29 @@ export default class IcorChatPlugin extends Plugin {
   }
 
   override async onload(): Promise<void> {
+    const changed = (f: { path: string }, old?: string) => {
+      if (/skills\//i.test(f.path + (old ?? ''))) invalidateSkills(this.app.vault.adapter);
+    };
+    this.registerEvent(this.app.vault.on('modify', changed));
+    this.registerEvent(this.app.vault.on('create', changed));
+    this.registerEvent(this.app.vault.on('delete', changed));
+    this.registerEvent(this.app.vault.on('rename', changed));
     /* THE UPDATE GUARD (ICOR kit 1.12.3, 1.8.0-test.34): before anything reads or writes, it reads the last version
        that ran. A breaking update waits for the person's OK, with a backup first; no change is listed yet. */
     this.guard = updateGuard(this, { changes: BREAKING_CHANGES, views: [VIEW_TYPE_CHAT, VIEW_TYPE_GROUP, VIEW_TYPE_BOTS, VIEW_TYPE_BOT_DETAILS] });
     await this.guard.check();
+    this.addCommand({ id: 'review-folder', name: 'Review folder compatibility', callback: () => { new VaultReview(this.app).open(); } });
+    this.app.workspace.onLayoutReady(() => {
+      const adapter = this.app.vault.adapter;
+      void adapter.exists('_System/schema.json').then(async (installed) => {
+        if (!installed) return;
+        const plan = await reviewVault(adapter);
+        if (plan.changes.length || plan.issues.length || await interruptedReview(adapter)) {
+          const note = new Notice('ICOR Agents · Folder review available. Chat remains available.', 10000);
+          note.noticeEl.createEl('button', { text: 'Review' }).onclick = () => { note.hide(); new VaultReview(this.app).open(); };
+        }
+      });
+    });
     /* Node's modules and the two runtimes (Claude Code, Codex), on the computer only, before anything reaches for
        them; on a phone or tablet both answer with nothing and the own-key engine is what there is (2.0.2). */
     if (await loadNode()) await loadRuntimes();
@@ -2343,6 +2364,7 @@ export default class IcorChatPlugin extends Plugin {
 
   /** The person starts a team's project, or a task under one (2.3.0): owned by the project's bot, else the lead. */
   async newTeamSession(team: string, kind: SessionKind, parent: string | null, ownerId: string | null = null): Promise<void> {
+    if (!await compatible(this.app.vault.adapter)) { new VaultReview(this.app).open(); return; }
     const group = this.bots.group(team);
     if (!group) return;
     const owner = this.bots.byId(ownerId ?? group.lead);
@@ -2367,6 +2389,7 @@ export default class IcorChatPlugin extends Plugin {
    * first message gives it its name (its first words, up to six); it can be renamed in place any time.
    */
   async newNestedSession(botId: string, kind: SessionKind = 'project', parent: string | null = null): Promise<void> {
+    if (!await compatible(this.app.vault.adapter)) { new VaultReview(this.app).open(); return; }
     const bot = this.bots.byId(botId);
     if (!bot) return;
     const n = await this.bots.createUnnamedNested(bot, { kind, ...(kind === 'task' && parent ? { parent } : {}) });
@@ -2381,6 +2404,7 @@ export default class IcorChatPlugin extends Plugin {
    * result is the only thing the bot may report.
    */
   async startNestedSessionFor(botId: string, rawName: string, brief: string, from: string | null): Promise<string> {
+    if (!await compatible(this.app.vault.adapter)) return 'Review folder compatibility before starting a nested session.';
     const bot = this.bots.byId(botId);
     if (!bot) return 'No session was started: the bot is no longer in the bots folder.';
     const name = sessionName(rawName);
@@ -2401,6 +2425,7 @@ export default class IcorChatPlugin extends Plugin {
    * completion report, which closes it and comes back to the session that started it. The result says what was made.
    */
   async startAgentSessionFor(botId: string, kind: SessionKind, rawName: string, brief: string, opts: { project?: string | null; serves?: string | null }, fromId: string | null): Promise<string> {
+    if (!await compatible(this.app.vault.adapter)) return 'Review folder compatibility before starting a project or task.';
     const what = kindLabel(kind);
     const bot = this.bots.byId(botId);
     if (!bot) return `No ${what} was started: the bot is no longer in the bots folder.`;
@@ -2454,6 +2479,7 @@ export default class IcorChatPlugin extends Plugin {
    * chat (its lead), from a team project (a task under it), or by the person from the Bots list.
    */
   async startTeamSessionFor(groupId: string, kind: SessionKind, rawName: string, brief: string, opts: { project?: string | null; owner?: string | null }, from: NestedSession | null): Promise<string> {
+    if (!await compatible(this.app.vault.adapter)) return 'Review folder compatibility before starting a project or task.';
     const what = kindLabel(kind);
     const group = this.bots.group(groupId);
     if (!group) return `No ${what} was started: that team is gone.`;
@@ -2518,7 +2544,7 @@ export default class IcorChatPlugin extends Plugin {
       }
     }
     const kind = opts.done ? 'done' : opts.handover ? 'handover' : 'ask';
-    const id = await this.post.send({ from, to, text, kind, re: re?.id ?? null, thread: re ? (re.thread ?? re.id) : null, forPerson: opts.forPerson ?? null });
+    const id = await this.post.send({ from, to, text, kind, re: re?.id ?? null, thread: re ? (re.thread ?? re.id) : null, forPerson: opts.forPerson ?? null, forwardRequest: opts.forwardRequest ?? null });
     return replyText({ id, to, state: 'delivered', text: '' }, this.post.nameOf(to));
   }
 
@@ -2528,7 +2554,7 @@ export default class IcorChatPlugin extends Plugin {
   /** A team's chat as a place messages are delivered to (2.3.0): its lead answers there, in the team's own session. */
   teamBox(groupId: string): PostBox {
     return {
-      relay: async (text: string): Promise<string> => {
+      relay: (text: string): Promise<string> => inRoom(groupId, async () => {
         const group = this.bots.group(groupId);
         if (!group) throw new Error('that team is gone');
         const lead = this.bots.byId(group.lead);
@@ -2539,19 +2565,19 @@ export default class IcorChatPlugin extends Plugin {
         const at = Date.now();
         const view = this.app.workspace.getLeavesOfType(VIEW_TYPE_GROUP).map((l) => l.view).find((v): v is GroupView => v instanceof GroupView && v.teamId === groupId) ?? null;
         const card = view?.showIncoming(text) ?? null;
-        const answer = (await runGroupMember(this, group, lead, n, `${notes.length ? `${notes.join('\n')}\n\n` : ''}${text}`, undefined, { lead: true })).trim();
+        const answer = (await runGroupMember(this, group, lead, n, `${notes.length ? `${notes.join('\n')}\n\n` : ''}${text}`, view && card ? (r) => view.askApproval(card, lead, r) : undefined, { lead: true })).trim();
         await this.bots.appendGroup(group, `> **Message to the team** · ${new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: ${threadGist(text, 400)}\n\n**[[${lead.id}]]** · ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}\n\n${answer}\n`, Date.now());
         if (card) await view!.paintIncomingAnswer(card, lead, answer);
         return answer;
-      },
+      }),
       tellBot: (note: string): void => {
         this.teamNotes.set(groupId, [...(this.teamNotes.get(groupId) ?? []), note]);
       },
-      sendAsPerson: (text: string): void => {
-        void this.openGroup(groupId).then(() => {
+      sendAsPerson: async (text: string): Promise<void> => {
+        await this.openGroup(groupId);
           const view = this.app.workspace.getLeavesOfType(VIEW_TYPE_GROUP).map((l) => l.view).find((v): v is GroupView => v instanceof GroupView && v.teamId === groupId);
-          view?.sendFromCard(text);
-        });
+          if (!view) throw new Error('Team unavailable');
+          await view.sendFromCard(text);
       },
     };
   }

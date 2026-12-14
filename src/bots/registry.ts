@@ -1,3 +1,4 @@
+import { compatible } from '../vault/compatibility';
 /* The bots of this vault, read from their folders and kept current.
  *
  * The files are the truth: every change the Bots tab or the details page makes
@@ -24,9 +25,9 @@ import type { PhoneBot } from '../phone/protocol';
 import { RECENT_JOURNAL_CHARS, journalFolder, journalHeadings, journalNoteHead, journalPath, renderJournalEntries } from './journal';
 import type { JournalEntry } from './journal';
 import { byDay, conversationNoteHead, conversationNotePath, dayOf, linkMentions, renderTurns } from './conversation';
-import { CARD_CAP, EXCHANGE_CAP, budgetLeft, sameCardContent, sameParty, cardsFor, exchangesBetween, newCardId, openJobsFor, raiseBudget, readExchanges, threadMessages, threadRoot } from './botMessages';
+import { compactRecord, budgetLeft, sameParty, cardsFor, exchangesBetween, newCardId, openJobsFor, raiseBudget, readExchanges, threadMessages, threadRoot } from './botMessages';
 import type { Step } from '../state/steps';
-import { PLEDGE_CAP, newPledgeId, openPledgesBy } from './promises';
+import { newPledgeId, openPledgesBy } from './promises';
 import type { Pledge } from './promises';
 import type { CardKind, Exchange, ExchangeState, ExchangeStore, Party, PersonCard } from './botMessages';
 import { lastPersonLine, parseGroupNote, nestedKey, nestedNotePath, nestedUnder, readStore, groupNotePath, groupKey, sessionId, sessionKeyOfNote, sessionNoteHead, sessionNameFromMessage, uniqueName, NEW_SESSION_NAME, NEW_GROUP_NAME } from './sessions';
@@ -1202,11 +1203,12 @@ export class BotRegistry extends Events {
         const team = n.team ? this.group(n.team) : null;
         const teamNote = team && !projNote ? this.app.vault.getMarkdownFiles().filter((f) => f.basename.endsWith(` Group · ${team.name} conversation`.replace(/[\\/:*?"<>|#^[\]]/g, '-'))).sort((a, b) => b.basename.localeCompare(a.basename))[0] ?? null : null;
         const parent = projNote ?? teamNote ?? this.conversationNotes(bot).find((f) => f.basename.startsWith(`${started} `));
-        const servesFile = n.serves ? this.app.vault.getAbstractFileByPath(n.serves) : null;
+        const supported = !n.group && await compatible(this.app.vault.adapter);
+        const servesFile = supported && n.serves ? this.app.vault.getAbstractFileByPath(n.serves) : null;
         await this.app.vault.create(path, `${sessionNoteHead({
           day, provider, botLink: `[[${link}]]`, session: n.name,
           parentLink: parent ? `[[${this.app.metadataCache.fileToLinktext(parent, path, true)}]]` : null,
-          ...(n.group ? {} : { kind: sessionKind(n) }),
+          ...(supported ? { kind: sessionKind(n) } : {}),
           ...(servesFile instanceof TFile ? { projectLink: `[[${this.app.metadataCache.fileToLinktext(servesFile, path, true)}]]` } : {}),
         })}${text}`);
       }
@@ -1305,15 +1307,14 @@ export class BotRegistry extends Events {
     }
   }
 
-  private async saveExchanges(): Promise<void> {
-    this.exchangeData.exchanges = this.exchangeData.exchanges.slice(-EXCHANGE_CAP);
-    this.exchangeData.cards = (this.exchangeData.cards ?? []).slice(-CARD_CAP);
-    this.exchangeData.pledges = (this.exchangeData.pledges ?? []).slice(-PLEDGE_CAP);
-    try {
-      await this.app.vault.adapter.write(this.exchangesPath, JSON.stringify(this.exchangeData, null, 2));
-    } catch {
-      // Kept for this run.
-    }
+  private writes = Promise.resolve();
+
+  async saveExchanges(): Promise<void> {
+    Object.assign(this.exchangeData, compactRecord(this.exchangeData));
+    const data = JSON.stringify(this.exchangeData, null, 2);
+    const write = this.writes.then(async () => { await this.app.vault.adapter.write(this.exchangesPath, data); });
+    this.writes = write.catch(() => { new Notice('Could not save bot messages. Check vault storage before closing.'); });
+    await write;
     this.trigger('exchange');
   }
 
@@ -1385,32 +1386,21 @@ export class BotRegistry extends Events {
   }
 
   /** A card for the person in the chat where the thread began; a budget card only once per thread while one is up. */
-  async addCard(c: { kind: CardKind; thread: string; to: Party; from: Party; text: string; held?: PersonCard['held'] }): Promise<PersonCard | null> {
+  async addCard(c: { requestId?: string; kind: CardKind; thread: string; to: Party; from: Party; text: string; held?: PersonCard['held'] }): Promise<PersonCard | null> {
     const cards = (this.exchangeData.cards ??= []);
     if (c.kind === 'budget' && cards.some((x) => x.kind === 'budget' && x.thread === c.thread && !x.settled)) return null;
-    // The same words from the same bot, not settled yet: one card, not two (a bot asking its question again).
-    const gist = (t: string) => t.replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 80);
-    if (cards.some((x) => !x.settled && x.kind === c.kind && sameParty(x.from, c.from) && sameParty(x.to, c.to) && gist(x.text) === gist(c.text))) return null;
-    /* One question, one card (2.1.3), and one piece of news, one card (2.1.6): a bot passing on a question or news
-       that is already an open card joins that card instead of making another one. In the same chat or thread by most
-       of their words; in another chat only when it names the same thing and is from the last six hours. */
-    if (c.kind === 'for-you' || c.kind === 'finished') {
-      const now = Date.now();
-      const open = cards.find((x) => {
-        if (x.settled || (x.kind !== 'for-you' && x.kind !== 'finished')) return false;
-        const near = sameParty(x.to, c.to) || x.thread === c.thread;
-        if (!near && now - x.at > 6 * 60 * 60 * 1000) return false;
-        return sameCardContent(x, c, near);
-      });
-      if (open) {
-        if (!sameParty(open.from, c.from) && !(open.alsoFrom ?? []).some((p) => sameParty(p, c.from))) {
-          open.alsoFrom = [...(open.alsoFrom ?? []), c.from];
+    // Only the same request at the same origin can be forwarded. Never infer consent from similar words.
+    if (c.requestId) {
+      const known = cards.find((x) => x.requestId === c.requestId && sameParty(x.to, c.to) && x.kind === c.kind);
+      if (known && known.text === c.text) {
+        if (!known.settled && !sameParty(known.from, c.from) && !known.alsoFrom?.some((p) => sameParty(p, c.from))) {
+          known.alsoFrom = [...(known.alsoFrom ?? []), c.from];
           await this.saveExchanges();
         }
         return null;
       }
     }
-    const card: PersonCard = { id: newCardId(), kind: c.kind, thread: c.thread, to: c.to, from: c.from, text: c.text, at: Date.now(), settled: false, held: c.held ?? null };
+    const card: PersonCard = { id: newCardId(), requestId: c.requestId, kind: c.kind, thread: c.thread, to: c.to, from: c.from, text: c.text, at: Date.now(), settled: false, held: c.held ?? null };
     cards.push(card);
     await this.saveExchanges();
     this.trigger('card', card);
@@ -1464,7 +1454,7 @@ export class BotRegistry extends Events {
     const c = this.card(id);
     if (!c || c.settled) return;
     c.settled = true;
-    await this.saveExchanges();
+    try { await this.saveExchanges(); } catch (error) { c.settled = false; throw error; }
   }
 
   /** A failed message tried again (1.8.0-test.25): waiting once more, its old reason gone. */

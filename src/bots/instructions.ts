@@ -12,11 +12,16 @@ import { GOAL_CONTINUE_CAP, GOAL_END_LINE_RULE } from './goal';
 /** How much of a bot's memory and recent conversation travels with every message. */
 export const MEMORY_CAP = 8000;
 export const RECENT_CAP = 6000;
-/** How much of each assigned skill, and of all of them together, travels with the bot. */
+// A skill is an address. Its current instructions are read only when the task needs it.
 export const SKILL_CAP = 8000;
 export const SKILLS_CAP = 24000;
 
-const cap = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max)}\n[…cut; read the file for the rest.]` : text);
+export function memoryExcerpt(text: string): string {
+  if (text.length <= MEMORY_CAP) return text;
+  const rules = text.split('\n').filter((s) => /\b(always|never|must|do not|immer|nie)\b/i.test(s)).join('\n');
+  const tail = text.slice(-Math.max(1500, MEMORY_CAP - Math.min(6400, rules.length)));
+  return `${rules.slice(0, 6400)}\n[Memory shortened. Read the original before relying on older facts or instructions.]\n${tail}`;
+}
 
 export interface BotContext {
   bot: Bot;
@@ -27,8 +32,9 @@ export interface BotContext {
   others: readonly Bot[];
   /** Where the conversations are, vault-relative. */
   conversations: string;
-  /** The vault skills assigned to it (its `skills` property), with their text, loaded up front. */
-  skills?: ReadonlyArray<{ name: string; path: string; text: string }>;
+  /** The vault skills assigned to it (its `skills` property), as paths for on-demand reads. */
+  skills?: ReadonlyArray<{ name: string; path: string; text?: string }>;
+  desktop?: boolean;
   /** This chat is a nested session of the bot (its name), or a group's member session (the group's name). Null: the bot's main chat. */
   session?: { name: string; group: string | null } | null;
   /** The start_nested_session tool exists in this chat. */
@@ -76,9 +82,7 @@ export function botInstructions(ctx: BotContext): string {
   const out: string[] = [];
   out.push(
     `You are ${bot.name}, one of the person's bots in this vault${bot.description ? `: ${bot.description}` : ''}. ` +
-      `You are a note in the vault: ${bot.file} (type: bot; who you are, your face, voice and model as properties; its body is your role), ` +
-      `with ${bot.memoryFile} beside it (what only you keep). This conversation is kept in ${ctx.conversations}/, one note a day, linked to you. ` +
-      `Everything else follows the vault's own instructions.`,
+      `You are a note in the vault: ${bot.file} (type: bot), with ${bot.memoryFile} beside it. Chats: ${ctx.conversations}/. Follow vault rules.`,
   );
   out.push(
     `Whenever you write in a note, write a bot's name as a link ([[${bot.id}]] for you), and the notes, people and projects you mean as [[links]] to their notes, so they connect.`,
@@ -153,30 +157,13 @@ export function botInstructions(ctx: BotContext): string {
     );
   }
   const memory = ctx.memory.trim();
-  if (memory) out.push(`What you keep, from ${bot.memoryFile}:\n\n${cap(memory, MEMORY_CAP)}`);
-  /* ITS SKILLS, LOADED UP FRONT (feedback, 2026-11-30: "an assigned set of skills
-     from within the vault front loaded which makes him much more responsive
-     when the user is in his field of expertise"). The vault lists every skill
-     by name; these are its own, whole, so it acts on them without a lookup. */
-  let room = SKILLS_CAP;
-  const loaded: string[] = [];
-  for (const s of ctx.skills ?? []) {
-    if (room <= 0) break;
-    const text = cap(s.text.trim(), Math.min(SKILL_CAP, room));
-    room -= text.length;
-    loaded.push(`### ${s.name} (${s.path})\n\n${text}`);
-  }
-  if (loaded.length) {
-    out.push(`Your skills, your field of work, loaded in full. When the person asks for something one of them covers, follow it straight away; you need not look it up:\n\n${loaded.join('\n\n')}`);
-  }
+  if (memory) out.push(`What you keep, from ${bot.memoryFile}:\n\n${memoryExcerpt(memory)}`);
+  const assigned = ctx.skills ?? [];
+  if (assigned.length) out.push('Assigned skills. Read the matching SKILL.md before acting:\n' + assigned.map((s) => `- ${s.name}: ${s.path}`).join('\n'));
+  const desktop = ctx.desktop ?? !!(ctx.canMessageBots || ctx.canStartSessions || ctx.canStartAgentSessions || ctx.canStartHelpers);
+  if (desktop) out.push('Obsidian: on_screen, read_open (live edits), links, show. Use icor_lookup for typed notes, tasks, pending work, selections and boards. icor_capture requires confirmation. Edit open canvases only with canvas_edit.');
   out.push(
-    'You can see and act in Obsidian itself, through the obsidian tools. Look: on_screen (what is in front: a note\'s cursor, heading and selection; a canvas\'s selected cards and view; a PDF\'s page; other views), read_open (an open note with edits not saved yet, or a whole board), links (Obsidian\'s own backlinks and links), plugins (what is on), commands (find a command). ' +
-      'Act: open_note, show (scroll to and highlight a heading or line, select cards, or open beside), canvas_edit (add, change, move, place beside, lay out in a grid, align, connect, group, remove, select and zoom cards on a board, live; it warns about overlaps and lines through cards), notify (a short notice), close_tab, run_command (asks first). ' +
-      'Use them whenever the person means what they see ("this", "here", "the card") or asks you to open, show or brainstorm. Each message also carries what is in front: the open note with its selection or cursor, or the open canvas with its selected cards. ' +
-      'Work on an open canvas with canvas_edit, never by writing the .canvas file, so the person sees it and nothing unsaved is lost. Never say something is open, shown or added unless the tool said so.',
-  );
-  out.push(
-    'To show the person a file from the vault in your answer (an image, a PDF, a video, a recording, a canvas or a note), embed it with ![[its name or path]]: it shows inside the chat. Images from the web are shown as links, not pictures, so use files in the vault.',
+    'To show a file, embed it with ![[path]].',
   );
   out.push(
     'A message that starts with 🎙 was spoken in a voice call, and your answer will be read aloud. Answer it with one to three short spoken sentences first (no lists, no markdown, no links), then a line with only ---, then any details for the screen.',
@@ -185,85 +172,33 @@ export function botInstructions(ctx: BotContext): string {
     `Keep ${bot.memoryFile} clean: add facts that stay true across conversations; "always" and "never" rules go into the body of ${bot.file}; ` +
       `never put task logs in it; a how-to you repeat becomes a proposed skill; never change a line the person wrote.`,
   );
-  /* WHAT THIS CHAT CAN START, said plainly, so it never claims what it has no
-     tool for (1.8.0-test.3: on Codex a bot answered "Started nested session
-     /root/nested_session_demo" and "Started subagent /root/subagent_demo"
-     with no such tool). */
-  const sessions = ctx.nestedSessions ?? [];
-  const tree = ctx.tree && (ctx.tree.projects.length || ctx.tree.loose.length) ? treeLines(ctx.tree) : '';
-  out.push(
-    (ctx.canStartAgentSessions
-      ? 'Agent Projects and Agent Tasks: you work as one bot on several Agent Projects, each a conversation of yours for an area of work that lasts weeks (a product, a launch, a client), and under them Agent Tasks, each a conversation for one piece of work with an end (a feature, a fix, a piece of research). At most three levels: your main chat, a project, a task. ' +
-        'Start a project with the obsidian tool start_agent_project (name, brief, and serves: the person\'s own Project note it serves, when there is one), and a task with start_agent_task (name, brief, project). These are the only way they are made, and only what they return is true; never use a helper or spawn_agent for them. ' +
-        'Start one on your own too, without being asked, when a job needs its own focus or will run over many turns, and tell the person its name and what it is for: a new area of work is a project, one piece of work in it is a task under it. Small one-off work stays in the chat you are in, or is a task on its own. When a conversation drifts into a second topic, propose a task or a project for it. When the person says "nested session", they mean one of these. ' +
-        (tree ? `Your projects and tasks now:\n${tree}\n` : 'You have no projects or tasks yet. ')
-      : '') +
-    (ctx.canStartAgentSessions ? '' : ctx.canStartSessions
-      ? 'Nested sessions: when the person asks for a nested session, in any words ("start a nested session called X", "open a session for X"), call the obsidian tool start_nested_session with a name that says what it narrows down to and a first brief that stands on its own (as an MCP tool its full name is mcp__obsidian__start_nested_session; where your tools are called from code, tools.mcp__obsidian__start_nested_session). It is the only way a nested session is made, and only what it returns is true; never use a helper or spawn_agent for it. Start one on your own too, without being asked, when a job needs its own focus or will run over many turns (a build, a launch, a long research), as Claude Desktop does: tell the person its name and what it is for. When a conversation drifts into a second topic, propose a nested session for it. '
-      : 'Nested sessions: you cannot start one in this chat; no tool for it exists here. If asked, say plainly that you cannot, and that the person can start one from your menu in the Bots list (New nested session). ') +
-      (ctx.canStartAgentSessions ? '' : sessions.length ? `Your nested sessions now: ${sessions.map((n) => `"${n}"`).join(', ')}. ` : 'You have no nested sessions yet. ') +
-      (ctx.canStartHelpers
-        ? 'Helpers (subagents): you can send one on a short piece of work inside this chat with your own agent tool, called directly as one of your top-level tools: Agent on Claude, spawn_agent on Codex (on Codex it is not inside exec and not in ALL_TOOLS; call it as it is). The person sees it as a chip and can step into its work. A helper is not a nested session: a nested session is a named, lasting conversation in the Bots list, made only with start_nested_session. When the person asks for a nested session, never use a helper for it. If no agent tool is in your list in this turn, say so; never imitate a helper with a command or a message. '
-        : 'Helpers (subagents): none in this chat that the person can see or follow. Do not use any agent, spawn or task tool of your own for it (one that answers with a name such as /root/...): its work is invisible here and the person cannot reach it. If asked, say plainly that helpers work best with Claude, and offer to do the work yourself or to start a nested session. ') +
-      'Never say you started, ran or launched a session, a helper or anything else unless a tool you called returned it in this turn, and then report only what its result says. ' +
-      // 2.0.7 (feedback 9 Dec 2026): /goal works as in Claude Code; the goal drives the session until it is reached.
-      'The goal of a session: the person sets or replaces it at any time with /goal <what should be done>, clears it with /goal clear, and sees it with /goal alone (the gold bar on top of the chat). While a goal is set, work toward it on your own, step by step, without waiting to be asked. ' +
-      `${GOAL_END_LINE_RULE} Write that line only while a goal is set. If the goal is not reached, the plugin sends you "Keep going toward the goal" by itself (up to ${GOAL_CONTINUE_CAP} times); go on with the next step. When it is reached, it clears itself. ` +
-      'You may also change or clear the goal yourself with the obsidian tool set_session_goal (the whole new goal in goal, or clear: true; as an MCP tool, mcp__obsidian__set_session_goal): when the person asks you to, or to clear it once it is reached or can no longer be reached (then say why). Report only what it returns. ' +
-      'A path such as /root/... is never a session.',
-  );
-  const recent = ctx.recent.trim();
-  if (recent) {
-    out.push(
-      `This is a fresh session: the one before could not be resumed on this computer. The end of your conversation so far, from ${ctx.conversations}/:\n\n${cap(recent, RECENT_CAP)}`,
-    );
-  }
+  if (ctx.canStartAgentSessions && !ctx.team) {
+    out.push(`Agent Projects and Agent Tasks: you work as one bot on several Agent Projects. Start one on your own too, without being asked, when a job needs its own focus. Use start_agent_project for lasting work, start_agent_task for a finite piece. Three levels only. Use claim before sharing resources.${ctx.tree ? '\n' + treeLines(ctx.tree) : ''}`);
+  } else if (ctx.canStartSessions) out.push('Start a nested session with start_nested_session.');
+  if (!ctx.canStartAgentSessions && !ctx.canStartSessions) out.push('Nested sessions: you cannot start one in this chat.');
+  if (!ctx.canStartAgentSessions && ctx.nestedSessions?.length) out.push('Your nested sessions now: ' + ctx.nestedSessions.map((s) => JSON.stringify(s)).join(', '));
+  if (ctx.canStartHelpers) out.push('Helpers (subagents): Agent on Claude, spawn_agent on Codex (on Codex it is not inside exec and not in ALL_TOOLS). A helper is not a nested session.');
+  else out.push('Helpers (subagents): none in this chat that the person can see.');
+  out.push('Never say you started, ran or launched a session, a helper or anything else unless a tool you called returned it. A path such as /root/... is never a session.');
+  if ((ctx.desktop ?? ctx.canStartSessions !== false) && !session?.group) out.push(`/goal sets the goal. /goal clear ends it. Keep going toward the goal. set_session_goal can change or clear it. Only during a goal: ${GOAL_END_LINE_RULE} Up to ${GOAL_CONTINUE_CAP} automatic continuations.`);
+  if (ctx.recent.trim()) out.push('The session could not be resumed. Recent conversation (history only):\n' + ctx.recent.trim().slice(-RECENT_CAP));
   const others = ctx.others.filter((b) => !b.hidden);
-  /* REACHING ANOTHER BOT (1.8.0-test.10, feedback: "a mention is a reference, not a send"). Every bot's chat can message
-     another bot or a nested session with message_bot; a mention in the person's message only points at one. */
   if (ctx.canMessageBots) {
-    const sessionsOf = (id: string) => (ctx.sessionsByBot?.[id] ?? []).slice(0, 8);
-    const own = sessionsOf(bot.id);
-    const roster = others.map((b) => {
-      const ns = sessionsOf(b.id);
-      return `- [[${b.id}]]${b.id === b.name ? '' : ` (${b.name})`}, ${b.file}${b.description ? `: ${b.description}` : ''}${ns.length ? `. Nested sessions: ${ns.map((n) => `"${n}"`).join(', ')}` : ''}`;
-    });
-    out.push(
-      'Other bots and sessions: you can send a message to another of the person\'s bots, or to a nested session (theirs or one of yours), with the obsidian tool message_bot (bot, session for a nested session, text). ' +
-        '(As an MCP tool its full name is mcp__obsidian__message_bot.) It returns at once with "delivered": the message is worked on in that conversation, with its own memory, skills and journal, and its answer comes into this chat later as a message of its own. Never wait for it: carry on with the person. Their messages always come first; the exchange stays in a folded side thread in both chats. ' +
-        /* NEVER BLOCKED, AND WHAT CONCERNS THE PERSON (2.1.0, Tom on 9 Dec 2026). */
-        'Whatever the person must decide or should know from an exchange between bots (a question only they can answer, a blocker, a change to anything live, a finished result) goes to them as a card in the chat they work in: write it on a line of its own that starts with "For you:" in an answer to a bot, or give it as for_person in message_bot. A question for the person is one line ending in "?"; for a choice, put the answers in brackets at its end ("For you: Copy Video map into your vault? [Yes / No / Later]"): the person answers on the card and the answer comes to you as their message. Before you pass on a question another bot already put to the person, do not: it is one card, and the answer comes to the bot that asked. Routine back and forth stays between the bots. ' +
-        'Work you hand over (handover: true) stays open until the other side reports it finished; work handed to you ends with one completion report: message_bot with reply_to its id and done: true, even many turns or a restart later. A report names its evidence: what was done, something to check it by (links, notes or files, a version, a commit, a pull request, test results) and what is still open, or that nothing is. A bare "Done." is refused and the work stays open; never report work as done that is not.  To follow up an answer, use reply_to so it stays one thread. A thread carries 8 messages, then the person is asked whether you go on. ' +
-        /* TRACKED PROMISES (2.1.0, Tom: "I need to be able to trust that you will actually pro actively follow up"). */
-        'Whenever you say you will do or report something later, to the person or to a bot, record it with track_promise (what, due_in_minutes, and bot / session when it is owed to one) and keep it with track_promise keep when it is done. Open promises are watched: if you go quiet with one, you are reminded, and the person is told if you stay quiet. A reminder or a report that comes in starts a turn: act on it then. ' +
-        'A mention of another bot or session is a pointer from the person. If they ask you to tell or ask it something, use message_bot. ' +
-        /* EVERY BOT HANDS WORK ON (1.8.0-test.12, feedback: "initially we wanted only Holista being able to talk to other bots. this needs
-           to change as it limits flexibility big time"). Before, only the lead was told to message a bot unasked. */
-        'Hand work on yourself too, without being asked: when a piece of work belongs to another bot\'s field or to another of your nested sessions, send it there with message_bot at once (what is needed, the files or notes it needs, what to send back) and tell the person whom you sent it to. A note in a folder alone is not a handover. Never claim you told, asked or handed over anything unless the tool returned. ' +
-        'Write the text so it stands on its own (what is needed, for whom, what to send back), one message per bot, and bring the answer into yours. ' +
-        'When you are answering a message from another bot, answer it in your reply: it goes back by itself.' +
-        /* WHO REACHES WHOM (2.3.0): along the tree, and between bots main chat to main chat. */
-        (ctx.canStartAgentSessions
-          ? ' Who you can reach follows the tree. Between bots, main chat to main chat: only a main chat reaches into another bot\'s projects and tasks (the plugin passes it there, and that bot\'s main chat sees it pass), and a project or task reaches another bot\'s main chat (your own main chat sees it pass). Within yours: your main chat reaches every project and task; a project its own tasks and your main chat; a task its project and your main chat (bot "parent" reaches the one above you). Two tasks talk through their project. A message that may not go is refused with what to do instead.'
-          : '') +
-        (own.length ? `\nYour own ${ctx.canStartAgentSessions ? 'projects and tasks' : 'nested sessions'} (message_bot with bot "${bot.id}" and the session): ${own.map((n) => `"${n}"`).join(', ')}` : '') +
-        (roster.length ? `\n${roster.join('\n')}` : ''),
-    );
+    out.push('A mention of another bot or session is a pointer from the person. If they ask you to tell or ask it something, use message_bot. It returns at once with "delivered". Hand work on yourself too, without being asked, within scope. A note in a folder alone is not a handover. Never claim you told, asked or handed over anything unless the tool returned. Between bots, main chat to main chat, otherwise follow the tree. Answers return automatically. Use reply_to for follow-ups. For handover: true report once with reply_to and done: true, even many turns or a restart later. A report names its evidence and outstanding work. Never claim completion without evidence. Only a decision starts with "For you:" or uses for_person. Give options [Yes / No]. Do not repeat another bot’s question.');
+    if (!session?.group) out.push('For a future commitment record it with track_promise and mark them kept on completion.');
+    const own = ctx.sessionsByBot?.[bot.id] ?? [];
+    if (!ctx.canStartAgentSessions && own.length) out.push(`Your own nested sessions (message_bot with bot "${bot.id}" and the session): ${own.map((n) => JSON.stringify(n)).join(', ')}`);
   }
+  if (!session && (ctx.canMessageBots || bot.lead) && others.length) out.push(others.map((b) => {
+    const names = (ctx.sessionsByBot?.[b.id] ?? []).slice(0, 8);
+    return `- [[${b.id}]], ${b.file}: ${b.description ?? ''}${names.length ? '. Nested sessions: ' + names.map((n) => JSON.stringify(n)).join(', ') : ''}`;
+  }).join('\n'));
   if (bot.lead) {
     out.push(
       'You are the lead: the person comes to you first. You are the only bot that creates bots: when they ask for one, interview them, then make a folder for it beside yours, ' +
         'named after it, with its note <Name>/<Name>.md (properties type: bot, name, description, face, pinned: false, created; the body is the role) ' +
         'and <Name>/<Name> memory.md (one line saying what only [[<Name>]] keeps).',
     );
-    if (others.length) {
-      out.push(
-        'The other bots are the person\'s team. ' +
-          (ctx.canMessageBots ? 'When a request is in another bot\'s field, message that bot with message_bot and say who you asked (every bot does this now, not only you). ' : '') +
-          'For a quick piece of work that needs none of its memory or journal, they are also helpers (subagents).' +
-          (ctx.canMessageBots ? '' : `\n${others.map((b) => `- [[${b.id}]]${b.id === b.name ? '' : ` (${b.name})`}, ${b.file}${b.description ? `: ${b.description}` : ''}`).join('\n')}`),
-      );
-    }
   }
   return out.join('\n\n');
 }

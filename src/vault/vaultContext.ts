@@ -31,7 +31,7 @@
  * (parsing a skill, summarising the schema, writing the prompt) takes strings,
  * so it is tested without a vault. */
 
-import { LEGACY_SCHEMA_PATH, SCHEMA_PATHS, schemaSummary, schemaTypeCount } from '../schema';
+import { LEGACY_SCHEMA_PATH, SCHEMA_PATHS, schemaMap, schemaTypeCount } from '../schema';
 import { bashAllowRules, vaultSearchTools } from '../safety/readOnlyShell';
 import type { VaultSearchTools } from '../safety/readOnlyShell';
 export { SCHEMA_PATH, LEGACY_SCHEMA_PATH, SCHEMA_PATHS, schemaTypeCount, schemaFolders, schemaSummary, schemaMap } from '../schema';
@@ -47,7 +47,7 @@ export const SKILL_ROOTS = ['09 AI/Skills', '_System/Skills', '.agents/skills', 
 /** The hidden skill folders, which only the adapter can read. */
 const HIDDEN_SKILL_ROOTS = ['.agents/skills', '.claude/skills'] as const;
 
-/** The longest AGENTS.md sent whole. A longer one is cut, and the cut is said. */
+/** Profile budget. Vault instructions always travel intact. */
 export const AGENTS_CAP = 24_000;
 
 export interface VaultSkill {
@@ -122,7 +122,7 @@ export function vaultContextParts(ctx: VaultContext): string[] {
 
 /**
  * The own-key engine's system prompt: where the model is and what it can do,
- * then the vault's own words. AGENTS.md travels whole (up to the cap), the
+ * then the vault's own words. AGENTS.md travels whole, the
  * skills as a list to read on demand, the schema as its summary.
  */
 export function vaultSystemPrompt(ctx: VaultContext, tools: readonly string[]): string {
@@ -131,17 +131,15 @@ export function vaultSystemPrompt(ctx: VaultContext, tools: readonly string[]): 
   ];
   if (ctx.instructions) {
     const text = ctx.instructions.text.trim();
-    const cut = text.length > AGENTS_CAP;
     out.push(
-      `The vault's own instructions, from ${ctx.instructions.path}. Follow them:\n\n${cut ? text.slice(0, AGENTS_CAP) : text}` +
-        (cut ? `\n\n[${ctx.instructions.path} continues; read it with read_note for the rest.]` : ''),
+      `The vault's own instructions, from ${ctx.instructions.path}. Follow them:\n\n${text}`,
     );
   }
   if (ctx.about) {
     const text = ctx.about.text.trim();
     const cut = text.length > AGENTS_CAP;
     out.push(
-      `Who the person is, in their own words, from ${ctx.about.path}. Take it into account in everything: write in their voice and decide by what they believe. It is read-only: never change it; if something should be added, tell them.\n\n${cut ? text.slice(0, AGENTS_CAP) : text}`,
+      `Who the person is, in their own words, from ${ctx.about.path}. Take it into account in everything: write in their voice and decide by what they believe. It is read-only: never change it; if something should be added, tell them.\n\n${cut ? text.slice(0, AGENTS_CAP) + '\n[Profile shortened. Read the rest with read_note.]' : text}`,
     );
   }
   if (ctx.skills.length) {
@@ -152,7 +150,7 @@ export function vaultSystemPrompt(ctx: VaultContext, tools: readonly string[]): 
     );
   }
   if (ctx.schema) {
-    const summary = schemaSummary(ctx.schema.text);
+    const summary = schemaMap(ctx.schema.text, ctx.schema.path, true);
     if (summary) {
       out.push(
         `The vault's structure, from ${ctx.schema.path}. Use only these types, folders, fields and values; read the file with read_note for every detail:\n${summary}`,
@@ -193,6 +191,7 @@ async function readIfThere(adapter: AdapterLike, path: string): Promise<string |
 }
 
 async function readSkills(adapter: AdapterLike): Promise<VaultSkill[]> {
+  const foldersSeen = new Set<string>();
   const seen = new Set<string>();
   const out: VaultSkill[] = [];
   for (const root of SKILL_ROOTS) {
@@ -204,9 +203,12 @@ async function readSkills(adapter: AdapterLike): Promise<VaultSkill[]> {
       continue;
     }
     for (const folder of [...folders].sort()) {
+      const key = folder.split('/').pop()!.toLowerCase();
+      if (foldersSeen.has(key)) continue;
       const path = `${folder}/SKILL.md`;
       const source = await readIfThere(adapter, path);
       if (source === null) continue;
+      foldersSeen.add(key);
       const skill = parseSkill(source, path);
       if (seen.has(skill.name)) continue;
       seen.add(skill.name);
@@ -226,12 +228,22 @@ async function readSchema(adapter: AdapterLike): Promise<VaultContext['schema']>
   return null;
 }
 
+const indexes = new WeakMap<AdapterLike, { at: number; items: Promise<VaultSkill[]> }>();
+export function invalidateSkills(adapter: AdapterLike): void { indexes.delete(adapter); }
+function skillIndex(adapter: AdapterLike): Promise<VaultSkill[]> {
+  const prior = indexes.get(adapter);
+  if (prior && Date.now() - prior.at < 30000) return prior.items;
+  const items = readSkills(adapter);
+  indexes.set(adapter, { at: Date.now(), items });
+  return items;
+}
+
 export async function readVaultContext(adapter: AdapterLike): Promise<VaultContext> {
   const [agents, claude, aboutText, skills, schema, settings, settingsLocal, hasSearch, hasEntity] = await Promise.all([
     readIfThere(adapter, AGENTS_FILE),
     readIfThere(adapter, CLAUDE_FILE),
     readIfThere(adapter, ABOUT_FILE),
-    readSkills(adapter),
+    skillIndex(adapter),
     readSchema(adapter),
     readIfThere(adapter, '.claude/settings.json'),
     readIfThere(adapter, '.claude/settings.local.json'),

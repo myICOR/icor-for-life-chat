@@ -129,7 +129,7 @@ export function schemaSummary(text: string): string | null {
  * (1.3.0; the release check measured how many steps a lookup takes). The
  * fields and allowed values stay in the schema file, read when a note is made.
  */
-export function schemaMap(text: string, schemaPath = SCHEMA_PATH): string | null {
+export function schemaMap(text: string, schemaPath = SCHEMA_PATH, compact = false): string | null {
   const schema = parseSchema(text);
   if (!schema) return null;
   const lines: string[] = [];
@@ -139,7 +139,7 @@ export function schemaMap(text: string, schemaPath = SCHEMA_PATH): string | null
     const links = Object.entries(t?.links ?? {})
       .filter(([, link]) => typeof link?.to === 'string')
       .map(([field, link]) => `${field} → ${link.to}`);
-    lines.push(`- ${id}: ${folder}${links.length ? ` (links: ${links.join(', ')})` : ''}`);
+    lines.push(`- ${id}: ${folder}${!compact && links.length ? ` (links: ${links.join(', ')})` : ''}`);
   }
   if (!lines.length) return null;
   return [`Where each kind of note lives in this vault (type: folder), from ${schemaPath}. Fields and allowed values are in that file.`, ...lines].join('\n');

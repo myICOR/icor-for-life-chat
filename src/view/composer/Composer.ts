@@ -160,6 +160,7 @@ const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
 export interface ComposerCallbacks {
   /** The message, its attachments, and its quote rows, each with the person's reply (2.0.6-comments; empty when none). */
+  canSubmit?: (text: string, attachments: Attachment[], rows: QuoteRow[]) => boolean;
   onSubmit: (text: string, attachments: Attachment[], rows: QuoteRow[]) => void;
   onStop: () => void;
   onModeChange: (mode: PermissionModeName) => void;
@@ -1186,6 +1187,7 @@ export class Composer {
     // common thing a pasted screenshot means, so an empty prompt with an
     // attachment sends.
     if (!text && !this.attachments.length && !this.quotes.length) return;
+    if (this.cb.canSubmit && !this.cb.canSubmit(text, this.attachments, this.quotes)) return;
     const attachments = this.attachments;
     this.attachments = [];
     const quotes = this.quotes.map((r) => ({ ...r, reply: r.reply.trim() }));
@@ -1816,11 +1818,11 @@ export class Composer {
     /* The details are off: the AI, the model and the effort still stand, as one
        line. Painted from the same values as the three chips, on every paint, so
        it changes the moment one of them does. */
-    /* The AI line stays out of the lean composer (1.8.0-test.18): the bot's model and effort are its defaults, named in
-       the Ask menu. Details shows the chips, as before. */
-    this.aiLineBtn.hidden = true;
+    // Runtime, model and effort share one menu. Details controls the usage readout.
+    this.aiLineBtn.hidden = false;
+    this.aiLineBtn.setAttr('aria-haspopup', 'menu');
     this.aiLineBtn.empty();
-    if (!details) {
+    {
       const provider = this.state.provider ?? 'claude';
       const line = aiLine({ provider, providerName, logo: this.providerLogos[provider] ?? null, model: label, effort: this.effortBtn.hidden ? null : effortLabel });
       if (line.logo) this.aiLineBtn.createEl('img', { cls: 'aic-ai-line__logo', attr: { src: line.logo, alt: line.name, width: 14, height: 14 } });

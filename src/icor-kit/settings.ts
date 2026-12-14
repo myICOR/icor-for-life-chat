@@ -1,4 +1,4 @@
-/* ICOR kit 1.15.0, copied from icor-for-life-objects/kit by kit/sync.mjs. Do not edit this copy: change kit/ in ICOR Objects, then sync. */
+/* ICOR kit 1.17.0, copied from icor-for-life-objects/kit by kit/sync.mjs. Do not edit this copy: change kit/ in ICOR Objects, then sync. */
 /* The ICOR kit's settings page: one way for every ICOR for Life plugin to draw its settings tab, the INKLINER way
  * (kit 1.1.0). The look is kit/settings.css (classes ik-set-*); this file draws the parts and wires their behaviour.
  *

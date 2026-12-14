@@ -39,7 +39,12 @@ export interface LightboxImage {
   poster?: string;
   /** Where to start it (s): where the inline player was. */
   at?: number;
+  /** The vault file behind the picture, when there is one (2.3.2: the image menu offers what a file can do). */
+  path?: string | null;
 }
+
+/** Wires something onto the overlay while it is open (2.3.2: the image menu); returns its undo. */
+export type LightboxWire = (overlay: HTMLElement, img: HTMLImageElement, current: () => LightboxImage | null) => () => void;
 
 export interface LightboxOpen {
   /** What opened it: focus goes back there when it closes. */
@@ -61,8 +66,14 @@ export class Lightbox {
   private dragged = false;
   private pinch: { dist: number; scale: number } | null = null;
   private onResize: (() => void) | null = null;
+  private unwire: (() => void) | null = null;
 
-  constructor(private readonly anchor: HTMLElement) {}
+  constructor(private readonly anchor: HTMLElement, private readonly wire?: LightboxWire) {}
+
+  /** The picture on screen now, or null when closed. */
+  current(): LightboxImage | null {
+    return this.el ? this.all[this.index] ?? null : null;
+  }
 
   open(image: LightboxImage, opts: LightboxOpen = {}): void {
     this.close(false);
@@ -112,6 +123,7 @@ export class Lightbox {
        for a chat in another leaf and close an overlay the user is not looking
        at. */
     el.addEventListener('keydown', (ev) => this.onKey(ev));
+    this.unwire = this.wire ? this.wire(el, img, () => this.current()) : null;
     this.onResize = (): void => this.apply(this.fits ? fitted(this.size(), this.screen()) : clampPan(this.view, this.size(), this.screen()));
     (doc.defaultView ?? window).addEventListener('resize', this.onResize);
     el.focus();
@@ -255,6 +267,8 @@ export class Lightbox {
   /** Close it; focus goes back to what opened it (`refocus` false when another picture is about to open). */
   close(refocus = true): void {
     if (!this.el) return;
+    this.unwire?.();
+    this.unwire = null;
     if (this.onResize) (this.el.ownerDocument.defaultView ?? window).removeEventListener('resize', this.onResize);
     this.el.remove();
     this.el = null;

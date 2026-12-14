@@ -17,7 +17,7 @@ import { toCanvasActions } from '../../obsidian/canvasData';
 export const OBSIDIAN_SERVER = 'obsidian';
 const name = (t: string) => `mcp__${OBSIDIAN_SERVER}__${t}`;
 /** Allowed without asking: they look, open, show or tell, and change nothing. */
-export const OBSIDIAN_TOOLS: readonly string[] = ['on_screen', 'open_note', 'read_open', 'show', 'links', 'plugins', 'notify', 'commands', 'close_tab'].map(name);
+export const OBSIDIAN_TOOLS: readonly string[] = ['on_screen', 'open_note', 'read_open', 'icor_lookup', 'show', 'links', 'plugins', 'notify', 'commands', 'close_tab'].map(name);
 /** A bot's way to message another bot or a nested session (1.8.0-test.10); allowed without asking (it only reaches the person's own bots). */
 export const MESSAGE_BOT_TOOL = name('message_bot');
 /** Promises a bot makes and keeps (2.1.0): tracked, so nothing it said it would do is lost. */
@@ -103,8 +103,8 @@ export function obsidianServer(bridge: ObsidianBridge): ReturnType<typeof create
       tool(
         'read_open',
         'An open note as it is in the editor right now, edits not saved yet included; a canvas as all its cards and lines (ids, text, positions). Without a path, what is in front. It reads the open tab in any window. Use it instead of reading the file when the note is open.',
-        { path: z.optional(z.string()) },
-        async (args) => text(await bridge.readOpen(args.path)),
+        { path: z.optional(z.string()), heading: z.optional(z.string()), line: z.optional(z.number()), to_line: z.optional(z.number()) },
+        async (args) => text(await bridge.readOpen(args.path, args)),
         now,
       ),
       tool(
@@ -156,11 +156,17 @@ export function obsidianServer(bridge: ObsidianBridge): ReturnType<typeof create
         now,
       ),
       tool('close_tab', 'Close every tab that shows a note or file, in every window, and say how many. The file itself is not touched.', { path: z.string() }, async (args) => text(bridge.closeTab(args.path)), now),
+      ...(bridge.lookup ? [tool('icor_lookup', 'Look up notes by name, alias and type, tasks, plan a task line, board placements by path, active Focus selection or pending requests here.',
+        { kind: z.enum(['notes', 'tasks', 'board', 'focus', 'pending', 'plan']), query: z.optional(z.string()), type: z.optional(z.string()) },
+        async (args) => text(await bridge.lookup!(args)), now)] : []),
+      ...(bridge.capture ? [tool('icor_capture', 'Confirm a capture linked to an exact Project path. Use original words, or a task path for link_task. Never retry a write without checking.',
+        { action: z.enum(['task', 'link_task', 'journal', 'note']), text: z.string(), project: z.string(), when: z.optional(z.string()) },
+        async (args) => text(await bridge.capture!(args)), now)] : []),
       ...(messageBot
         ? [
             tool(
               'message_bot',
-              'Send a message to another of the person\'s bots, or to a nested session (another bot\'s or one of yours). It returns at once with "delivered": the message is worked on in that conversation, with its own memory, skills and tools, and its answer comes into this chat later as a message of its own, so carry on meanwhile and never wait for it. Use it when the person asks you to tell or ask another bot or session something, and on your own to hand over work that belongs to another bot or to another of your nested sessions; a mention with @ is only a pointer and sends nothing. Give bot (its name or id) and, for one of its Agent Projects or Tasks, session (its name or id); bot "parent" reaches your project (from a task) or your main chat (from a project). Who you can reach follows the tree: between bots, main chat to main chat (only a main chat reaches into another bot\'s projects and tasks; a project or task reaches another bot\'s main chat); within yours, a task reaches its project and your main chat, a project its own tasks and your main chat, and your main chat everything. A message that may not go is refused with what to do instead. Write text so it stands on its own: what is needed, for whom, what to send back. handover: true for work to be done (not a question): it stays open until the other side reports it finished. reply_to: the id of a message you are answering or following up, so it stays in one thread. done: true with reply_to, once, when you finish work that was handed to you: what was done, its evidence (links, notes or files, versions, commits, test results) and what is still open; a bare "Done." is refused and the work stays open. for_person: one or two lines the person must decide or know (a question only they can answer, a blocker, a change to anything live, a finished result): shown to them as a card in their chat. Never say you told or asked a bot unless this returned, and report only what it returned.',
+              'Send a self-contained request to a bot or session. A mention alone sends nothing. Use parent for the project or main chat. Delivery is asynchronous. handover stays open until one done report with reply_to, evidence and remaining work. for_person is a decision, forward_request identifies an existing question in the same origin. Never claim delivery without a returned ID.',
               {
                 bot: z.string(),
                 session: z.optional(z.string()),
@@ -169,8 +175,9 @@ export function obsidianServer(bridge: ObsidianBridge): ReturnType<typeof create
                 reply_to: z.optional(z.string()),
                 done: z.optional(z.boolean()),
                 for_person: z.optional(z.string()),
+                forward_request: z.optional(z.string()),
               },
-              async (args) => text(await messageBot(args.bot, args.session ?? null, args.text, { handover: args.handover === true, replyTo: args.reply_to ?? null, done: args.done === true, forPerson: args.for_person ?? null })),
+              async (args) => text(await messageBot(args.bot, args.session ?? null, args.text, { handover: args.handover === true, replyTo: args.reply_to ?? null, done: args.done === true, forPerson: args.for_person ?? null, forwardRequest: args.forward_request ?? null })),
               now,
             ),
           ]
