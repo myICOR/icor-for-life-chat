@@ -1,3 +1,4 @@
+import { pendingMessage } from './composer/pending';
 import { Outbox } from './composer/outbox';
 import type { Waiting } from './composer/outbox';
 import type { TeamApproval } from '../bots/groupRunner';
@@ -52,7 +53,7 @@ export class GroupView extends ItemView {
   private everyone = false;
   private active: AbortController | null = null;
   private question: TeamApproval | null = null;
-  private queue: Array<{ cancel: (preserve?: boolean) => void; run: () => void }> = [];
+  private queue: Array<{ editing: () => boolean; cancel: (preserve?: boolean) => void; run: () => void }> = [];
 
   private paintCards(): void {
     if (!this.stream || !this.group) return;
@@ -306,10 +307,10 @@ export class GroupView extends ItemView {
     line.createSpan({ cls: 'aic-tabhead__title', text: members.map((b) => b.name).join(', ') });
   }
 
-  private async send(text: string, everyone = this.everyone, card = false, restored?: Waiting<{ everyone: boolean }>): Promise<void> {
+  private async send(text: string, everyone = this.everyone, card = false, restored?: Waiting<{ everyone: boolean }>, fromQueue = false): Promise<void> {
     const group = this.group;
     if (!group || !this.stream || (!restored && !text.trim())) throw new Error('Team unavailable');
-    if (this.busy || restored) {
+    if (this.busy || restored || (!fromQueue && this.queue.length)) {
       const outbox = card ? null : new Outbox<{ everyone: boolean }>(this.app, 'team:' + group.id);
       const pending = restored ?? { id: crypto.randomUUID(), text, payload: { everyone } };
       const persist = (remove = false): void => {
@@ -318,13 +319,15 @@ export class GroupView extends ItemView {
       };
       if (!restored) persist();
       return new Promise((resolve, reject) => {
-        const row = this.contentEl.querySelector<HTMLElement>('.aic-dock')!.createDiv({ cls: 'aic-pending' });
-        row.createSpan({ text: restored ? 'Unsent' : 'Queued' });
-        const field = row.createEl('textarea', { attr: { 'aria-label': 'Queued team message' } });
-        field.value = text;
-        field.readOnly = card;
-        field.oninput = () => { pending.text = field.value; persist(); };
+        const { row, editing } = pendingMessage(this.contentEl.querySelector<HTMLElement>('.aic-dock')!, {
+          text, status: restored ? 'Unsent' : 'Queued', readOnly: card,
+          onChange: (value) => { pending.text = value; persist(); },
+          onRetry: restored ? () => entry.run() : undefined,
+          onCancel: () => { entry.cancel(); this.releaseQueue(); },
+          onResume: () => this.releaseQueue(),
+        });
         const entry = {
+          editing,
           cancel: (preserve = false) => {
             if (!preserve) persist(true);
             this.queue = this.queue.filter((x) => x !== entry);
@@ -333,13 +336,11 @@ export class GroupView extends ItemView {
           },
           run: () => {
             row.remove();
-            if (!field.value.trim()) { persist(true); resolve(); return; }
-            this.send(field.value, everyone, card).then(() => { persist(true); resolve(); }, reject);
+            if (!pending.text.trim()) { persist(true); resolve(); this.releaseQueue(); return; }
+            this.send(pending.text, everyone, card, undefined, !restored).then(() => { persist(true); resolve(); }, reject);
           },
         };
-        if (restored) row.createEl('button', { text: 'Retry' }).onclick = entry.run;
-        else this.queue.push(entry);
-        row.createEl('button', { text: 'Cancel' }).onclick = () => entry.cancel();
+        if (!restored) this.queue.push(entry);
       });
     }
     const active = new AbortController();
@@ -358,8 +359,12 @@ export class GroupView extends ItemView {
       this.active = null;
       this.busy = false;
       this.composer?.setStreaming(false);
-      this.queue.shift()?.run();
+      this.releaseQueue();
     }
+  }
+
+  private releaseQueue(): void {
+    if (!this.busy && !this.queue[0]?.editing()) this.queue.shift()?.run();
   }
 
   private async round(group: Group, text: string, everyone: boolean, signal: AbortSignal, requireAnswer = false): Promise<void> {

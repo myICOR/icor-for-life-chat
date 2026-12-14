@@ -2,6 +2,11 @@
 
 All notable changes to ICOR AI Chat. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.4.1] - 2026-12-14
+
+- See the current runtime, model and reasoning effort in one menu. Show details opens direct controls under the composer, even before usage is available.
+- Inspect message context in a separate panel. Queued messages sit above the composer in chats and teams. Edit or cancel them without disturbing your draft.
+
 ## [2.4.0] - 2026-12-14
 
 - Copy an image from a conversation with a right-click or long press.
