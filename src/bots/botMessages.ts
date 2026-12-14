@@ -349,12 +349,17 @@ export function cardAnswerText(question: string, answer: string): string {
   return `On your question "${threadGist(question.replace(/\s+/g, ' '), 140)}": ${answer.trim()}`;
 }
 
+/** A thread's limit card, said plainly (2.3.1): who has talked, how much, then the question; the held message last. */
+export function budgetCardText(fromName: string, toName: string, n: number, topic: string, held: string): string {
+  return `${fromName} and ${toName} have exchanged ${n} messages in this thread ("${topic}"). Keep going? ${fromName}'s next message waits until you choose: ${held}`;
+}
+
 /** A card's heading: "Forge needs you", "Forge finished", … */
 export function personCardTitle(kind: CardKind, fromName: string): string {
   switch (kind) {
     case 'for-you': return `${fromName} · for you`;
     case 'finished': return `${fromName} finished`;
-    case 'budget': return `${fromName}: the bots want to go on`;
+    case 'budget': return `${fromName}: keep going?`;
     case 'failed': return `${fromName} didn't get the message`;
     case 'stale': return `${fromName} went quiet`;
     case 'overtime': return `${fromName}: a job runs long`;

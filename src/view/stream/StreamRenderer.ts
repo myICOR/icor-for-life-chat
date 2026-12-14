@@ -34,7 +34,7 @@ import { mcpToolParts, connectorToolLabel } from '../../connectors/toolApps';
 import { shapeOfTool } from '../../bots/work';
 import { paintAppLogo } from '../appLogo';
 import { keyHints, statusGlyph as kitStatusGlyph, typeBadge } from '../../icor-kit';
-import { andList, isMessageBotTool, parseDelivered, parseReply, threadGist, threadStateWord } from '../../bots/botMessages';
+import { andList, isMessageBotTool, parseDelivered, parseReply, THREAD_BUDGET, threadGist, threadStateWord } from '../../bots/botMessages';
 import type { ThreadState } from '../../bots/botMessages';
 import { parsePickup, pickupLine } from '../../connectors/pickup';
 import { linearByline, linearHeadline, parseLinear, resultLine } from '../../linear/inbox';
@@ -213,6 +213,8 @@ export interface ActionTarget {
 }
 
 export interface StreamCallbacks {
+  /** Whether the chat follows the newest words (2.3.1, ICOR-86): when you read further up, a new card never scrolls you to it. Absent: it does. */
+  following?: () => boolean;
   onApproval: (toolUseId: string, choice: ApprovalChoice) => void;
   /** A party's live state (1.8.0-test.18), for the handoff row in the sending chat. Absent: no state word. */
   partyState?: (p: Party) => SessionState | null;
@@ -662,7 +664,7 @@ export class StreamRenderer {
     const btn = el.createEl('button', { cls: 'aic-text-btn aic-rc-banner-btn', type: 'button', text: banner.buttonLabel });
     btn.addEventListener('click', banner.onClick);
     this.handoffBannerEl = el;
-    el.scrollIntoView({ block: 'nearest' });
+    if (this.callbacks.following?.() !== false) el.scrollIntoView({ block: 'nearest' });
   }
 
   /** Where a turn's own output goes: inside the side thread it answers (1.8.0-test.25), else the column. */
@@ -3696,6 +3698,8 @@ export class StreamRenderer {
     id: string; kind: CardKind; from: Party; text: string; title: string; other: Party;
     /** 2.1.3: what the card is in one word, whether it asks, the answers offered, who asked and who passed it on. */
     kindWord?: string; question?: boolean; options?: string[]; fromName?: string; also?: string[];
+    /** 2.3.1: made before this chat was opened, so not news for its jump button. */
+    old?: boolean;
   }>): void {
     const live = new Set(cards.map((c) => c.id));
     for (const [id, el] of this.cardEls) {
@@ -3713,6 +3717,7 @@ export class StreamRenderer {
       this.clearEmptyState();
       this.closeToolGroup();
       const el = this.column.createDiv({ cls: `aic-pcard is-${c.kind}${c.question ? ' is-question' : ''}` });
+      if (c.old) el.dataset.aicSeen = '1';
       el.setAttr('role', c.question ? 'group' : 'status');
       const who = c.fromName ?? this.partyName(c.from);
       // WHAT IT IS, in one line (2.1.3): Question, Decision, Result, Warning or Note.
@@ -3721,7 +3726,7 @@ export class StreamRenderer {
       const iconWords: Record<CardKind, string> = {
         'for-you': c.question ? `${who} needs your answer` : `${who} wants you to know this`,
         finished: `${who} finished work it was handed`,
-        budget: 'Two bots reached the limit of their thread: decide whether they go on',
+        budget: 'Two bots reached the limit of their thread: decide whether they keep going',
         failed: 'A message between bots did not arrive',
         stale: `${who} owes a report and went quiet`,
         overtime: 'A background job runs longer than expected',
@@ -3785,10 +3790,10 @@ export class StreamRenderer {
         const acts = foot.createDiv({ cls: 'aic-pcard__acts' });
         if (c.kind === 'budget') {
           const stop = acts.createEl('button', { cls: 'ik-btn ik-btn--sm', type: 'button', text: 'Stop here' });
-          setTooltip(stop, 'The bots stop this thread; the held message is not sent');
+          setTooltip(stop, 'Hold this thread; the held message is not sent');
           stop.addEventListener('click', () => settle(c.id, 'stop'));
-          const go = acts.createEl('button', { cls: 'ik-btn ik-btn--sm', type: 'button', text: 'Let them go on' });
-          setTooltip(go, 'Send the held message and allow 8 more');
+          const go = acts.createEl('button', { cls: 'ik-btn ik-btn--sm', type: 'button', text: 'Keep going' });
+          setTooltip(go, `Send the held message; the bots may exchange ${THREAD_BUDGET} more`);
           go.addEventListener('click', () => settle(c.id, 'go-on'));
         } else {
           const ok = acts.createEl('button', { cls: c.question ? 'aic-pcard__link' : 'ik-btn ik-btn--sm', type: 'button', text: c.question ? 'Dismiss' : 'Got it' });
@@ -3798,7 +3803,7 @@ export class StreamRenderer {
       }
       this.cardEls.set(c.id, el);
       this.keepWorkingLast();
-      el.scrollIntoView({ block: 'nearest' });
+      if (this.callbacks.following?.() !== false) el.scrollIntoView({ block: 'nearest' });
     }
   }
 

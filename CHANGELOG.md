@@ -2,6 +2,12 @@
 
 All notable changes to ICOR AI Chat. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.3.1] - 2026-12-14
+
+- **Stay where you read.** Scroll up in a chat to read something, and it stays there while answers stream in and other bots' messages, held follow-ups, a goal's next step or cards arrive. Before, every new turn pulled you to the bottom. At the bottom, the chat follows the newest words as before, also while a long history or an answer lays out.
+- **A button back to the newest message.** Away from the bottom, a small button with a down arrow sits above the composer; a click glides to the newest message. When messages came in while you read, it says how many ("2 new"). Your own message always takes you down; so does scrolling back to the end yourself. 44 px on a phone.
+- **"Keep going" on a thread's limit.** When two bots have exchanged 8 messages in one thread, the card now says so plainly ("Forge and Funnela have exchanged 8 messages in this thread. Keep going?") and its buttons are **Keep going** (sends the held message; the bots may exchange 8 more) and **Stop here** (holds the thread; the held message is not sent). "Let them go on" read like "let them go".
+
 ## [2.3.0] - 2026-12-11
 
 - **Agent Projects and Agent Tasks.** A bot works as one bot on several Agent Projects (an area of work that lasts weeks), with Agent Tasks under them (one piece of work with an end). They replace the flat list of nested sessions: at most three levels, the main chat, a project, a task. A bot starts them itself (start_agent_project, start_agent_task) when a job needs its own focus, and tells you. A task gets its brief as work handed over and closes when it reports done; closed tasks fold into "Done and archived" and can be reopened.
